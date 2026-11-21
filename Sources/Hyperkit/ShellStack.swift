@@ -1,0 +1,1914 @@
+#if os(iOS)
+import SafariServices
+#endif
+import Network
+import SwiftUI
+import Combine
+import WebKit
+
+/// One tab's world: a root screen plus its push stack. Lanes are the unit
+/// the glass bar switches between — each keeps its own navigation state,
+/// scroll positions, and pushed screens while invisible (the
+/// UITabBarController contract; a single shared browsing context "switches"
+/// by navigating, which reads as pop-home-then-load — caught on camera).
+public struct ShellLane: Identifiable {
+    public let id = UUID()
+    public var root: ShellScreen
+    public var path: [ShellScreen] = []
+    /// The declared tab this lane embodies — bound by its ROOT document's
+    /// URL matching a declared tab href, never by pushed screens.
+    public var boundTab: String?
+    /// The screen to the left of the root, when its tab has one: the
+    /// workspaces list beside a workspace, the switcher beside the account
+    /// page. Made on first open, kept alive after.
+    public var drawer: ShellScreen?
+}
+
+/// The screen orchestrator (design doc §3–§5): LANES of screens (one per
+/// visited tab), sheet/popover slots, and the container-owned glass bar.
+/// Screens are born from exactly three events (interfaces §4); this model
+/// owns two of them — `navigate` messages and self-presenting documents —
+/// and exposes hooks so the app can add the third (native intents).
+@MainActor
+public final class ShellStackModel: ObservableObject {
+    public let origin: URL
+    @Published public var lanes: [ShellLane]
+    @Published public var visibleLaneID: UUID
+    private var mainLaneID: UUID
+    /// Last non-empty tab declaration — keeps the bar planted (and lets a
+    /// tap highlight instantly) while a fresh lane's document loads.
+    @Published private var fallbackTabs: [ShellTab] = []
+
+    /// The main lane's root — the screen that boots the app, hosts sign-in
+    /// landings, and anchors demos.
+    public var root: ShellScreen { lanes[0].root }
+    public var visible: ShellLane {
+        lanes.first(where: { $0.id == visibleLaneID }) ?? lanes[0]
+    }
+    private func laneIndex(_ id: UUID) -> Int? { lanes.firstIndex(where: { $0.id == id }) }
+
+    @Published public var sheet: ShellScreen?
+    @Published public var popover: ShellScreen?
+    /// The screen the sheet was presented over: where its flow lands.
+    /// A sheet over a pushed chat (its settings) lands on that chat, not
+    /// on the main root beneath the whole stack (caught in the simulator,
+    /// 2026-10-21: "Done" reloaded the threads list under the chat).
+    private(set) weak var sheetPresenter: ShellScreen?
+    /// The screen beneath that is loading a sheet's landing: the sheet
+    /// stays up until this screen reports its new document, then goes.
+    private weak var landingPresenter: ShellScreen?
+    private var sheetPending: AnyCancellable?
+
+    /// Whether the sheet's web view is hidden behind its wash: while a new
+    /// document is on its way (it may be the flow's landing, which must
+    /// never paint inside the sheet), and while the landing loads beneath.
+    public var sheetConcealed: Bool {
+        guard let sheet else { return false }
+        return (sheet.documentPending && sheet.state != nil) || landingPresenter != nil
+    }
+    /// Non-nil while the in-app browser is presented (external links under
+    /// `.inAppBrowser`). Identifiable for SwiftUI's sheet(item:).
+    @Published public var externalURL: IdentifiedURL?
+
+    /// The programmatic layer (design doc, "the layering law"). Declarations
+    /// resolve through this — never around it.
+    public var configuration = ShellConfiguration() {
+        didSet { applyFace() }
+    }
+
+    /// The bar's own words, which UIKit draws rather than SwiftUI (the
+    /// back button's label, a title the principal item does not cover),
+    /// in the shell's face too, or the one place it would differ is the
+    /// most-tapped control on a pushed screen. Appearance proxies, set
+    /// whenever the family is named, before the next bar is made.
+    private func applyFace() {
+        #if os(iOS)
+        guard let family = configuration.fontFamily else { return }
+        let face = UIFontDescriptor(fontAttributes: [.family: family])
+        let regular = UIFont(descriptor: face, size: 17)
+        let semibold = UIFont(
+            descriptor: face.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]]),
+            size: 17)
+        let bar = UINavigationBar.appearance()
+        bar.titleTextAttributes = [.font: semibold]
+        let button = UIBarButtonItem.appearance()
+        for state in [UIControl.State.normal, .highlighted, .disabled] {
+            button.setTitleTextAttributes([.font: regular], for: state)
+        }
+        #endif
+    }
+
+    /// One pending prewarmed screen (finger-down started its load); consumed
+    /// by the matching push, replaced by the next prewarm, dropped on use.
+    private var prewarmed: (url: URL, screen: ShellScreen)?
+
+    /// The keyboard displaces the glass bar (every chat app's rule): while
+    /// it's up the bar leaves and the chrome inset goes to 0, so the
+    /// composer keeps ONE constant gap to whatever sits beneath it — glass
+    /// when idle, keyboard when typing. The page hears about it through
+    /// the inset var only; CSS transitions do the animating.
+    @Published public private(set) var keyboardVisible = false
+
+    public func keyboardChanged(visible: Bool) {
+        guard visible != keyboardVisible else { return }
+        keyboardVisible = visible
+        broadcastChromeInset()
+    }
+
+    /// The glass bar's measured reach: physical bottom edge → its top edge,
+    /// reported by the view layer whenever the bar's geometry changes (a
+    /// tab count change resizes it; a rotation moves the safe area). The
+    /// container measures — it never assumes.
+    private var barInset: CGFloat = 0
+
+    public func barMeasured(inset: CGFloat) {
+        guard inset != barInset else { return }
+        barInset = inset
+        broadcastChromeInset()
+    }
+
+    /// What every page should currently pad by: the bar's reach, or nothing
+    /// while the keyboard stands in its place.
+    private var chromeInset: CGFloat { keyboardVisible ? 0 : barInset }
+
+    private func broadcastChromeInset() {
+        let inset = chromeInset
+        for lane in lanes {
+            ([lane.root] + lane.path).forEach { screen in
+                screen.chromeInset = inset
+                screen.setChromeInset(inset)
+            }
+        }
+        if let sheet {
+            sheet.chromeInset = inset
+            sheet.setChromeInset(inset)
+        }
+    }
+
+    public struct IdentifiedURL: Identifiable {
+        public let id = UUID()
+        public let url: URL
+    }
+
+    /// App-level wiring applied to every screen this stack creates
+    /// (navigation policy, auth interception, …).
+    public var configureScreen: ((ShellScreen) -> Void)?
+    /// Nav-bar title derivation from a screen's reported title — apps strip
+    /// their document-title suffixes here ("Thread — Acme" → "Thread").
+    public var titleTransform: (String) -> String = { $0 }
+    /// Fires on every state snapshot from any screen — the app layer's
+    /// observation point (e.g. dismiss the sign-in sheet once signed in).
+    public var onAnyState: ((ShellScreen, ShellState) -> Void)?
+
+    public init(origin: URL, configuration: ShellConfiguration = ShellConfiguration()) {
+        self.origin = origin
+        self.configuration = configuration
+        let main = ShellLane(root: ShellScreen(
+            userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
+            queries: configuration.queries, origin: origin))
+        self.lanes = [main]
+        self.visibleLaneID = main.id
+        self.mainLaneID = main.id
+        adopt(main.root)
+        applyFace()
+        watchReachability()
+    }
+
+    /// The impatient path is the Retry button; THIS is the patient one —
+    /// when the network path becomes satisfied, every screen stuck on a
+    /// connectivity failure retries itself. Nobody should have to know
+    /// which of their screens died while the elevator had no signal.
+    private var pathMonitor: NWPathMonitor?
+
+    private func watchReachability() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for lane in self.lanes {
+                    ([lane.root] + lane.path)
+                        .filter { $0.loadFailure != nil && $0.loadFailure != .hijacked && $0.loadFailure != .outdated }
+                        .forEach { $0.retry() }
+                }
+            }
+        }
+        monitor.start(queue: .global(qos: .utility))
+        pathMonitor = monitor
+    }
+
+    /// A cold start resumes where the person was, the way a browser reopens
+    /// its tab (design doc §5, "the URL is the state"): the visible screen's
+    /// URL, remembered on every state snapshot. Without it every launch
+    /// loaded the origin's root, which the server answers for the ACTIVE
+    /// session, and an account switch, which is a link into the other
+    /// account's pages and never a session change (identity model rule
+    /// 2), was forgotten the moment the app was quit.
+    public func start() {
+        root.load(launchURL)
+        if let pushed = launchPushURL {
+            let screen = makeScreen()
+            screen.load(pushed)
+            if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
+        }
+    }
+
+    /// Whether the bar has folded to its pill: scrolling down folds it,
+    /// scrolling up or a tap unfolds it (the platform's own habit for a
+    /// bar that should not be underfoot while a person reads).
+    @Published public private(set) var barMinimized = false
+
+    /// Who is acting, as the last root header said it (the email): the
+    /// Mac toolbar's identity, on every screen.
+    @Published public private(set) var accountLabel = ""
+
+    /// A wide window (a Mac, an iPad at regular width): no bar, and no
+    /// page items in the toolbar either. The page keeps its own masthead
+    /// and rails, as in a browser; the toolbar carries the title, ‹ and ✕.
+    /// A phone-shaped
+    /// window (an iPhone, an iPad's compact split) keeps the bar. Set by
+    /// the view from the size class.
+    @Published public var wideLayout: Bool = {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }()
+
+    /// Whether the page's own account item is redundant: a phone's bar has
+    /// an Account tab; a wide window keeps the web's masthead, with you
+    /// top right.
+    public var barPresent: Bool {
+        if wideLayout { return true }
+        return lineageTabs.contains(where: { $0.id == "account" })
+    }
+
+    /// Whether a root's declared ‹ (the phone header's way back out) is
+    /// drawn in the bar: on a phone, where the header hides under the
+    /// bar; never on a wide window, whose toolbar is the masthead and
+    /// whose rails are the way around, as a browser at that width shows
+    /// no such header either. A pushed screen's ‹ is native's own and
+    /// pops, on every window.
+    public var pageBackInBar: Bool { !wideLayout }
+
+    /// A wide window's title: the page's own, from its document. The phone header's title names
+    /// the place a phone is in, the workspace, and that header is not
+    /// the page's chrome at this width; the rail already names the
+    /// workspace, so a page title that ends in it ("Memory: Ada's
+    /// agent", the workspace pages' shape) drops that tail. A document
+    /// with no title keeps the header's word.
+    public func wideTitle(document: String?, header: String?) -> String {
+        var title = titleTransform(document ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let header, !header.isEmpty, title.hasSuffix(": " + header) {
+            title = String(title.dropLast(header.count + 2))
+        }
+        // A chat's header is the chat itself, and its document names the
+        // workspace after it ("Morning brief: Harbor & Pine"): the bar says
+        // the chat alone, since the rail already names the workspace.
+        if let header, !header.isEmpty, title.hasPrefix(header + ": ") {
+            title = header
+        }
+        if title.isEmpty, let header { title = titleTransform(header) }
+        return title
+    }
+
+    /// The app's sections, for a wide window's toolbar switch: the bar's
+    /// tabs without Account, which stands apart as you, top right, the
+    /// way the web's masthead has Workspaces | Tools in the middle and
+    /// you at its edge.
+    public var sectionTabs: [ShellTab] { lineageTabs.filter { $0.id != "account" } }
+
+    /// You, for a wide window's toolbar: the Account tab's own word (the
+    /// email, on every signed-in page), else the last root header's.
+    public var accountDetail: String {
+        if let detail = lineageTabs.first(where: { $0.id == "account" })?.detail, !detail.isEmpty { return detail }
+        return accountLabel
+    }
+
+    /// The lit section: the visible lane's tab when it has one, else
+    /// whichever tab the page lights.
+    public var activeSection: String? {
+        if let bound = visible.boundTab, bound != "account" { return bound }
+        return sectionTabs.first(where: \.active)?.id
+    }
+
+
+    func pageScrolled(down: Bool) {
+        if barMinimized != down { barMinimized = down }
+    }
+
+    public func unfoldBar() { barMinimized = false }
+
+    // MARK: - The screen to the left
+
+    /// The lane whose drawer is open: the screen to the left of its root,
+    /// pulled in from the edge or by the menu button. A tab with a `root`
+    /// has one: the tab's own page (the workspaces list, the switcher) is
+    /// the drawer, and the root is what the tab opens. Picking something in
+    /// it swaps the main screen; adding something is a sheet over the main
+    /// screen. Only a lane root has a drawer (a pushed screen's edge swipe
+    /// pops), and only a phone-shaped window (a Mac's sidebar is the HIG's
+    /// own version of this).
+    @Published public private(set) var drawerLaneID: UUID?
+
+    /// The drawer's page for a lane: its tab's href, when the tab names a
+    /// root of its own.
+    public func drawerURL(for lane: ShellLane) -> URL? {
+        guard !wideLayout,
+              let tab = lineageTabs.first(where: { $0.id == lane.boundTab }), tab.root != nil,
+              let href = tab.href, let url = URL(string: href, relativeTo: origin)?.absoluteURL,
+              url.isSameOrigin(as: origin)
+        else { return nil }
+        // The list itself as the root (a launch restored it, a person with
+        // nothing to switch between): nothing to its left.
+        let rootPath = lane.root.state.flatMap { URL(string: $0.url)?.path } ?? lane.root.requestedURL?.path
+        if rootPath == url.path { return nil }
+        return url
+    }
+
+    /// Whether this screen, as a lane's root, has a screen to its left.
+    public func hasDrawer(_ screen: ShellScreen) -> Bool {
+        guard let lane = lanes.first(where: { $0.root === screen }) else { return false }
+        return drawerURL(for: lane) != nil
+    }
+
+    /// The drawer's label, for its button: the section's word, plural
+    /// (Workspaces, Accounts), where the tab names the place, singular.
+    public func drawerLabel(_ screen: ShellScreen) -> String {
+        guard let tab = drawerTab(screen) else { return "" }
+        return tab.section ?? tab.label
+    }
+
+    /// The drawer button's picture: the thing you switch among (the
+    /// squares, people), as the tab declares it; a sidebar glyph only
+    /// when the tab declares none.
+    public func drawerIcon(_ screen: ShellScreen) -> String {
+        drawerTab(screen)?.sectionIcon ?? "sidebar"
+    }
+
+    private func drawerTab(_ screen: ShellScreen) -> ShellTab? {
+        guard let lane = lanes.first(where: { $0.root === screen }) else { return nil }
+        return lineageTabs.first(where: { $0.id == lane.boundTab })
+    }
+
+    /// The drawer screen, made on first use so a drag has something to
+    /// pull in; `nil` when the lane has no drawer.
+    @discardableResult
+    public func prepareDrawer(_ laneID: UUID) -> ShellScreen? {
+        guard let i = laneIndex(laneID), let url = drawerURL(for: lanes[i]) else { return nil }
+        if let drawer = lanes[i].drawer {
+            if drawer.requestedURL?.path != url.path { drawer.load(url) }
+            return drawer
+        }
+        let drawer = makeScreen()
+        drawer.isDrawer = true
+        drawer.load(url)
+        #if os(iOS)
+        drawer.warmAttach()
+        #endif
+        lanes[i].drawer = drawer
+        return drawer
+    }
+
+    public func openDrawer(_ laneID: UUID) {
+        guard laneID == visibleLaneID, visible.path.isEmpty, let drawer = prepareDrawer(laneID) else { return }
+        drawer.setSuspended(false)
+        drawerLaneID = laneID
+    }
+
+    public func openDrawer(for screen: ShellScreen) {
+        if let lane = lanes.first(where: { $0.root === screen }) { openDrawer(lane.id) }
+    }
+
+    public func closeDrawer() {
+        guard let id = drawerLaneID else { return }
+        lanes.first(where: { $0.id == id })?.drawer?.setSuspended(true)
+        drawerLaneID = nil
+    }
+
+    /// A link followed in a drawer opens on the MAIN screen: a push
+    /// becomes the lane's root (the workspace picked, the account
+    /// switched to), a sheet rises over the root, and the drawer closes
+    /// either way. The drawer shows one page; it is never navigated.
+    private func navigateFromDrawer(_ url: URL, as present: ShellPresentation, laneID: UUID) {
+        guard let i = laneIndex(laneID) else { return }
+        closeDrawer()
+        switch present {
+        case .push, .inline, .root:
+            lanes[i].path.removeAll()
+            lanes[i].root.load(url)
+        default:
+            self.present(url, as: present)
+        }
+    }
+
+    /// The lane whose drawer this screen is, if it is one.
+    func drawerLane(of screen: ShellScreen) -> UUID? {
+        lanes.first(where: { $0.drawer === screen })?.id
+    }
+
+    /// Where the remembered URL lives; swapped in tests.
+    public var defaults: UserDefaults = .standard
+    // Versioned: a memory from before the stack was root + pushed screen
+    // held a workspace as the root, which is the launch the shape fixes.
+    static let rememberedURLKey = "hyperkit.v2.rememberedRoot"
+
+    static let rememberedTopKey = "hyperkit.v2.rememberedTop"
+
+    /// The URL a cold start loads as the main lane's root: the remembered
+    /// one when it is this origin's (a dev build pointed elsewhere, or a
+    /// changed origin, starts at the root), else the origin itself.
+    public var launchURL: URL {
+        guard let saved = defaults.string(forKey: Self.rememberedURLKey),
+              let url = URL(string: saved), url.isSameOrigin(as: origin)
+        else { return origin }
+        return url
+    }
+
+    /// The screen that was pushed over the root when the app was quit, to
+    /// push again over it on launch, so ‹ still means the screen beneath.
+    public var launchPushURL: URL? {
+        guard let saved = defaults.string(forKey: Self.rememberedTopKey),
+              let url = URL(string: saved), url.isSameOrigin(as: origin), url != launchURL
+        else { return nil }
+        return url
+    }
+
+    /// Remember the visible lane's place: its root, and the screen pushed
+    /// over it if one is (deeper pushes fold to the top one). A sheet or
+    /// popover is a flow mid-way, not a place. A root is a place only when
+    /// it is one of the bar's (a document with tabs): a flow's landing
+    /// that a root loaded, or the sign-in wall, is not where a launch
+    /// should open (2026-10-22: the app relaunched onto the checkout page,
+    /// a door with no bar under it).
+    func remember(_ state: ShellState, of screen: ShellScreen) {
+        guard let url = URL(string: state.url), url.isSameOrigin(as: origin) else { return }
+        if screen === visible.root {
+            guard !state.tabs.isEmpty else { return }
+            defaults.set(state.url, forKey: Self.rememberedURLKey)
+            if visible.path.isEmpty { defaults.removeObject(forKey: Self.rememberedTopKey) }
+        } else if screen === visible.path.last {
+            defaults.set(state.url, forKey: Self.rememberedTopKey)
+        }
+    }
+
+    /// A pop rewrites the memory: the top is whatever is on top now.
+    func rememberTop() {
+        if let top = visible.path.last, let url = top.state?.url {
+            defaults.set(url, forKey: Self.rememberedTopKey)
+        } else {
+            defaults.removeObject(forKey: Self.rememberedTopKey)
+        }
+    }
+
+    /// The visible (top-most) screen: popover/sheet over pushes over lane root.
+    public var top: ShellScreen { popover ?? sheet ?? visible.path.last ?? visible.root }
+
+    /// The page's theme color, from the top screen — painted behind safe
+    /// areas so the status-bar region matches the page, Safari-style.
+    public var themeColor: Color? {
+        (top.state?.themeColor ?? visible.root.state?.themeColor ?? root.state?.themeColor)
+            .flatMap(Color.cssHex)
+    }
+
+    /// The tab bar the STACK shows — chrome belongs to the container, not
+    /// the screen, so the glass bar stays stationary while pushes slide
+    /// beneath it (the native tab-bar contract; its per-screen ancestor
+    /// vanished during every push, caught on camera). Rule: the top-most
+    /// screen whose document has SPOKEN decides; a still-loading screen
+    /// inherits the lineage's chrome until its own state arrives — at which
+    /// point empty tabs dismiss the bar (chrome still follows the document,
+    /// just with a settle instead of a blink).
+    public var lineageTabs: [ShellTab] {
+        for screen in ([visible.root] + visible.path).reversed() {
+            if let state = screen.state { return state.tabs }
+        }
+        return fallbackTabs // fresh lane still loading: bar stays planted
+    }
+
+    /// A bar tap SWITCHES lanes — it never navigates an existing document.
+    /// Existing lane: swap visibility (its whole stack, pushes included, is
+    /// exactly as the user left it). No lane yet: create one loading the
+    /// DECLARED href (server-sent — the client still never routes).
+    /// Re-tapping the visible tab pops its lane to root (iOS convention).
+    /// With `page`, the lane lands on the tab's OWN page (its href: the
+    /// switcher, the workspaces list) rather than its root: a wide
+    /// window has no drawer to hold that page, so its toolbar's you opens
+    /// the switcher the way the web's corner does, and a click on the
+    /// section already lit opens its list the way the web's tab does.
+    public func activateTab(_ id: String, page: Bool = false) {
+        if page {
+            activateTab(id)
+            guard let tab = lineageTabs.first(where: { $0.id == id }), let href = tab.href,
+                  let url = URL(string: href, relativeTo: origin)?.absoluteURL, url.isSameOrigin(as: origin),
+                  let i = laneIndex(visibleLaneID), lanes[i].boundTab == id
+            else { return }
+            lanes[i].path.removeAll()
+            if lanes[i].root.state.flatMap({ URL(string: $0.url)?.path }) != url.path,
+               lanes[i].root.requestedURL?.path != url.path {
+                lanes[i].root.load(url)
+            }
+            return
+        }
+        // Instant highlight while any lazy load happens.
+        fallbackTabs = lineageTabs.map { tab in
+            var t = tab
+            t.active = (tab.id == id)
+            return t
+        }
+        if let existing = lanes.first(where: { $0.boundTab == id }) {
+            if existing.id == visibleLaneID {
+                if let i = laneIndex(existing.id) {
+                    lanes[i].path.removeAll()
+                    // The tab names a root and the lane sits on the list
+                    // instead (a launch restored it): the tap opens the
+                    // root, the list goes to its left.
+                    if let tab = lineageTabs.first(where: { $0.id == id }), let root = tab.root,
+                       let url = URL(string: root, relativeTo: origin)?.absoluteURL,
+                       url.isSameOrigin(as: origin), drawerURL(for: lanes[i]) == nil,
+                       lanes[i].root.state.flatMap({ URL(string: $0.url)?.path }) != url.path {
+                        lanes[i].root.load(url)
+                    }
+                }
+            } else {
+                switchLane(to: existing.id)
+            }
+            return
+        }
+        // The tab opens its root when it names one (a workspace, the
+        // person's page); its own page is then the screen to the left.
+        guard let tab = lineageTabs.first(where: { $0.id == id }),
+              let href = tab.root ?? tab.href,
+              let url = URL(string: href, relativeTo: origin)?.absoluteURL
+        else { return }
+        var lane = ShellLane(root: makeScreen())
+        lane.boundTab = id
+        lane.root.load(url)
+        #if os(iOS)
+        lane.root.warmAttach()
+        #endif
+        lanes.append(lane)
+        switchLane(to: lane.id)
+    }
+
+    /// The in-app browser closed. Whatever round trip happened out there
+    /// (checkout, external auth) has landed server-side by now — reload the
+    /// screen beneath so the app reflects it. SFSafariViewController offers
+    /// no other signal: it refuses custom schemes (caught on camera), and
+    /// universal links are the eventual no-tap path. Covers success,
+    /// cancel, and plain browsing with one rule.
+    public func externalBrowserDismissed() {
+        top.reload()
+    }
+
+
+    /// Server-driven native acts (interfaces §5 `action`). Verbs are a
+    /// closed set; unknown names degrade to nothing (design doc §9). There are
+    /// none on main: the checkout round trip's `open-external` and
+    /// `dismiss-external` stayed on feat/apple-shell with the round trip,
+    /// because an idle verb is something any page script can call
+    /// (adversarial review, 2026-10-06).
+    func handleAction(_ name: String, params: [String: String] = [:], origin: URL? = nil) {}
+
+    private func switchLane(to id: UUID) {
+        guard id != visibleLaneID else { return }
+        closeDrawer()
+        (visible.path.last ?? visible.root).setSuspended(true)
+        visibleLaneID = id
+        (visible.path.last ?? visible.root).setSuspended(false)
+        unfoldBar() // the fold belonged to the lane just left
+    }
+
+    /// Lane ↔ tab binding: when a lane ROOT's document declares tabs and its
+    /// URL matches one of the declared hrefs, that lane IS that tab —
+    /// including the main lane on first entry, so the initial
+    /// browsing context becomes (say) the Chats lane instead of a duplicate.
+    /// A lane that navigates INLINE into another section rebinds; a stale
+    /// lane holding that tab unbinds and is pruned (invisible, unbound,
+    /// non-main lanes have no way back into the UI).
+    private func bindLane(rootedAt screen: ShellScreen, state: ShellState) {
+        guard let i = lanes.firstIndex(where: { $0.root === screen }),
+              !state.tabs.isEmpty,
+              let currentPath = URL(string: state.url)?.path
+        else { return }
+        // The lane is the tab whose declared href is this document, or,
+        // failing that, the tab the document LIGHTS when no lane holds it
+        // yet: a sign-in that lands straight in a person's one workspace
+        // lights Workspaces without being the hub, and that lane is the
+        // Workspaces lane (its root is where ‹ stops), not an orphan
+        // beside a second one the tab would make.
+        // The tab's href, or the root it names (the document a tab with a
+        // drawer opens is its root, not its own page).
+        let byURL = state.tabs.first(where: { tab in
+            [tab.href, tab.root].compactMap { $0 }.contains { href in
+                guard let url = URL(string: href, relativeTo: origin)?.absoluteURL,
+                      url.isSameOrigin(as: origin)
+                else { return false }
+                return url.path == currentPath
+            }
+        })
+        let byLight = state.tabs.first(where: { tab in
+            tab.active && !lanes.contains(where: { $0.boundTab == tab.id && $0.root !== screen })
+        })
+        guard let match = byURL ?? byLight else { return }
+        for j in lanes.indices where lanes[j].boundTab == match.id && j != i {
+            lanes[j].boundTab = nil
+            // The lane that holds the tab now is the main one, if the
+            // displaced lane was: after an account switch the old
+            // account's hub must not linger as the main lane with no
+            // tab (2026-10-22).
+            if lanes[j].id == mainLaneID { mainLaneID = lanes[i].id }
+        }
+        lanes[i].boundTab = match.id
+        lanes.removeAll { $0.boundTab == nil && $0.id != mainLaneID && $0.id != visibleLaneID }
+    }
+
+    /// Each account's stacks: switching accounts is a link into the other
+    /// account's pages (identity model rule 2), and the lanes that were not
+    /// navigated are that account's sections, so they are PARKED, whole,
+    /// with their pushes and scroll, and come back when a document under
+    /// that account is in view again. Switching is a switch, not a reset:
+    /// on a workspace in an account with three, switch to the account with
+    /// one and back, and the workspace is where it was. Before this the other
+    /// lanes were reloaded at the new account's hrefs (and before that kept
+    /// the old account's pages: "the other workspaces and tools does not
+    /// switch"). Only an account change parks: a redirect inside one
+    /// account (Tools' overview answering for its tab) must not.
+    ///
+    /// The lane that carried the switch (the Account lane, its switcher
+    /// gone to the other account's page) goes with the new account, and
+    /// `bindLane` then gives it its tab there; a parked lane of that
+    /// account holding the same tab is dropped, the fresh page wins. A
+    /// switch from a pushed screen makes that page the lane's root: the
+    /// old account's screens beneath it are not somewhere ‹ should go.
+    private var parked: [String: [ShellLane]] = [:]
+    private var parkedMain: [String: UUID] = [:]
+    public private(set) var activeAccount: String?
+
+    private func switchAccountLanes(from state: ShellState, reporter: ShellScreen) {
+        guard let account = account(of: state) else { return }
+        guard let was = activeAccount else {
+            activeAccount = account
+            return
+        }
+        guard account != was,
+              let i = lanes.firstIndex(where: { $0.root === reporter || $0.path.contains(where: { $0 === reporter }) })
+        else { return }
+        var carried = lanes.remove(at: i)
+        if carried.root !== reporter {
+            carried.root = reporter
+            carried.path.removeAll()
+        }
+        carried.boundTab = nil
+        for lane in lanes { (lane.path.last ?? lane.root).setSuspended(true) }
+        parked[was] = lanes
+        parkedMain[was] = mainLaneID
+        lanes = (parked.removeValue(forKey: account) ?? []) + [carried]
+        mainLaneID = parkedMain.removeValue(forKey: account) ?? carried.id
+        if !lanes.contains(where: { $0.id == mainLaneID }) { mainLaneID = carried.id }
+        visibleLaneID = carried.id
+        activeAccount = account
+        unfoldBar()
+    }
+
+    /// The account a document's bar belongs to: the first tab href under a
+    /// person, else the document's own URL.
+    func account(of state: ShellState) -> String? {
+        for tab in state.tabs {
+            if let href = tab.href, let url = URL(string: href, relativeTo: origin)?.absoluteURL,
+               let id = Self.accountID(in: url) { return id }
+        }
+        return URL(string: state.url).flatMap(Self.accountID(in:))
+    }
+
+    /// The account a page is under: `/users/:id/…` or `/accounts/users/:id`.
+    static func accountID(in url: URL) -> String? {
+        let parts = url.path.split(separator: "/").map(String.init)
+        if let i = parts.firstIndex(of: "users"), i + 1 < parts.count, Int(parts[i + 1]) != nil {
+            return parts[i + 1]
+        }
+        return nil
+    }
+
+    // MARK: - The one resolver
+
+    /// EVERY navigation question funnels here: the WebKit delegate asks it
+    /// before a document load, and bridge `navigate` messages ask it before
+    /// acting on a declaration. Resolution order: interceptors (programmatic
+    /// override) → cross-origin default → allow.
+    public func decide(_ url: URL) -> ShellConfiguration.Decision {
+        for interceptor in configuration.interceptors {
+            if let decision = interceptor(url) { return decision }
+        }
+        // S2: page content can point anywhere — only web schemes proceed
+        // past here. tel:/mailto:/etc. need an explicit interceptor claim.
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme)
+        else { return .deny }
+        // Same origin is scheme, host AND port, the web's own definition:
+        // http:// or another port of our host is somewhere else.
+        if !url.isSameOrigin(as: origin) { return .external }
+        return .allow
+    }
+
+    /// Acts on a decision. `.allow` means the caller proceeds normally.
+    /// Returns whether the shell consumed the navigation.
+    @discardableResult
+    public func perform(_ decision: ShellConfiguration.Decision, url: URL) -> Bool {
+        switch decision {
+        case .allow:
+            return false
+        case .external:
+            #if os(iOS)
+            switch configuration.externalLinks {
+            case .inAppBrowser: externalURL = IdentifiedURL(url: url)
+            case .systemBrowser: configuration.openExternally(url)
+            }
+            #else
+            // macOS has no SFSafariViewController — external means the
+            // user's browser, whatever the in-app preference says.
+            configuration.openExternally(url)
+            #endif
+            return true
+        case .deny:
+            return true
+        case .handle(let run):
+            run()
+            return true
+        }
+    }
+
+    // MARK: - Screen birth & death
+
+    public func present(_ url: URL, as present: ShellPresentation, under: URL? = nil) {
+        // Declared "external" is a per-link override of the cross-origin
+        // default — same programmatic path, forced input.
+        if present == .external {
+            perform(.external, url: url)
+            return
+        }
+        switch present {
+        case .push:
+            // A deep-link push may declare its PARENT (`data-shell-under`,
+            // the hub's thread rows name the workspace's threads
+            // list, so back means "up" (that workspace's threads) rather
+            // than "where I happened to come from" — and the glass bar,
+            // which rides the parent's tab declaration, exists on this
+            // path at all. The parent slides in beneath the destination
+            // and loads while covered; popping resumes it. Skipped when
+            // this lane's top IS the parent (the rail case): in-context
+            // taps stay a single push.
+            let lane = visible.path.last ?? visible.root
+            let lanePath = lane.requestedURL?.path
+                ?? (lane.state?.url).flatMap(URL.init(string:))?.path
+            if let under, lanePath != under.path, url.path != under.path {
+                let parent = makeScreen()
+                parent.load(under)
+                parent.setSuspended(true) // covered from birth
+                lane.setSuspended(true)
+                if let i = laneIndex(visibleLaneID) { lanes[i].path.append(parent) }
+            }
+            let screen: ShellScreen
+            if let pending = prewarmed, pending.url == url {
+                screen = pending.screen // already loading since finger-down
+                prewarmed = nil
+            } else {
+                screen = makeScreen()
+                screen.load(url)
+            }
+            #if os(iOS)
+            // Paint DURING the slide, not after it (warmAttach doc).
+            screen.warmAttach()
+            #endif
+            // Fully covered → drop its socket (design doc §5). Partial covers
+            // (sheet/popover) stay live — that's the PubSub payoff.
+            (visible.path.last ?? visible.root).setSuspended(true)
+            if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
+        case .sheet:
+            let screen = makeScreen()
+            screen.load(url)
+            #if os(iOS)
+            screen.warmAttach() // sheets paint during their slide-up too
+            #endif
+            sheetPresenter = visible.path.last ?? visible.root
+            sheet = screen
+            // The stack redraws when the sheet's document comes and goes
+            // (`sheetConcealed` reads the screen's own flag).
+            sheetPending = screen.$documentPending.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
+        case .popover:
+            let screen = makeScreen()
+            screen.load(url)
+            popover = screen
+        case .dismiss:
+            dismissTop()
+        case .inline, .external, .root:
+            break // inline: the web view's own business; root: reserved
+        }
+    }
+
+    /// Returns whether anything was actually dismissed — callers use the
+    /// false case to degrade a `dismiss` link into plain navigation (main
+    /// doc §8: no failure mode leaves a dead link).
+    @discardableResult
+    public func dismissTop() -> Bool {
+        landingPresenter = nil
+        if drawerLaneID != nil {
+            closeDrawer() // the screen to the left goes first: Escape, a dismiss link in it
+        } else if popover != nil {
+            popover = nil
+        } else if sheet != nil {
+            sheet = nil
+        } else if !visible.path.isEmpty {
+            if let i = laneIndex(visibleLaneID) { lanes[i].path.removeLast() }
+        } else {
+            return false
+        }
+        return true
+    }
+
+    /// Called by the view layer when a lane's NavigationStack pops via
+    /// back/swipe — resume whatever is now on top of that lane, if visible.
+    public func pathDidChange(_ laneID: UUID) {
+        guard laneID == visibleLaneID else { return }
+        (visible.path.last ?? visible.root).setSuspended(false)
+    }
+
+    private func makeScreen() -> ShellScreen {
+        let screen = ShellScreen(
+            userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
+            queries: configuration.queries, origin: origin)
+        adopt(screen)
+        return screen
+    }
+
+    /// A response that names `sheet` or `popover` (design doc §3 source 2)
+    /// becomes that presentation over the screen that asked, which keeps
+    /// the page it was on: the sign-in wall's redirect lands as a sheet
+    /// over the workspace, never as a flash in the main window. Only a
+    /// screen that already shows a document can be presented over; a cold
+    /// start's first document stays the root, full screen, as a browser
+    /// shows it. True means the screen must cancel its own load.
+    @discardableResult
+    func presentFromResponse(_ screen: ShellScreen, _ present: ShellPresentation, _ url: URL) -> Bool {
+        // The screen in view, whichever lane it is: it was the MAIN lane's
+        // root, so a door opened from the Account lane's root (Add another
+        // account) loaded inline, full screen, with no ✕ (2026-10-22).
+        let fromDrawer = drawerLaneID != nil && screen === visible.drawer
+        guard screen === visible.root || visible.path.contains(where: { $0 === screen }) || fromDrawer,
+              screen.state != nil
+        else { return false }
+        switch present {
+        case .sheet, .popover:
+            guard sheet == nil, popover == nil else { return false }
+            // Add another account, from the switcher to the left: the sheet
+            // rises over the main screen and the drawer closes.
+            if fromDrawer { closeDrawer() }
+            self.present(url, as: present)
+            return true
+        case .external:
+            // Content, not the application (the site's marketing pages say
+            // so on their response): it opens outside the shell, as a
+            // cross-origin link does, and the screen keeps its page. The
+            // resource's own word, so no link has to know.
+            return perform(.external, url: url)
+        default:
+            return false
+        }
+    }
+
+    /// Every screen alive in the shell: lane roots and their pushes, the
+    /// sheet, the popover.
+    public var allScreens: [ShellScreen] {
+        lanes.flatMap { [$0.root] + $0.path } + [sheet, popover].compactMap { $0 }
+    }
+
+    /// The app going to the background and coming back. A phone suspends
+    /// the app and every screen's socket drops with it; on return each
+    /// page reconnects on its own, but on its own schedule, with backoff,
+    /// and that is the "Reconnecting…" blip. Told to resume, every page
+    /// connects at once (`ShellScreen.setSuspended`), before a person has
+    /// looked for it.
+    public func setSuspended(_ suspended: Bool) {
+        for screen in allScreens { screen.setSuspended(suspended) }
+    }
+
+    private func adopt(_ screen: ShellScreen) {
+        // A screen born now pads by the chrome that exists now; the ack
+        // hands the page this number (ShellScreen.ackChrome).
+        screen.chromeInset = chromeInset
+        // The WebKit delegate's policy question routes through the SAME
+        // resolver as declarations — one path (design doc, layering law).
+        screen.navigationPolicy = { [weak self] url in
+            guard let self else { return true }
+            return !self.perform(self.decide(url), url: url)
+        }
+        screen.presentFromResponse = { [weak self] present, url in
+            guard let self else { return false }
+            return self.presentFromResponse(screen, present, url)
+        }
+        screen.onEvent = { [weak self] s, event in
+            guard let self else { return }
+            switch event {
+            case .prewarm(let url):
+                // A finger-down is not a tap: only a URL the resolver would
+                // simply load may warm. Anything it would intercept, open
+                // elsewhere or refuse waits for the real tap (adversarial
+                // review, 2026-10-06: a touch opened a browser, or ran an
+                // interceptor, with no click).
+                guard self.prewarmed?.url != url, case .allow = self.decide(url) else { return }
+                let warm = self.makeScreen()
+                warm.load(url)
+                #if os(iOS)
+                warm.warmAttach()
+                #endif
+                self.prewarmed = (url, warm)
+
+            case .action(let name, let params):
+                self.handleAction(name, params: params, origin: self.origin)
+
+            case .navigate(let url, let present, let under):
+                if present == .dismiss {
+                    // Nothing to dismiss (a dismiss link on a root document)
+                    // → degrade to plain navigation, never dead (§8).
+                    if !self.dismissTop(), let url { s.load(url) }
+                    return
+                }
+                guard let url else { return }
+                // Interceptors + cross-origin defaults outrank the declared
+                // presentation: a push to an intercepted URL stays intercepted.
+                if self.perform(self.decide(url), url: url) { return }
+                // From the screen to the left, a link opens on the main one.
+                if let laneID = self.drawerLane(of: s) {
+                    self.navigateFromDrawer(url, as: present, laneID: laneID)
+                    return
+                }
+                // A sheet or a popover is a flow of its own: a page beneath
+                // one of its pages is its next page, loaded in place (the
+                // launch sheet's organizations, the store's listings).
+                if present == .push, s === self.sheet || s === self.popover {
+                    s.load(url)
+                    return
+                }
+                self.present(url, as: present, under: under)
+
+            case .scroll(let down):
+                if s === (self.visible.path.last ?? self.visible.root) { self.pageScrolled(down: down) }
+            case .state(let state):
+                self.objectWillChange.send() // top/themeColor derive from screens
+                // A fold belongs to the page that was scrolled: the screen
+                // in view got a new document, so the bar starts whole
+                // (after an account switch it sat folded on a page nobody
+                // had scrolled, 2026-10-22).
+                if s === (self.visible.path.last ?? self.visible.root) { self.unfoldBar() }
+                self.switchAccountLanes(from: state, reporter: s)
+                self.bindLane(rootedAt: s, state: state)
+                self.remember(state, of: s)
+                // A lane root left the section its lanes belonged to (‹ out
+                // of a workspace to the hub, from whichever tab): a document
+                // with no tabs. The other lanes are that section's tab
+                // pages; kept, the next workspace's Memory tab would show
+                // this one's. The lane that left becomes the only lane, and
+                // the main one: the hub now lives there.
+                if state.tabs.isEmpty, self.lanes.count > 1,
+                   let i = self.lanes.firstIndex(where: { $0.root === s }) {
+                    let survivor = self.lanes[i]
+                    self.lanes = [survivor]
+                    self.mainLaneID = survivor.id
+                    self.visibleLaneID = survivor.id
+                }
+                if !state.tabs.isEmpty,
+                   s === self.visible.root || self.visible.path.contains(where: { $0 === s }) {
+                    self.fallbackTabs = state.tabs
+                }
+                // Who is acting, from any header that says (the roots'): a
+                // Mac's toolbar keeps identity top right on every screen,
+                // pushed ones included.
+                if let account = state.header?.items.first(where: { $0.id == "account" }),
+                   !account.label.isEmpty, account.label != self.accountLabel {
+                    self.accountLabel = account.label
+                }
+                // Sheet flows declare their own completion (design doc §3):
+                // a sheet stays up while its DOCUMENTS declare
+                // shell:present=sheet, and the first document that stops
+                // declaring IS the landing — dismiss, settle past the
+                // cross-web-view cookie sync, land the root there. The
+                // server owns flow membership; the shell owns nothing but
+                // this one rule (it replaced an app-side path predicate
+                // that hardcoded which URLs live in which flow — ADR 0009).
+                // Every page of a sheet flow declares the sheet, the first
+                // included: a flow that opens with a redirect (Add a
+                // workspace: the launch page straight to the new workspace)
+                // reports its landing as its first state, so "the first
+                // document is the link's" was tried and reverted
+                // (2026-10-22).
+                if s === self.sheet,
+                   state.present != ShellPresentation.sheet.rawValue,
+                   let url = URL(string: state.url) {
+                    // The landing was fetched by the SHEET's web view, so
+                    // the cookies it set (the session, a closed target's
+                    // gate pass) are in the shared store but not yet in
+                    // the root's process. A timer here raced that sync
+                    // and lost: the root asked for the landing without
+                    // the cookies, the gate answered, and the person sat
+                    // on the gate until a restart. So
+                    // the root waits for the store itself.
+                    let settle = self.configuration.settleCookies
+                    let presenter = self.sheetPresenter ?? self.root
+                    self.sheetPresenter = nil
+                    // The screen beneath loads the landing FIRST and the
+                    // sheet stays up (showing the landing it fetched) until
+                    // that screen reports its document; dismissing first
+                    // showed the stale page beneath, then a blank, while it
+                    // fetched.
+                    self.landingPresenter = presenter
+                    Task { @MainActor in
+                        await settle()
+                        presenter.load(url)
+                    }
+                } else if s === self.landingPresenter {
+                    self.landingPresenter = nil
+                    self.sheet = nil
+                }
+                self.onAnyState?(s, state)
+            }
+        }
+        configureScreen?(screen)
+    }
+}
+
+/// The drop-in view: NavigationStack + sheet + popover, chrome per screen.
+/// Each screen composes anywhere SwiftUI wants it — this is just the
+/// default arrangement.
+public struct ShellStack: View {
+    @ObservedObject var model: ShellStackModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    public init(model: ShellStackModel) { self.model = model }
+
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    /// How far the bar stands off the bottom: a phone's sits just above
+    /// the home indicator; a Mac window has no indicator and the bar on
+    /// its very edge was hard to see.
+    private var barBottomInset: CGFloat {
+        #if os(macOS)
+        24
+        #else
+        4
+        #endif
+    }
+
+    public var body: some View {
+        GeometryReader { container in
+        ZStack(alignment: .bottom) {
+            // Every lane's NavigationStack stays ALIVE — visibility is
+            // opacity, not existence, so each tab keeps its pushes and
+            // scroll positions while hidden (the switcher contract).
+            ForEach($model.lanes) { $lane in
+                // Only the VISIBLE lane's chrome puts items in the bar: on a
+                // Mac every lane's NavigationStack fed the one window
+                // toolbar, so three titles stood in it at once, hidden
+                // lanes' "Reconnecting…" included. The lanes themselves all live.
+                LaneView(lane: $lane, model: model, width: container.size.width)
+                .opacity(lane.id == model.visibleLaneID ? 1 : 0)
+                .allowsHitTesting(lane.id == model.visibleLaneID)
+                .onChange(of: lane.path) { _, _ in model.pathDidChange(lane.id); model.rememberTop() }
+            }
+            // Container chrome: OUTSIDE every lane, so pushes, pops, AND
+            // lane switches all happen beneath a stationary bar. The
+            // KEYBOARD displaces it — while typing, the bar leaves (and
+            // the chrome inset goes to 0 with it) so the composer sits
+            // one constant gap above the keyboard instead of hovering
+            // over reserved glass space (caught on a phone).
+            // A phone's bar. A Mac has no floating bar:
+            // there the toolbar carries the sections as a segmented
+            // control and the account as a button (ScreenChrome).
+            if !model.wideLayout, !model.lineageTabs.isEmpty, !model.keyboardVisible {
+                GlassTabBar(tabs: model.lineageTabs, minimized: model.barMinimized) { id in
+                    if model.barMinimized { model.unfoldBar() } else { model.activateTab(id) }
+                }
+                    // Folded, the pill stands at the left edge, out of the
+                    // way of what a person is reading.
+                    .frame(maxWidth: .infinity, alignment: model.barMinimized ? .leading : .center)
+                    // Close to the bottom, as the platform's own bars sit
+                    // (the ZStack ends at the safe area, so this is above
+                    // the home indicator, not on it).
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, barBottomInset)
+                    // The bar's reach, measured: from the physical bottom edge
+                    // (the ZStack ends at the safe area; the web views run
+                    // under it) to the bar's top. Re-reported on every change
+                    // — the page pads by THIS, never by a constant.
+                    .onGeometryChange(for: CGFloat.self) { bar in
+                        container.size.height + container.safeAreaInsets.bottom
+                            - bar.frame(in: .named("shell")).minY
+                    } action: { inset in
+                        model.barMeasured(inset: inset)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .coordinateSpace(name: "shell")
+        #if os(iOS)
+        .onAppear { model.wideLayout = sizeClass == .regular }
+        .onChange(of: sizeClass) { _, now in model.wideLayout = now == .regular }
+        #endif
+        #if os(macOS)
+        // The faint line under the window's bar, the one that separates
+        // it from everything else, drawn here at the top edge of the
+        // content in the sidebar's own stroke: AppKit's own separator
+        // never showed under the transparent title bar.
+        .overlay(alignment: .top) {
+            Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).allowsHitTesting(false)
+        }
+        #endif
+
+        }
+        // The shell's one face, set once here for everything under it:
+        // every view that draws a word reads `\.shellConfiguration`, and
+        // a text that names no style of its own gets the face at body.
+        .environment(\.shellConfiguration, model.configuration)
+        .environment(\.font, model.configuration.font(.body))
+        // Sleep and wake (see ShellStackModel.setSuspended).
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: model.setSuspended(false)
+            case .background: model.setSuspended(true)
+            default: break
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: model.lineageTabs)
+        .animation(.snappy(duration: 0.25), value: model.barMinimized)
+        .animation(.snappy(duration: 0.25), value: model.keyboardVisible)
+        #if os(iOS)
+        // The keyboard's comings and goings are container knowledge; the
+        // page only ever hears the inset var move.
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillShowNotification
+        )) { _ in model.keyboardChanged(visible: true) }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillHideNotification
+        )) { _ in model.keyboardChanged(visible: false) }
+        #endif
+        // A sheet or popover inherits the stack's theme until its own
+        // document reports one, like a push does: the chat's settings
+        // sheet slid up white over a paper page (caught in the simulator,
+        // 2026-10-21).
+        // A presented screen draws its page's header too (the chat's
+        // settings sheet: its name and Done); `pushed: true` because the
+        // sheet, like a push, has no page-drawn way back (the drag
+        // indicator and Done are the ways out).
+        .sheet(item: $model.sheet) { screen in
+            NavigationStack {
+                ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+                    // Behind its wash while a document is on its way and
+                    // while the landing loads beneath: the landing never
+                    // paints in the sheet.
+                    .opacity(model.sheetConcealed ? 0 : 1)
+                    .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
+                    .modifier(PresentedClose(screen: screen, model: model))
+            }
+            .sheetChrome()
+        }
+        .popover(item: $model.popover) { screen in
+            NavigationStack {
+                ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+                    .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
+            }
+        }
+        // SwiftUI honors ONE .sheet per view — a second silently shadows the
+        // first (cost us the sign-in sheet in loop v4/v5, while the external
+        // sheet kept working). Host this one on a separate background node.
+        #if os(iOS)
+        .background(
+            Color.clear.sheet(
+                item: $model.externalURL,
+                onDismiss: { model.externalBrowserDismissed() }
+            ) { identified in
+                SafariView(url: identified.url)
+                    .ignoresSafeArea()
+            }
+        )
+        #endif
+        .background((model.themeColor ?? Color.platformBackground).ignoresSafeArea())
+    }
+}
+
+/// One lane: its NavigationStack, and the screen to the left of its root,
+/// pulled in from the
+/// leading edge or by the menu button, over a main screen that slides
+/// with it and dims. The edge strip exists only on a lane root with a
+/// drawer: a pushed screen's edge swipe is the native pop.
+struct LaneView: View {
+    @Binding var lane: ShellLane
+    @ObservedObject var model: ShellStackModel
+    let width: CGFloat
+    @State private var drag: CGFloat = 0
+    /// How far the open drawer has been dragged back (negative), from its
+    /// own content or the main screen beside it: the thumb pulls it in
+    /// and out.
+    @State private var closing: CGFloat = 0
+
+    private var drawerWidth: CGFloat { min(width * 0.84, 360) }
+    private var open: Bool { model.drawerLaneID == lane.id }
+    private var canOpen: Bool { lane.path.isEmpty && model.drawerURL(for: lane) != nil }
+    private var shift: CGFloat {
+        open ? drawerWidth + min(max(closing, -drawerWidth), 0) : min(max(drag, 0), drawerWidth)
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            NavigationStack(path: $lane.path) {
+                // Lazy lanes inherit the current theme while loading —
+                // never a foreign black flash.
+                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor)
+                    .modifier(ScreenChrome(screen: lane.root, model: model, pushed: false, active: lane.id == model.visibleLaneID))
+                    .navigationDestination(for: ShellScreen.self) { screen in
+                        ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+                            .modifier(ScreenChrome(screen: screen, model: model, pushed: true, active: lane.id == model.visibleLaneID))
+                    }
+            }
+            .offset(x: shift)
+            .overlay {
+                if shift > 0 {
+                    Color.black
+                        .opacity(0.28 * Double(shift / drawerWidth))
+                        .ignoresSafeArea()
+                        .onTapGesture { model.closeDrawer() }
+                        .gesture(closeDrag)
+                }
+            }
+            if shift > 0, let drawer = lane.drawer {
+                ShellScreenView(screen: drawer, fallbackColor: model.themeColor)
+                    .frame(width: drawerWidth)
+                    .offset(x: shift - drawerWidth)
+                    // A sideways drag on the drawer's own content pulls it
+                    // back; the page keeps its vertical scroll.
+                    .simultaneousGesture(closeDrag)
+            }
+            if canOpen, !open {
+                Color.clear
+                    .frame(width: 20)
+                    .contentShape(Rectangle())
+                    .gesture(openDrag)
+            }
+        }
+        .animation(.snappy(duration: 0.28), value: open)
+        .animation(.interactiveSpring(), value: drag)
+        .animation(.interactiveSpring(), value: closing)
+    }
+
+    private var openDrag: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                if lane.drawer == nil { model.prepareDrawer(lane.id) }
+                drag = value.translation.width
+            }
+            .onEnded { value in
+                let far = value.translation.width > drawerWidth / 3 || value.predictedEndTranslation.width > drawerWidth
+                drag = 0
+                if far { model.openDrawer(lane.id) }
+            }
+    }
+
+    private var closeDrag: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                let t = value.translation
+                // Sideways, or already pulling: follow the finger. Mostly
+                // vertical is the page scrolling, left alone.
+                if closing != 0 || abs(t.width) > abs(t.height) {
+                    closing = min(t.width, 0)
+                }
+            }
+            .onEnded { value in
+                let t = value.translation
+                let far = closing != 0 && (t.width < -drawerWidth / 3 || value.predictedEndTranslation.width < -drawerWidth / 2)
+                closing = 0
+                if far { model.closeDrawer() }
+            }
+    }
+}
+
+/// A screen's nav bar, drawn from the header its page declares (design doc
+/// §5, "the header is read two ways"): the name and its line in the
+/// middle, the way back leading, the page's controls trailing. Re-derived
+/// on every state snapshot, so a LiveView rename re-titles the bar.
+///
+/// A root with no declared header keeps no bar (a marketing page, the
+/// sign-in root). A pushed screen always has one: native's own back
+/// button pops it, standing in for the page's ‹, so the page's back item
+/// is not drawn twice. Every tap on an item clicks the page's control
+/// (`ShellScreen.activate(item:)`): native never routes.
+struct ScreenChrome: ViewModifier {
+    @ObservedObject var screen: ShellScreen
+    let model: ShellStackModel
+    let pushed: Bool
+    /// In a sheet or popover: the page's ‹ (its way back to the screen
+    /// beneath) is drawn as ✕, which dismisses, since a sheet wears ✕
+    /// only. A page that declares its own close keeps it.
+    var presented: Bool = false
+    /// Whether this screen's lane is the visible one: a hidden lane's
+    /// chrome puts nothing in the bar (a Mac has one window toolbar for
+    /// every lane).
+    var active: Bool = true
+    @Environment(\.shellConfiguration) private var type
+
+    private var header: ShellHeader? { screen.state?.header }
+
+    private var title: String {
+        // A wide window is titled by its page's document, as a Mac window
+        // is; the phone header names the place a phone is in.
+        if model.wideLayout { return model.wideTitle(document: screen.state?.title, header: header?.title) }
+        if let name = header?.title, !name.isEmpty { return model.titleTransform(name) }
+        // A pushed screen is titled by its page.
+        return pushed ? model.titleTransform(screen.state?.title ?? "") : ""
+    }
+
+    /// On a Mac the toolbar is the window's top edge: the title bar is
+    /// hidden under it (the app, `.hiddenTitleBar`), so a page with no
+    /// header (sign-in) still needs it, or the window has nothing to drag
+    /// by. On a phone a root with no header is full screen.
+    private var alwaysBar: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    private var barShown: Bool { pushed || alwaysBar || header != nil }
+
+    /// The toolbar's type: a phone's headline and body; a Mac's 13pt, the
+    /// size its own window titles and toolbar words come in.
+    private var titleFont: Font {
+        #if os(macOS)
+        type.font(size: 13, weight: .semibold, relativeTo: .headline)
+        #else
+        type.font(.headline, weight: .semibold)
+        #endif
+    }
+
+    private var itemFont: Font {
+        #if os(macOS)
+        type.font(size: 13, weight: .medium, relativeTo: .body)
+        #else
+        type.font(.body, weight: .medium)
+        #endif
+    }
+
+    /// The page's large title is on screen and says what the bar would:
+    /// the bar's title steps aside for its own words only.
+    private var headingShown: Bool {
+        // The bar's title is HIDDEN until the page has spoken for its
+        // heading, on every platform: shown on a guess, the old page's
+        // title flashed in the bar on every sidebar click while the new
+        // page was still loading. Then it shows
+        // exactly when the heading is off screen, and nothing else moves
+        // it.
+        guard screen.headingKnown else { return true }
+        return screen.headingVisible
+            && screen.headingText.caseInsensitiveCompare(title) == .orderedSame
+    }
+
+    /// Where the title stands. On a phone, centred, with the way back at
+    /// the leading edge and the page's action at the trailing one. On a wide window,
+    /// leading, up against the sidebar's fold and ‹, since the middle is
+    /// the section switch and the trailing edge is you.
+    private var titlePlacement: ToolbarItemPlacement { model.wideLayout ? .navigation : .principal }
+
+    /// Where a sheet's ✕ stands: a Mac sheet's toolbar drops a
+    /// `.primaryAction` item (the app's own report counted one item, the
+    /// title, with the close declared), and keeps a cancellation action.
+    private var closePlacement: ToolbarItemPlacement {
+        #if os(macOS)
+        .cancellationAction
+        #else
+        .primaryAction
+        #endif
+    }
+
+    private var titleAlignment: HorizontalAlignment { model.wideLayout ? .leading : .center }
+
+    func body(content: Content) -> some View {
+        content
+            // Nothing in the bar for a load or a dropped socket, ever: no
+            // spinner and no
+            // "Reconnecting…" in the title's place. The page's own reconnect pill is the one word on it.
+            .navigationTitle(title)
+            // The divider under the bar, as a Mac window's title bar has it:
+            // none at the page's top, drawn once content scrolls under
+            // (the page reports its edge; the shell cannot see inside a
+            // web view).
+            #if os(iOS)
+            .toolbarBackgroundVisibility(screen.atTop ? .hidden : .visible, for: .navigationBar)
+            #else
+            // A Mac window's bar always has its faint line under it, the
+            // one that separates the title bar from everything else, as
+            // the sidebar's does from the content.
+            .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+            #endif
+            #if os(iOS)
+            // No navigationSubtitle here: the principal item below draws
+            // the line in the app's face, and the bar drew its own on top
+            // of it (two "Not set up"s, one over the other, 2026-10-21).
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(barShown ? .visible : .hidden, for: .navigationBar)
+            #else
+            .toolbar(barShown ? .visible : .hidden, for: .windowToolbar)
+            #endif
+            #if os(macOS)
+            // A Mac window has ONE toolbar, and every lane's NavigationStack
+            // is alive in it. A stack with a push puts its own back button
+            // there under one fixed name, so a second lane with a push asked
+            // for that name again and AppKit killed the app (1.0 (101),
+            // 2026-11-18: a page pushed in Tools while one was pushed in
+            // Workspaces). The stack's own ‹ is hidden; ours is drawn below,
+            // a new item per screen, and only by the lane in view.
+            .navigationBarBackButtonHidden(pushed && !presented)
+            #endif
+            .toolbar {
+                if active {
+                    chromeItems
+                }
+            }
+    }
+
+    @ToolbarContentBuilder private var chromeItems: some ToolbarContent {
+                #if os(macOS)
+                // A pushed screen's ‹, in place of the stack's own (see
+                // `body`): it pops what the stack would have, and ⌘[ is the
+                // same move from the Navigate menu.
+                if pushed, !presented {
+                    ToolbarItem(placement: .navigation) {
+                        Button {
+                            _ = model.dismissTop()
+                        } label: {
+                            Label("Back", systemImage: ShellIconMap.symbol(for: "back"))
+                        }
+                        .help("Back")
+                    }
+                }
+                #endif
+                // The sidebar's show/hide at the far leading edge, where the
+                // HIG puts it: a tap clicks the page's own fold, which the
+                // page hides under this one. Declared
+                // before the title, which stands after it on a wide window.
+                if model.wideLayout, let fold = header?.sidebar {
+                    ToolbarItem(placement: .navigation) {
+                        Button {
+                            screen.activate(item: fold.id)
+                        } label: {
+                            Label(fold.label, systemImage: ShellIconMap.symbol(for: "sidebar"))
+                        }
+                        .help(fold.label)
+                    }
+                }
+                // A root with a screen to its left wears the switcher's
+                // button where ‹ would stand: neither ‹ nor ⋯, drawn as the thing you switch among and named
+                // for the section.
+                if !pushed, !presented, model.hasDrawer(screen) {
+                    ToolbarItem(placement: .navigation) {
+                        Button {
+                            model.openDrawer(for: screen)
+                        } label: {
+                            Label(model.drawerLabel(screen), systemImage: ShellIconMap.symbol(for: model.drawerIcon(screen)))
+                        }
+                        .help(model.drawerLabel(screen))
+                    }
+                } else if !pushed, model.pageBackInBar, let back = header?.back {
+                    ToolbarItem(placement: .navigation) {
+                        Button {
+                            screen.activate(item: back.id)
+                        } label: {
+                            Label(back.label, systemImage: ShellIconMap.symbol(for: "back"))
+                        }
+                    }
+                }
+                // The title drawn as an item of our own, on both platforms:
+                // it is the one way the title and its line come out in the
+                // app's face (ShellConfiguration.fontFamily), since the
+                // bar's own title is set in the system's. On a Mac it is
+                // also what makes the toolbar exist at all: a toolbar with
+                // no items is not made, and then a window with its title
+                // bar hidden has nothing to drag by.
+                ToolbarItem(placement: titlePlacement) {
+                    HStack(spacing: 7) {
+                        // The place's mark beside its name, as the page draws
+                        // it (a logo, an avatar, a lettered badge), floated up
+                        // with the title as the App Store floats an app's icon.
+                        if let mark = screen.mark, !headingShown {
+                            MarkView(mark: mark)
+                        }
+                        VStack(alignment: titleAlignment, spacing: 1) {
+                            // The title, and only ever the title: no spinner, no
+                            // "Reconnecting…" (a word that came and went was
+                            // "jank"). Blank while the page's
+                            // own heading is on screen: the heading is the
+                            // large title, and the bar says it only once it
+                            // has scrolled away.
+                            Text(title)
+                                .font(titleFont)
+                                .opacity(headingShown ? 0 : 1)
+                            // One line on a wide window, as Finder names a
+                            // window beside its toolbar's controls: a second
+                            // line under the title is a phone's.
+                            if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
+                                Text(sub).font(type.font(.caption)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .animation(.easeInOut(duration: 0.18), value: headingShown)
+                }
+                // A Mac's toolbar wraps each item in a glass capsule; a title
+                // is not a button and wears none (2026-10-22).
+                .sharedBackgroundVisibility(.hidden)
+                // One toolbar on a wide window: the
+                // web's masthead hides under this one, which carries what the
+                // masthead did, natively. Its middle is the section switch,
+                // Workspaces | Tools, the platform's own segmented control
+                // ("there is kind of a switcher type of UI ... part of the
+                // glass toolkit"); the wordmark is not carried ("that G-brain
+                // thing on the top left ... we don't need that").
+                // Each section is its picture and its word, as the masthead
+                // draws them, in the platform's own
+                // segmented control, the lit one the section in view. A
+                // group of bordered toggles was tried first and was not
+                // glass ("looks like shit right now", padding and all).
+                if model.wideLayout, !presented, model.sectionTabs.count > 1 {
+                    ToolbarItem(placement: .principal) {
+                        #if os(macOS)
+                        // AppKit's own segmented control: SwiftUI's draws a
+                        // segment's picture OR its words on a Mac, never both.
+                        // A click on the section already lit opens that
+                        // section's own list (the workspaces, the Tools
+                        // overview): what the web's masthead tab does, and
+                        // what a phone's re-tapped tab does. A segmented control's own convention
+                        // is a no-op there; this is the one way from inside
+                        // a workspace back to the list without the rail.
+                        SectionSwitch(tabs: model.sectionTabs, active: model.activeSection) { id in
+                            model.activateTab(id, page: id == model.activeSection)
+                        }
+                        #else
+                        Picker("Section", selection: Binding(
+                            get: { model.activeSection ?? "" },
+                            set: { id in if id != model.activeSection, !id.isEmpty { model.activateTab(id) } }
+                        )) {
+                            ForEach(model.sectionTabs) { tab in
+                                // The section's word, plural, as the masthead
+                                // had it; the tab's own is the phone's place.
+                                Label(tab.section ?? tab.label, systemImage: ShellIconMap.symbol(for: tab.icon ?? "circle"))
+                                    .tag(tab.id)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        #endif
+                    }
+                }
+                // You, at the trailing edge, on every screen of a wide
+                // window: the email, opening the switcher as the web's
+                // corner does.
+                if model.wideLayout, !presented, !model.accountDetail.isEmpty,
+                   model.lineageTabs.contains(where: { $0.id == "account" }) {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            model.activateTab("account", page: true)
+                        } label: {
+                            Label(model.accountDetail, systemImage: ShellIconMap.symbol(for: "account"))
+                                .labelStyle(.titleAndIcon)
+                                .font(itemFont)
+                                // Room either side of the picture and the
+                                // email: the capsule hugged them.
+                                .padding(.horizontal, 8)
+                        }
+                        .help("Accounts")
+                    }
+                }
+                // A presented screen always has a way out: ✕, and Escape,
+                // unless the page declares its own close. A Mac page has no
+                // phone header to take ✕ from, and a Mac sheet has no swipe,
+                // so the store's sheet could not be closed at all.
+                // On a Mac the sheet draws its own ✕ (`PresentedClose`); a
+                // toolbar close there stood as a second one, at the sheet's
+                // foot.
+                #if os(iOS)
+                if presented, !(header?.trailing ?? []).contains(where: { $0.id == "close" || $0.icon == "close" }) {
+                    ToolbarItem(placement: closePlacement) {
+                        Button {
+                            _ = model.dismissTop()
+                        } label: {
+                            Label("Close", systemImage: ShellIconMap.symbol(for: "close"))
+                        }
+                        .keyboardShortcut(.cancelAction)
+                    }
+                }
+                #endif
+                ToolbarItemGroup(placement: .primaryAction) {
+                    // One role the bar stands in for: `account`, when the
+                    // bar has an Account tab (the app's way to the
+                    // switcher; the web keeps you top right). The `menu`
+                    // role is a tap like any other: ⋯ opens the web's own
+                    // menu page, with everything on it.
+                    // A wide window draws none of the page's items: its
+                    // masthead and rails are on the page, as in a browser.
+                    ForEach((header?.trailing ?? []).filter { item in
+                        !model.wideLayout && !(item.id == "account" && model.barPresent)
+                    }) { item in
+                        Button {
+                            screen.activate(item: item.id)
+                        } label: {
+                            if item.id == "account", !pushed {
+                                // The switcher, worded, where the Mac's masthead
+                                // showed the email.
+                                Text(item.label).font(itemFont)
+                            } else if item.id == "action", let icon = item.icon {
+                                // The page's action is its picture alone, as Notes
+                                // and Mail draw theirs; its words are its
+                                // accessible name and, on a Mac, its tooltip.
+                                Image(systemName: ShellIconMap.symbol(for: icon))
+                                    .accessibilityLabel(item.label)
+                                    .help(item.label)
+                            } else if let icon = item.icon {
+                                Label(item.label, systemImage: ShellIconMap.symbol(for: icon))
+                            } else {
+                                Text(item.label).font(itemFont)
+                            }
+                        }
+                    }
+                }
+    }
+}
+
+#if os(macOS)
+/// The Mac toolbar's section switch, Workspaces | Tools: AppKit's segmented
+/// control, which is the glass segmented control of a Tahoe toolbar and
+/// draws each segment's picture beside its words. SwiftUI's segmented picker draws one or the other on a Mac,
+/// and a group of bordered toggles was not glass.
+struct SectionSwitch: NSViewRepresentable {
+    var tabs: [ShellTab]
+    var active: String?
+    var select: (String) -> Void
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl()
+        control.segmentStyle = .automatic
+        control.trackingMode = .selectOne
+        control.controlSize = .regular
+        control.target = context.coordinator
+        control.action = #selector(Coordinator.changed(_:))
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.ids = tabs.map(\.id)
+        context.coordinator.select = select
+        if control.segmentCount != tabs.count { control.segmentCount = tabs.count }
+        let font = control.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize(for: control.controlSize))
+        for (i, tab) in tabs.enumerated() {
+            let word = tab.section ?? tab.label
+            control.setLabel(word, forSegment: i)
+            let image = NSImage(systemSymbolName: ShellIconMap.symbol(for: tab.icon ?? "circle"), accessibilityDescription: word)
+            control.setImage(image, forSegment: i)
+            control.setImageScaling(.scaleProportionallyDown, forSegment: i)
+            control.setToolTip(word, forSegment: i)
+            // Room around each segment's picture and words: a segment sized
+            // to fit sets them tight against the capsule. A width, not a control size,
+            // so the glass keeps its height and its type.
+            let words = (word as NSString).size(withAttributes: [.font: font]).width
+            let picture = image?.size.width ?? 16
+            control.setWidth(ceil(words + picture + 6 + 2 * 14), forSegment: i)
+        }
+        control.selectedSegment = tabs.firstIndex(where: { $0.id == active }) ?? -1
+        control.sizeToFit()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject {
+        var ids: [String] = []
+        var select: (String) -> Void = { _ in }
+        @objc func changed(_ control: NSSegmentedControl) {
+            let i = control.selectedSegment
+            if i >= 0, i < ids.count { select(ids[i]) }
+        }
+    }
+}
+#endif
+
+/// A Mac sheet's ✕, drawn in the sheet: its NavigationStack materializes
+/// no toolbar items at all (the app's own report counted none on the sheet
+/// window, title included), so the toolbar's close never appeared and the
+/// only way out was Escape. A page that declares its own close keeps it. On a phone the
+/// toolbar's ✕ stands, and this draws nothing.
+struct PresentedClose: ViewModifier {
+    @ObservedObject var screen: ShellScreen
+    let model: ShellStackModel
+    @Environment(\.shellConfiguration) private var type
+
+    private var declaresClose: Bool {
+        (screen.state?.header?.trailing ?? []).contains(where: { $0.id == "close" || $0.icon == "close" })
+    }
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.overlay(alignment: .topTrailing) {
+            if !declaresClose {
+                Button {
+                    _ = model.dismissTop()
+                } label: {
+                    Image(systemName: ShellIconMap.symbol(for: "close"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Close")
+                .padding(12)
+            }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// The place's mark in the bar: a picture the page drew, a picture at a
+/// URL, or a lettered badge in the page's colours, 22pt and rounded.
+struct MarkView: View {
+    let mark: ShellMark
+    @Environment(\.shellConfiguration) private var type
+
+    var body: some View {
+        Group {
+            if let data = mark.image, let image = platformImage(data) {
+                image.resizable().scaledToFit()
+            } else if let src = mark.src, let url = URL(string: src) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFit() } else { Color.clear }
+                }
+            } else if let text = mark.text {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous).fill(color(mark.background) ?? Color.primary)
+                    Text(text)
+                        .font(type.font(size: 11, weight: .semibold, relativeTo: .caption))
+                        .foregroundStyle(color(mark.foreground) ?? Color.white)
+                }
+            }
+        }
+        .frame(width: 22, height: 22)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private func platformImage(_ data: Data) -> Image? {
+        #if os(iOS)
+        return UIImage(data: data).map(Image.init(uiImage:))
+        #else
+        return NSImage(data: data).map(Image.init(nsImage:))
+        #endif
+    }
+
+    /// `#rrggbb`, `rgb(…)` or `rgba(…)`, as a canvas normalises the page's colour.
+    private func color(_ css: String?) -> Color? {
+        guard let css else { return nil }
+        if css.hasPrefix("#"), css.count == 7, let v = UInt32(css.dropFirst(), radix: 16) {
+            return Color(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
+        }
+        guard let open = css.firstIndex(of: "("), let close = css.lastIndex(of: ")") else { return nil }
+        let parts = css[css.index(after: open)..<close]
+            .split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" })
+            .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard parts.count >= 3 else { return nil }
+        let a = parts.count > 3 ? parts[3] : 1
+        if a == 0 { return nil }
+        return Color(red: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255).opacity(a)
+    }
+}
+
+/// One screen: its web view over its theme background. Deliberately
+/// chrome-less — the tab bar is CONTAINER chrome (ShellStack renders one
+/// stationary bar above the whole stack); compose GlassTabBar yourself in
+/// custom arrangements.
+public struct ShellScreenView: View {
+    @ObservedObject var screen: ShellScreen
+    /// Painted until this screen's own document reports a theme — a pushed
+    /// screen inherits the presenting screen's color so transitions never
+    /// flash a foreign background.
+    var fallbackColor: Color?
+
+    public init(screen: ShellScreen, fallbackColor: Color? = nil) {
+        self.screen = screen
+        self.fallbackColor = fallbackColor
+    }
+
+    /// DEBUG origin hint for the offline card — the app injects it so the
+    /// package stays app-agnostic.
+    public static var offlineOriginHint: String?
+
+    public var body: some View {
+        ShellWebView(screen: screen)
+            .overlay {
+                if screen.loadFailure != nil {
+                    OfflineView(screen: screen, originHint: Self.offlineOriginHint)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(
+                            (screen.state?.themeColor.flatMap(Color.cssHex)
+                                ?? fallbackColor ?? Color.platformBackground)
+                                .ignoresSafeArea()
+                        )
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: screen.loadFailure)
+            // Container inset only (home indicator, glass bar) — NOT the
+            // keyboard region: the web view must END at the keyboard's top
+            // edge so the page's h-dvh layout genuinely shrinks and the
+            // composer rises with the transcript intact. Ignoring all
+            // regions left a full-height page for WebKit to PAN when the
+            // caret needed revealing — transcript shoved off-screen,
+            // composer stranded mid-air (caught on a phone, twice).
+            .ignoresSafeArea(.container, edges: .bottom)
+        .background(
+            (screen.state?.themeColor.flatMap(Color.cssHex)
+                ?? fallbackColor
+                ?? Color.platformBackground)
+                .ignoresSafeArea()
+        )
+    }
+}
+
+extension View {
+    /// Sheet affordances that only exist on iOS (detents, drag indicator).
+    @ViewBuilder func sheetChrome() -> some View {
+        #if os(iOS)
+        self.presentationDetents([.large]).presentationDragIndicator(.visible)
+        #else
+        // Room for a flow's pages (the store's cards, the door): a
+        // narrower sheet read cramped.
+        self.frame(minWidth: 560, minHeight: 700)
+        #endif
+    }
+}
+
+#if os(iOS)
+/// The in-app browser for external links (ShellConfiguration.ExternalLinks
+/// .inAppBrowser): Safari's cookie jar, Reader, share sheet — the user
+/// never loses their place in the app.
+struct SafariView: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        SFSafariViewController(url: url)
+    }
+    func updateUIViewController(_ vc: SFSafariViewController, context: Context) {}
+}
+#endif
+
+extension Color {
+    /// The platform's neutral background, for when no theme is known yet.
+    static var platformBackground: Color {
+        #if os(iOS)
+        Color(uiColor: .systemBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
+    }
+
+    /// Parses the CSS color shapes theme derivation produces: `#RGB` /
+    /// `#RRGGBB` from metas, `rgb()` / `rgba()` from the bridge's pixel
+    /// normalization. THE ONLY two shapes native accepts — anything else is
+    /// the bridge's job to normalize (interfaces §5).
+    public static func cssHex(_ css: String) -> Color? {
+        guard let c = cssColorComponents(css) else { return nil }
+        return Color(red: c.r, green: c.g, blue: c.b).opacity(c.a)
+    }
+
+    /// Testable core of the parser: 0-1 components, nil on anything but
+    /// hex/rgb()/rgba().
+    public static func cssColorComponents(
+        _ css: String
+    ) -> (r: Double, g: Double, b: Double, a: Double)? {
+        let s = css.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("rgb") {
+            let nums = s.drop(while: { $0 != "(" }).dropFirst().prefix(while: { $0 != ")" })
+                .split(separator: ",")
+                .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            guard nums.count >= 3 else { return nil }
+            return (nums[0] / 255, nums[1] / 255, nums[2] / 255, nums.count >= 4 ? nums[3] : 1)
+        }
+        var hex = s
+        guard hex.hasPrefix("#") else { return nil }
+        hex.removeFirst()
+        if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
+        guard hex.count == 6, let v = UInt64(hex, radix: 16) else { return nil }
+        return (
+            Double((v >> 16) & 0xFF) / 255,
+            Double((v >> 8) & 0xFF) / 255,
+            Double(v & 0xFF) / 255,
+            1
+        )
+    }
+}

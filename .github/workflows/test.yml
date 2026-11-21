@@ -1,0 +1,13 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    # The package needs the macOS 26 SDK (WebKit for SwiftUI, Liquid Glass).
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift test

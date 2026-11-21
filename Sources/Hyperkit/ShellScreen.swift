@@ -1,0 +1,639 @@
+import SwiftUI
+import WebKit
+
+/// One screen = one WKWebView + its latest ShellState. Screens share a
+/// process pool and the default website data store so cookies (session,
+/// gate) span every screen (design doc §5).
+@MainActor
+public final class ShellScreen: NSObject, ObservableObject, Identifiable {
+    public let id = UUID()
+    public let webView: WKWebView
+    // internal(set): a contract test stands a document up without a web view.
+    @Published public internal(set) var state: ShellState?
+    /// Set once native chrome for this screen is confirmed on screen; only
+    /// then is the web chrome hidden (handshake, design doc §5).
+    @Published public var acked = false
+
+    /// Why this screen has nothing to show (design doc §8): the container
+    /// owns connectivity knowledge — a webview whose origin is unreachable
+    /// renders VOID, and a captive portal renders someone else's page.
+    /// Cleared the moment a same-origin document commits.
+    public enum LoadFailure: Equatable {
+        /// No route to the origin — airplane mode, wrong network, LAN
+        /// origin from the outside world.
+        case unreachable
+        /// The load is timing out — poor connectivity, half-working wifi.
+        case timedOut
+        /// The main frame landed on a FOREIGN host we never sent it to:
+        /// the classic captive-portal hijack. Never render it as ours.
+        case hijacked
+        /// The server drew a line (`X-Shell-Minimum-Build`) and this app's
+        /// build is below it: the page would not work, so the update
+        /// card stands in for it (design doc, "Compatibility").
+        case outdated
+    }
+
+    @Published public private(set) var loadFailure: LoadFailure?
+
+    /// Something is on its way: a document (the shell sees it start and
+    /// finish) or a round trip the page is waiting on (LiveView's
+    /// page-loading events, through the bridge). The bar draws the
+    /// platform's indicator from this, after a beat, so a fast answer
+    /// shows nothing and a slow one shows the truth; the web's own bar
+    /// stays out of the app, because it could only ever see half.
+    @Published public private(set) var loading = false
+    /// The page's socket dropped and is on its way back (LiveView's
+    /// page-loading reason "error"): the shell words this one, after a
+    /// grace period, where the web's own pill would have said it.
+    @Published public private(set) var reconnecting = false
+    /// A new document is on its way and has not reported: from the main
+    /// frame's provisional navigation until the bridge's first state. A
+    /// sheet hides its web view meanwhile, so a flow's landing never paints
+    /// inside it.
+    @Published public private(set) var documentPending = false
+    /// The page's own heading (its large title) is on screen: the bar's
+    /// title stays blank until it scrolls away.
+    @Published public private(set) var headingVisible = false
+    /// Whether the page has said anything about its heading yet. Until it
+    /// has, the bar holds its title: a title shown for a frame and then
+    /// hidden under the heading was a flash on every load. The bridge speaks before the document's state, and
+    /// says "none" for a page without a heading, so the wait is a tick.
+    @Published public private(set) var headingKnown = false
+    /// What that heading says: the bar's title steps aside only for its
+    /// own words (Connectors over "Connectors"), not for a page's heading
+    /// under a different title (Skills under the workspace's name).
+    @Published public private(set) var headingText = ""
+    /// The place's mark, as the page drew it beside its name: a picture,
+    /// or a lettered badge's letter and colours.
+    @Published public private(set) var mark: ShellMark?
+    /// The page is at its top: the bar stands with no divider, as a Mac
+    /// window's title bar does, until content scrolls under it.
+    @Published public private(set) var atTop = true
+    private var documentLoading = false { didSet { loading = documentLoading || pageLoading } }
+    private var pageLoading = false {
+        didSet {
+            loading = documentLoading || pageLoading
+            if !pageLoading { reconnecting = false }
+        }
+    }
+
+    /// Retry the last intent (the offline screen's one button).
+    public func retry() {
+        loadFailure = nil
+        if let url = requestedURL { load(url) } else { reload() }
+    }
+
+    func classify(_ error: Error) {
+        loadWatchdog?.cancel()
+        documentLoading = false
+        let code = (error as NSError).code
+        switch code {
+        case NSURLErrorNotConnectedToInternet,
+             NSURLErrorCannotFindHost,
+             NSURLErrorCannotConnectToHost,
+             NSURLErrorNetworkConnectionLost,
+             NSURLErrorDNSLookupFailed,
+             NSURLErrorInternationalRoamingOff,
+             NSURLErrorDataNotAllowed:
+            loadFailure = .unreachable
+        case NSURLErrorTimedOut:
+            loadFailure = .timedOut
+        case NSURLErrorCancelled:
+            break // policy denials and our own interceptions, not failures
+        case 102 where (error as NSError).domain == "WebKitErrorDomain":
+            // WebKitErrorFrameLoadInterruptedByPolicyChange: a navigation
+            // cancelled at the RESPONSE, which is ours when the stack
+            // presents a sign-in page as a sheet instead of letting this
+            // screen paint it (design doc §3 source 2). Not a failure.
+            break
+        default:
+            // Unknown shapes still deserve a way out over a void.
+            loadFailure = .unreachable
+        }
+    }
+
+    /// THE event stream (interfaces doc §5): every message a screen emits,
+    /// normalized. One subscriber — the orchestrator.
+    public var onEvent: ((ShellScreen, ShellScreenEvent) -> Void)?
+    /// Policy hook (interfaces doc §4): return false to take the navigation
+    /// away from the web view — e.g. hand /auth/google to
+    /// ASWebAuthenticationSession, or a cross-origin URL to the system
+    /// browser. Nil = allow everything same-origin. (Separate from onEvent
+    /// because it must ANSWER, synchronously.)
+    public var navigationPolicy: ((URL) -> Bool)?
+
+    /// The response's declared presentation (`X-Shell-Present`, design doc §3
+    /// source 2), asked before the document is committed: true means the
+    /// stack presents that URL elsewhere (a sheet over this screen) and
+    /// this screen must NOT paint it. The only source that can speak for a
+    /// redirect's destination before it is on screen: the meta (source 3)
+    /// arrives after the paint, which flashed the sign-in page in the main
+    /// window before it became a sheet.
+    public var presentFromResponse: ((ShellPresentation, URL) -> Bool)?
+
+    private let uiSink = UISink()
+
+    /// The origin this screen trusts bridge messages from (S1: the script-
+    /// message handler is reachable from EVERY frame, including cross-origin
+    /// iframes embedded in our pages — messages from anywhere else are
+    /// dropped before parsing).
+    public let origin: URL?
+
+    /// This app's build, compared against the line a server draws
+    /// (`X-Shell-Minimum-Build`). Zero says nothing and is never outdated.
+    public let build: Int
+
+    public init(
+        userAgentSuffix: String = "Hyperkit/0",
+        build: Int = 0,
+        queries: [String: ShellQuery] = ShellQuery.defaults,
+        origin: URL? = nil
+    ) {
+        self.origin = origin
+        self.build = build
+        let config = WKWebViewConfiguration()
+        // Cookie/session sharing comes from the shared default data store;
+        // WKProcessPool has been an inert deprecation since iOS 15.
+        config.websiteDataStore = .default()
+        config.applicationNameForUserAgent = userAgentSuffix
+        let controller = WKUserContentController()
+        // The shell's mark on the document, before anything paints (main
+        // doc §5, "Native detection"): the shell draws every piece of
+        // chrome a page declares, so the page's own copy is hidden from
+        // its first frame. It used to wait for the handshake ack, one
+        // round trip after the document ended, and every full load (the
+        // hub's Workspaces | Tools, two live sessions) flashed the web
+        // header under the native bar for that round trip. The ack
+        // still hands the page the chrome's geometry (§7).
+        controller.addUserScript(WKUserScript(
+            source: Self.markScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        controller.addUserScript(WKUserScript(
+            source: ShellBridge.source(queries: queries),
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        ))
+        config.userContentController = controller
+
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.uiDelegate = uiSink
+        // The container paints the page's theme color (ShellScreenView); a
+        // transparent web view lets it show through before first paint, so
+        // pushes never flash white (caught on camera in loop v8).
+        #if os(iOS)
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        #else
+        webView.setValue(false, forKey: "drawsBackground")
+        #endif
+        super.init()
+        uiSink.owner = self
+        controller.add(ScriptSink(owner: self), name: ShellBridge.messageHandlerName)
+        webView.navigationDelegate = self
+        // WebKit's OWN history swipe stays off: the shell's stack is the
+        // way back, and a screen reached inline has the page's ‹ in the
+        // bar. With it on, a swipe slid the page over WebKit's stale
+        // snapshot of the one before (rendered before dark mode fell:
+        // "looks like shit because of the white background"), went back
+        // while a slow link was still loading and then landed on it
+        // anyway, and after an account switch walked into the old
+        // account's pages. The native pop of a pushed
+        // screen is untouched.
+        webView.allowsBackForwardNavigationGestures = false
+        // A long-press peek renders in a preview web view that shares this
+        // configuration, bridge and all, and would speak as this screen.
+        webView.allowsLinkPreview = false
+    }
+
+    /// The last URL this screen was ASKED to load. `webView.url` lags until
+    /// the navigation commits (nil for a screen mid-birth), and `state` only
+    /// exists after the bridge reports — this is the intent, available
+    /// synchronously. The under-synthesis skip check reads it.
+    public private(set) var requestedURL: URL?
+
+    private var processDeaths: [Date] = []
+
+    public func load(_ url: URL) {
+        requestedURL = url
+        webView.load(URLRequest(url: url))
+        armLoadWatchdog()
+    }
+
+    /// Loads a request the app built itself (the sign-in exchange, a POST
+    /// carrying a credential in its body). The intent kept for Retry and
+    /// "Open in Browser" is the origin, never the request: neither may
+    /// replay a credential.
+    public func load(_ request: URLRequest) {
+        requestedURL = origin
+        webView.load(request)
+        armLoadWatchdog()
+    }
+
+    /// An unroutable origin HANGS — TCP keeps trying for 60+ seconds
+    /// before iOS reports anything, and the screen is void the whole
+    /// time (a LAN dev origin from outside the building; caught blank on
+    /// a phone AND blank again in the sim repro). If nothing commits
+    /// within the grace window, say so proactively; the load keeps
+    /// trying underneath, a late commit clears the card, and a real
+    /// error upgrades the message.
+    private var loadWatchdog: Task<Void, Never>?
+    private var committedSinceLoad = false
+
+    private func armLoadWatchdog(seconds: Double = 8) {
+        committedSinceLoad = false
+        loadWatchdog?.cancel()
+        loadWatchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled,
+                  !self.committedSinceLoad, self.loadFailure == nil
+            else { return }
+            self.loadFailure = .timedOut
+        }
+    }
+
+    public func reload() {
+        webView.reload()
+    }
+
+    #if os(iOS)
+    /// Attach the web view to the key window — invisible, behind everything,
+    /// inert — so WebKit treats it as displayable and RENDERS while the push
+    /// animation runs. A detached web view defers first paint until it joins
+    /// a window, which reads as "slide over, THEN the page loads."
+    /// SwiftUI's representable re-parents the view when the destination
+    /// appears; `ShellWebView.makeUIView` undoes the invisibility.
+    public func warmAttach() {
+        guard webView.superview == nil,
+              let window = UIApplication.shared.connectedScenes
+                  .compactMap({ $0 as? UIWindowScene })
+                  .flatMap(\.windows)
+                  .first(where: \.isKeyWindow)
+        else { return }
+        webView.frame = window.bounds
+        webView.alpha = 0.02
+        webView.isUserInteractionEnabled = false
+        window.insertSubview(webView, at: 0)
+    }
+
+    func adoptFromWarm() {
+        webView.alpha = 1
+        webView.isUserInteractionEnabled = true
+    }
+    #endif
+
+    /// Native tab tap → click the real anchor. Native never routes (design doc §2).
+    public func activate(tab id: String) {
+        webView.evaluateJavaScript("window.__lvShellActivate(\(jsString(id)))")
+    }
+
+    /// Native nav-bar item tap → click the header's own control (design doc
+    /// §5). Same rule as the tabs: the page decides where it goes.
+    public func activate(item id: String) {
+        webView.evaluateJavaScript("window.__lvShellItem(\(jsString(id)))")
+    }
+
+    /// What marks a document as the shell's at its first byte. The CSS
+    /// under `.shell-native` hides the page's own chrome and listens for
+    /// the chrome inset.
+    /// The mark that says native chrome stands in for the page's: a
+    /// phone-shaped window only. A wide window (a Mac, an iPad at full
+    /// width) keeps the web's own masthead and rails, as a browser does.
+    /// The page's own
+    /// breakpoint decides, live, so an iPad split that narrows the window
+    /// gets the bar and the mark together.
+    public static let markScript = #"""
+    (function () {
+      // Any window the app opens has the toolbar, which draws the page's
+      // sidebar fold (shell-toolbar); only a phone-shaped one has the
+      // bar and the native header (shell-native).
+      document.documentElement.classList.add("shell-toolbar");
+      var compact = window.matchMedia("(max-width: 767px)");
+      function mark() { document.documentElement.classList.toggle("shell-native", compact.matches); }
+      mark();
+      if (compact.addEventListener) { compact.addEventListener("change", mark); }
+    })();
+    """#
+
+    /// Handshake ack: native chrome is rendered — hand the page the
+    /// chrome's geometry (design doc §7: the one fact that flows client →
+    /// server; the web pads with the CSS var). The class is already on
+    /// the document (`markScript`); adding it again is nothing.
+    public func ackChrome() {
+        guard !acked else { return }
+        acked = true
+        webView.evaluateJavaScript(isDrawer ? "window.__lvShellAck(\"drawer\");" : "window.__lvShellAck();")
+        setChromeInset(isDrawer ? 0 : chromeInset)
+    }
+
+    /// The screen to the left of a section's root (the workspaces list
+    /// beside a workspace, the switcher beside the account page): no
+    /// native bar over it, so its page keeps its own header, and no glass
+    /// bar under it.
+    public var isDrawer = false
+
+    /// The container's current chrome inset (physical bottom edge → top of
+    /// the glass bar; 0 while the keyboard has the bar's place). Owned and
+    /// kept current by the stack model — the container MEASURES its chrome,
+    /// it never assumes a number: a hard-coded 136 outlived the bar it was
+    /// sized for (Lifecycle family, 2026-09-22).
+    public var chromeInset: CGFloat = 0
+
+    /// The chrome inset is LIVE geometry, not a constant: when the keyboard
+    /// rises the glass bar leaves and the inset goes to 0, so the composer
+    /// keeps one constant gap to whatever is beneath it — glass when idle,
+    /// keyboard when typing. CSS transitions animate the change page-side;
+    /// no page JS ever measures anything (custody: geometry is the
+    /// container's, and this var is its one voice).
+    public func setChromeInset(_ insetBottom: CGFloat) {
+        let insetBottom = isDrawer ? 0 : insetBottom // no glass bar under the screen to the left
+        webView.evaluateJavaScript(
+            """
+            document.documentElement.style.setProperty("--shell-inset-bottom", "\(Int(insetBottom))px");
+            """
+        )
+    }
+
+    /// Suspend/resume (design doc §5): a fully covered screen drops its
+    /// LiveSocket; the document stays warm. Resume reconnects → LiveView
+    /// rejoins → fresh render, so staleness is structurally impossible.
+    public func setSuspended(_ suspended: Bool) {
+        let js = suspended
+            ? "window.liveSocket && window.liveSocket.disconnect()"
+            : "window.liveSocket && window.liveSocket.connect()"
+        webView.evaluateJavaScript(js)
+    }
+
+    /// One bridge message, as the script sink hands it over (internal so
+    /// the contract tests can feed one).
+    func receive(_ body: Any) {
+        guard let dict = body as? [String: Any] else { return }
+        if dict["kind"] as? String == "navigate",
+           let raw = dict["present"] as? String {
+            // Unknown presentations degrade to inline = drop (design doc §9).
+            guard let present = ShellPresentation(rawValue: raw) else { return }
+            let url = (dict["href"] as? String).flatMap(URL.init(string:))
+            // data-shell-under is a server path — resolve against the origin
+            // (an absent or malformed value degrades to a plain push, §9).
+            let under = (dict["under"] as? String).flatMap {
+                URL(string: $0, relativeTo: origin)?.absoluteURL
+            }
+            onEvent?(self, .navigate(url, present, under))
+            return
+        }
+        if dict["kind"] as? String == "prewarm",
+           let url = (dict["href"] as? String).flatMap(URL.init(string:)) {
+            onEvent?(self, .prewarm(url))
+            return
+        }
+        if dict["kind"] as? String == "heading", let visible = dict["visible"] as? Bool {
+            let text = dict["text"] as? String ?? ""
+            if headingText != text { headingText = text }
+            if headingVisible != visible { headingVisible = visible }
+            if !headingKnown { headingKnown = true }
+            return
+        }
+        if dict["kind"] as? String == "mark" {
+            let next = ShellMark(dict)
+            if next != mark { mark = next }
+            return
+        }
+        if dict["kind"] as? String == "edge", let top = dict["top"] as? Bool {
+            if atTop != top { atTop = top }
+            return
+        }
+        if dict["kind"] as? String == "scroll", let down = dict["down"] as? Bool {
+            onEvent?(self, .scroll(down: down))
+            return
+        }
+        if dict["kind"] as? String == "loading", let on = dict["on"] as? Bool {
+            pageLoading = on
+            if on { reconnecting = (dict["reason"] as? String) == "error" }
+            return
+        }
+        if dict["kind"] as? String == "action",
+           let name = dict["name"] as? String {
+            var params: [String: String] = [:]
+            for key in ["href", "status", "then"] {
+                if let value = dict[key] as? String { params[key] = value }
+            }
+            onEvent?(self, .action(name, params))
+            return
+        }
+        guard dict["kind"] as? String == "state",
+              let data = try? JSONSerialization.data(withJSONObject: dict),
+              let state = try? JSONDecoder().decode(ShellState.self, from: data)
+        else { return }
+        let previousURL = self.state?.url
+        documentPending = false
+        self.state = state
+        onEvent?(self, .state(state))
+        // Ack per state delivery, not via SwiftUI onChange — two successive
+        // documents can produce EQUAL states (assume-redirect back to the same
+        // URL), and onChange won't fire on equality. `acked` resets in
+        // didCommit, so this is exactly once per document.
+        // Native chrome is the glass bar OR the nav bar (design doc §5): a
+        // hub with no tabs still has a header for native to draw, and the
+        // web header must hide for it. SwiftUI renders both from this same
+        // state synchronously, so the ack holds its promise either way.
+        if !state.tabs.isEmpty || state.header != nil { ackChrome() }
+        // A document's own declaration never promotes it: how a page opens
+        // is the link's word (or the server's, on the response); the
+        // page's word only keeps a sheet already up. Redirect chains into sign-in say sheet on
+        // the response, which is what presents them.
+    }
+
+    private func jsString(_ s: String) -> String {
+        let data = try? JSONSerialization.data(withJSONObject: [s])
+        let json = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        return String(json.dropFirst().dropLast())
+    }
+}
+
+extension ShellScreen: WKNavigationDelegate {
+    /// The web process died — reload the URL, never white-screen
+    /// (design doc §8; interfaces doc §6). A page that keeps killing it would
+    /// reload forever, so a fourth death within a minute stops and shows
+    /// the offline card, whose Retry starts over.
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        let now = Date()
+        processDeaths = processDeaths.filter { now.timeIntervalSince($0) < 60 } + [now]
+        guard processDeaths.count <= 3 else {
+            loadFailure = .unreachable
+            return
+        }
+        webView.reload()
+    }
+
+    /// A new document committed: its bridge state is gone, so the
+    /// handshake starts over and the chrome inset is handed to it again.
+    /// The ack is per-DOCUMENT, never per-screen (a stale one left a
+    /// document without its inset, caught on camera in the first demo
+    /// run); the `shell-native` class needs no handshake, the user script
+    /// puts it on every document at its start.
+    public func webView(
+        _ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!
+    ) {
+        mark = nil
+        atTop = true
+        headingKnown = false // the new document speaks for its own heading
+        headingVisible = false
+        documentPending = true
+        documentLoading = true
+        // A new document's page is not mid-round-trip; the old one's
+        // events do not carry over.
+        pageLoading = false
+    }
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        documentLoading = false
+    }
+
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        acked = false
+        committedSinceLoad = true
+        loadWatchdog?.cancel()
+        // A committed document answers "why is this screen blank": ours →
+        // all clear; a FOREIGN host we never navigated to → the captive-
+        // portal hijack (never render someone else's page as the app's —
+        // the person signs into the network in Safari, not in here).
+        if let origin, let url = webView.url, !url.isSameOrigin(as: origin) {
+            loadFailure = .hijacked
+        } else {
+            loadFailure = nil
+        }
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        documentPending = false
+        classify(error)
+    }
+
+    public func webView(
+        _ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error
+    ) {
+        documentPending = false
+        classify(error)
+    }
+
+    public func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url,
+              navigationAction.targetFrame?.isMainFrame != false
+        else { return decisionHandler(.allow) }
+        // No policy set (a screen used outside a ShellStack): only our own
+        // origin loads, never "anything, since nobody said no".
+        let allowed = navigationPolicy?(url) ?? (origin.map { url.isSameOrigin(as: $0) } ?? false)
+        decisionHandler(allowed ? .allow : .cancel)
+    }
+
+    /// Source 2 (design doc §3): the response names its presentation, and it
+    /// is authoritative for a redirect's destination. Read here, before
+    /// the document commits, so a page the stack will present as a sheet
+    /// never paints in this screen first.
+    public func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        // Compatibility (design doc): the server says the oldest build it
+        // still serves; below that line the page would not work, so the
+        // update card stands in and the document never commits.
+        if navigationResponse.isForMainFrame,
+           let response = navigationResponse.response as? HTTPURLResponse,
+           let minimum = response.value(forHTTPHeaderField: "X-Shell-Minimum-Build").flatMap(Int.init),
+           ShellConfiguration.outdated(build: build, minimum: minimum) {
+            loadWatchdog?.cancel()
+            loadFailure = .outdated
+            return decisionHandler(.cancel)
+        }
+        guard navigationResponse.isForMainFrame,
+              let response = navigationResponse.response as? HTTPURLResponse,
+              let url = response.url,
+              let raw = response.value(forHTTPHeaderField: "X-Shell-Present"),
+              let present = ShellPresentation(rawValue: raw.lowercased()),
+              presentFromResponse?(present, url) == true
+        else { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+    }
+}
+
+/// WKWebView silently IGNORES target="_blank" unless a UI delegate handles
+/// the popup request (caught via the dev mailbox's injected target=_blank
+/// claim links dead-tapping on the phone). Shells have no window-spawning:
+/// popups degrade to a same-view navigation, routed through the same
+/// policy as everything else via navigationPolicy on the subsequent load.
+private final class UISink: NSObject, WKUIDelegate {
+    weak var owner: ShellScreen?
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            Task { @MainActor in owner?.load(url) }
+        }
+        return nil
+    }
+}
+
+/// Breaks the WKUserContentController → handler retain cycle.
+/// (ShellScreen rides NavigationStack paths via NSObject's identity-based
+/// Hashable — no custom conformance needed or wanted.)
+private final class ScriptSink: NSObject, WKScriptMessageHandler {
+    weak var owner: ShellScreen?
+    init(owner: ShellScreen) { self.owner = owner }
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        // Trust boundary (design doc §8, S1): only the MAIN frame of the
+        // trusted origin may speak shell. A cross-origin iframe can reach
+        // window.webkit.messageHandlers too — its messages die here.
+        guard message.frameInfo.isMainFrame else { return }
+        let sender = message.frameInfo.securityOrigin
+        Task { @MainActor in
+            // No origin to compare against means no trust, not "trust all".
+            guard let owner, let expected = owner.origin, sender.matches(expected) else { return }
+            owner.receive(message.body)
+        }
+    }
+}
+
+/// SwiftUI wrapper for a screen's web view — per-platform representable.
+#if os(iOS)
+public struct ShellWebView: UIViewRepresentable {
+    let screen: ShellScreen
+    public init(screen: ShellScreen) { self.screen = screen }
+    public func makeUIView(context: Context) -> WKWebView {
+        screen.adoptFromWarm() // undo warm-attach invisibility; SwiftUI re-parents
+        return screen.webView
+    }
+    public func updateUIView(_ view: WKWebView, context: Context) {}
+    /// The container's proposal is the size, full stop. Left to its default,
+    /// SwiftUI consults the web view's own fitting size — and a view adopted
+    /// from the warm-attach window reports a stale one: every warmed screen
+    /// came out 488pt wide on a 440pt phone, clipping 24pt of gutter on each
+    /// side while the never-warmed hub was right (measured 2026-09-22).
+    /// Boundary family: a UIKit-side measurement crossed into SwiftUI layout
+    /// un-normalized.
+    public func sizeThatFits(_ proposal: ProposedViewSize, uiView: WKWebView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+}
+#else
+public struct ShellWebView: NSViewRepresentable {
+    let screen: ShellScreen
+    public init(screen: ShellScreen) { self.screen = screen }
+    public func makeNSView(context: Context) -> WKWebView { screen.webView }
+    public func updateNSView(_ view: WKWebView, context: Context) {}
+}
+#endif

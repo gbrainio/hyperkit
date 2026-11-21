@@ -1,0 +1,469 @@
+import Foundation
+
+/// The JS half of the narrow waist (interfaces doc §5): reads shell
+/// declarations out of the DOM and posts `state` snapshots to native.
+/// Injected at .atDocumentEnd, so it re-installs itself on every document
+/// load for free — only its handshake resets, which is correct (new
+/// document, new handshake).
+///
+/// Keyed on `phx:navigate` + a debounced MutationObserver — NOT
+/// `phx:page-loading-stop`, which never fires for back/forward
+/// (interfaces doc §2, trap 1).
+public enum ShellBridge {
+    public static let messageHandlerName = "shell"
+
+    /// Builds the bridge script with the app's query table baked in — the
+    /// declarative keys are configuration (ShellConfiguration.queries), so
+    /// the script is generated per configuration, not a fixed constant.
+    public static func source(queries: [String: ShellQuery]) -> String {
+        let json =
+            (try? JSONEncoder().encode(queries))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return template.replacingOccurrences(of: "__QUERIES__", with: json)
+    }
+
+    static let template = """
+    (function() {
+      if (window.__lvShell) { return; }
+      window.__lvShell = true;
+
+      var QUERIES = __QUERIES__;
+
+      // Evaluate every configured query: candidates in order, first match
+      // wins; attribute null reads textContent. Elements carrying a `media`
+      // attribute only match when the media query does — the mechanism
+      // behind per-scheme <meta name="theme-color" media="..."> tags,
+      // evaluated generically so any query gets it for free.
+      function mediaMatches(el) {
+        var media = el.getAttribute && el.getAttribute("media");
+        if (!media) { return true; }
+        try { return window.matchMedia(media).matches; } catch (e) { return true; }
+      }
+
+      // Any-CSS-color → sRGB via canvas PIXEL READBACK. Serialization-based
+      // tricks fail on Color-4 WebKit (fillStyle round-trips oklch as
+      // oklch); rasterizing 1px and reading the bytes cannot — the pixel is
+      // sRGB by construction. A sentinel fill detects invalid inputs.
+      var colorCtx = null;
+      function normalizeColor(v) {
+        try {
+          if (!colorCtx) {
+            var cnv = document.createElement("canvas");
+            cnv.width = 1; cnv.height = 1;
+            colorCtx = cnv.getContext("2d", { willReadFrequently: true });
+          }
+          colorCtx.fillStyle = "#010203";
+          colorCtx.fillStyle = v;
+          colorCtx.fillRect(0, 0, 1, 1);
+          var d = colorCtx.getImageData(0, 0, 1, 1).data;
+          if (d[0] === 1 && d[1] === 2 && d[2] === 3 && v !== "#010203") { return null; }
+          return "rgb(" + d[0] + ", " + d[1] + ", " + d[2] + ")";
+        } catch (e) { return v; }
+      }
+
+      function readValues() {
+        var out = {};
+        for (var key in QUERIES) {
+          var value = null;
+          var candidates = QUERIES[key].candidates || [];
+          for (var i = 0; i < candidates.length && value == null; i++) {
+            var els = [];
+            try { els = document.querySelectorAll(candidates[i].selector); } catch (e) {}
+            for (var j = 0; j < els.length && value == null; j++) {
+              if (!mediaMatches(els[j])) { continue; }
+              if (candidates[i].computedStyle) {
+                var computed = "";
+                try { computed = getComputedStyle(els[j])[candidates[i].computedStyle] || ""; } catch (e) {}
+                // Transparent computed backgrounds are "no answer", not black.
+                if (computed && computed !== "transparent" && computed !== "rgba(0, 0, 0, 0)") {
+                  value = computed;
+                }
+              } else if (candidates[i].attribute) {
+                value = els[j].getAttribute(candidates[i].attribute);
+              } else {
+                // Collapsed as document.title is: a <title> set across
+                // template lines carried a newline into the window's
+                // title, past every suffix check (2026-10-23).
+                value = (els[j].textContent || "").replace(/\\s+/g, " ").trim();
+              }
+              if (value != null && candidates[i].kind === "color") {
+                value = normalizeColor(value);
+              }
+            }
+          }
+          out[key] = value;
+        }
+        return out;
+      }
+
+      var post = function(msg) {
+        try { window.webkit.messageHandlers.shell.postMessage(msg); } catch (e) {}
+      };
+
+      // The app's tabs ([data-shell-tabs]): an id, a label, a semantic
+      // icon, where it goes, whether lit.
+      function readTabs() {
+        var nav = document.querySelector("[data-shell-tabs]");
+        if (!nav) { return []; }
+        return Array.prototype.map.call(
+          nav.querySelectorAll("a[data-shell-tab]"),
+          function(a) {
+            return {
+              id: a.getAttribute("data-shell-tab"),
+              // The place the phone's bar names (singular), else the
+              // tab's own words.
+              label: a.getAttribute("data-shell-place") || (a.textContent || "").trim(),
+              icon: a.getAttribute("data-shell-icon"),
+              href: a.getAttribute("href"),
+              root: a.getAttribute("data-shell-root"),
+              detail: a.getAttribute("data-shell-label"),
+              section: a.getAttribute("data-shell-section"),
+              sectionIcon: a.getAttribute("data-shell-section-icon"),
+              active: a.getAttribute("aria-selected") === "true" ||
+                      a.getAttribute("aria-current") === "page"
+            };
+          }
+        );
+      }
+
+      // The page's header, read the way the tabs are (design doc §5): the
+      // name and its line from the header's own title stack, and every
+      // control that names itself an item. Native draws the nav bar from
+      // this and the web header hides under shell-native.
+      function readHeader() {
+        var h = document.querySelector('[data-shell-chrome="header"]');
+        if (!h) { return null; }
+        var name = h.querySelector("[data-scope-name]");
+        var sub = h.querySelector("[data-scope-sub]");
+        var items = Array.prototype.map.call(
+          h.querySelectorAll("[data-shell-item]"),
+          function(a) {
+            return {
+              id: a.getAttribute("data-shell-item"),
+              label: a.getAttribute("data-shell-label") || a.getAttribute("aria-label") || (a.textContent || "").trim(),
+              icon: a.getAttribute("data-shell-icon"),
+              href: a.getAttribute("href")
+            };
+          }
+        );
+        // The sidebar's own fold stands in the rail, not the header: one
+        // item the bar may take from anywhere (hyperkit.md §5).
+        var fold = document.querySelector('[data-shell-item="sidebar"]');
+        if (fold) {
+          items.push({ id: "sidebar", label: fold.getAttribute("aria-label") || "Sidebar", icon: "sidebar", href: null });
+        }
+        return {
+          title: h.getAttribute("data-shell-title") || (name ? (name.textContent || "").trim() : null) || null,
+          subtitle: sub ? ((sub.textContent || "").trim() || null) : null,
+          items: items
+        };
+      }
+
+      // The page's own heading is the large title:
+      // while it is on screen the bar's title is blank, and as it scrolls
+      // away the bar says it, as the platform's large titles collapse. A
+      // page may name its heading (data-shell-heading); else its first h1.
+      var headingObserver = null;
+      function watchHeading() {
+        if (headingObserver) { headingObserver.disconnect(); headingObserver = null; }
+        // The page's named heading, else its first h1 that is drawn (the
+        // phone header's h1 is hidden under the mark and must not count).
+        var h = document.querySelector("[data-shell-heading]");
+        if (!h) {
+          var all = document.querySelectorAll("h1");
+          for (var i = 0; i < all.length; i++) {
+            // Drawn at a readable size: a heading kept for screen readers
+            // only is clipped to a pixel and must not count (the hub's).
+            var r = all[i].getBoundingClientRect();
+            if (r.width > 8 && r.height > 8) { h = all[i]; break; }
+          }
+        }
+        if (!h || !window.IntersectionObserver) { post({ kind: "heading", visible: false }); return; }
+        // Its state NOW, before the observer's first callback (which comes
+        // a frame or more later): the bar holds its title until the page
+        // has said whether the heading is on screen, so the title never
+        // shows for a frame and then hides under it.
+        var box = h.getBoundingClientRect();
+        var onScreen = box.bottom > 0 && box.top < (window.innerHeight || document.documentElement.clientHeight);
+        post({ kind: "heading", visible: onScreen, text: (h.textContent || "").trim() });
+        headingObserver = new IntersectionObserver(function(entries) {
+          post({ kind: "heading", visible: entries[entries.length - 1].isIntersecting, text: (h.textContent || "").trim() });
+        }, { threshold: 0 });
+        headingObserver.observe(h);
+      }
+
+      // The place's mark, for the bar: whatever the header draws beside
+      // its name ([data-shell-mark]), as a small picture. A logo or an
+      // avatar is drawn to a canvas; a lettered badge is sent as its
+      // letter and colours, since a styled box is not a picture.
+      var lastMark = null;
+      function postMark(payload) {
+        var key = JSON.stringify(payload);
+        if (key === lastMark) { return; }
+        lastMark = key;
+        post(payload);
+      }
+      function readMark() {
+        var h = document.querySelector('[data-shell-chrome="header"]');
+        var m = h && h.querySelector("[data-shell-mark]");
+        if (!m) { postMark({ kind: "mark" }); return; }
+        var pic = m.querySelector("img, svg");
+        if (pic) {
+          var size = 64;
+          var canvas = document.createElement("canvas");
+          canvas.width = size; canvas.height = size;
+          var ctx = canvas.getContext("2d");
+          var done = function(img) {
+            try {
+              ctx.drawImage(img, 0, 0, size, size);
+              postMark({ kind: "mark", image: canvas.toDataURL("image/png") });
+            } catch (e) {
+              if (pic.tagName === "IMG") { postMark({ kind: "mark", src: pic.currentSrc || pic.src }); }
+            }
+          };
+          if (pic.tagName === "IMG") {
+            if (pic.complete && pic.naturalWidth > 0) { done(pic); }
+            else { pic.addEventListener("load", function() { done(pic); }, { once: true }); }
+          } else {
+            var svg = pic.cloneNode(true);
+            svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+            if (!svg.getAttribute("width")) { svg.setAttribute("width", size); svg.setAttribute("height", size); }
+            // currentColor resolves against the page; bake the colour in.
+            svg.style.color = getComputedStyle(pic).color;
+            var url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" }));
+            var img = new Image();
+            img.onload = function() { done(img); URL.revokeObjectURL(url); };
+            img.onerror = function() { URL.revokeObjectURL(url); };
+            img.src = url;
+          }
+          return;
+        }
+        var text = (m.textContent || "").trim();
+        var box = m.querySelector("*") || m;
+        var cs = getComputedStyle(box);
+        // Colours as the page computes them may be oklch(); a canvas
+        // normalises any CSS colour to #rrggbb or rgba().
+        var norm = function(c) {
+          try {
+            var cv = document.createElement("canvas"); cv.width = 1; cv.height = 1;
+            var x = cv.getContext("2d"); x.fillStyle = c; x.fillRect(0, 0, 1, 1);
+            var d = x.getImageData(0, 0, 1, 1).data;
+            return "rgba(" + d[0] + ", " + d[1] + ", " + d[2] + ", " + (d[3] / 255) + ")";
+          } catch (e) { return c; }
+        };
+        postMark({ kind: "mark", text: text.slice(0, 2), bg: norm(cs.backgroundColor), fg: norm(cs.color) });
+      }
+
+      function state(nav) {
+        watchHeading();
+        readMark();
+        post({
+          kind: "state",
+          url: window.location.href,
+          values: readValues(),
+          tabs: readTabs(),
+          header: readHeader(),
+          nav: nav || null
+        });
+      }
+
+      // Which way the page is scrolling, for a bar that folds while a
+      // person reads and unfolds when they come back up: one message per
+      // change of direction past a small threshold, never per pixel.
+      // The page's top edge: at it, the bar stands with no divider, as a
+      // Mac window's title bar does; scrolled under, the divider shows.
+      var atTop = window.scrollY < 4;
+      var lastY = window.scrollY, scrollDown = null;
+      window.addEventListener("scroll", function() {
+        var y = window.scrollY, dy = y - lastY;
+        var top = y < 4;
+        if (top !== atTop) { atTop = top; post({ kind: "edge", top: top }); }
+        if (Math.abs(dy) < 24) { return; }
+        lastY = y;
+        var down = dy > 0 && y > 80;
+        if (down !== scrollDown) { scrollDown = down; post({ kind: "scroll", down: down }); }
+      }, { passive: true });
+
+      // Finger-down head start: a push destination begins loading before
+      // the click completes (~100-300ms of free overlap with the tap).
+      // Scroll-touches over links fire this too — harmless: one pending
+      // prewarm at a time, replaced on the next.
+      window.addEventListener("pointerdown", function(e) {
+        var a = e.target && e.target.closest && e.target.closest('a[data-shell="push"]');
+        if (!a || !a.href) { return; }
+        post({ kind: "prewarm", href: a.href });
+      }, true);
+
+      // Link interception (interfaces doc §5, `navigate`): CAPTURE phase, so
+      // this runs strictly before LiveView's bubble-phase click handlers.
+      // Only anchors that explicitly declare a non-inline presentation are
+      // touched — everything else stays LiveView's (or the browser's).
+      // A link to a page BENEATH this one opens as a new screen, pushed,
+      // unless it says otherwise: a row to its record, a record to its
+      // settings page. The platform's own habit, and the way back is the
+      // native ‹ and the swipe (WebKit's history swipe is off, so an
+      // inline step had no way back: back skipped the page you had just come from).
+      // Beneath means a same-origin path with more
+      // segments than this page's. A link up or sideways (Cancel, an
+      // eyebrow, a sibling section) stays inline; so does a replace, a
+      // patch, a form, and anything the chrome or the bar owns.
+      function deeper(a) {
+        if (!a.href || a.hasAttribute("data-shell") || a.hasAttribute("data-method")) { return false; }
+        // A file to save, or a link that names another window, is not a screen.
+        if (a.hasAttribute("download") || a.hasAttribute("target")) { return false; }
+        if (a.closest("[data-shell-chrome], [data-shell-tabs], [data-shell-item]")) { return false; }
+        if (a.getAttribute("data-phx-link") === "patch") { return false; }
+        if (a.getAttribute("data-phx-link-state") === "replace") { return false; }
+        var url;
+        try { url = new URL(a.href, location.href); } catch (err) { return false; }
+        if (url.origin !== location.origin || url.hash) { return false; }
+        // Beneath this page or beneath its parent (a list filtered by its
+        // last segment, /connections/ais, still lists /connections/12).
+        var here = location.pathname.split("/").filter(Boolean);
+        var there = url.pathname.split("/").filter(Boolean);
+        if (there.length <= here.length) { return false; }
+        var base = here.slice(0, Math.max(here.length - 1, 1));
+        for (var i = 0; i < base.length; i++) { if (base[i] !== there[i]) { return false; } }
+        return true;
+      }
+
+      // A wide window (a Mac, an iPad at full width) shows a page's whole
+      // layout, so a push, and the ‹ it brings, is for going DEEPER than
+      // the selected sidebar item. Two links stay in
+      // place there however they are declared: one to a sidebar row
+      // (selecting the item), and a patch (the page shows the destination
+      // itself: another chat beside the same list, which a new screen
+      // blanked and redrew: "this kind of gross flicker"). The breakpoint
+      // is the page's own, the one that marks `shell-native`.
+      var compact = window.matchMedia("(max-width: 767px)");
+      function inPlaceOnWide(a) {
+        if (compact.matches) { return false; }
+        if (a.getAttribute("data-phx-link") === "patch") { return true; }
+        var url;
+        try { url = new URL(a.href, location.href); } catch (err) { return false; }
+        var rows = document.querySelectorAll("#facet-rail a[href]");
+        for (var i = 0; i < rows.length; i++) {
+          var row;
+          try { row = new URL(rows[i].href, location.href); } catch (err) { continue; }
+          if (row.pathname === url.pathname) { return true; }
+        }
+        return false;
+      }
+
+      window.addEventListener("click", function(e) {
+        var a = e.target && e.target.closest && e.target.closest("a[href]");
+        if (!a) { return; }
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { return; }
+        var present = a.getAttribute("data-shell") || (deeper(a) ? "push" : null);
+        if (present === "push" && inPlaceOnWide(a)) { present = null; }
+        if (["push", "sheet", "popover", "dismiss", "external"].indexOf(present) === -1) { return; }
+        e.preventDefault();
+        e.stopPropagation();
+        // data-shell-under: a deep-link push declares the screen
+        // that belongs BENEATH it (e.g. hub thread rows name the workspace's
+        // threads list) so back means "up", not "where I came from".
+        post({
+          kind: "navigate",
+          href: a.href || null,
+          present: present,
+          under: a.getAttribute("data-shell-under") || null
+        });
+      }, true);
+
+      // The page's own loading lifecycle (LiveView's page-loading events:
+      // a live navigation, a form submit, a reconnect) reaches the shell,
+      // which draws the platform's indicator in the bar; the web's own
+      // bar stays out of the app (loading_chrome.js). The shell adds the
+      // document loads it sees itself, so one indicator covers the
+      // latency the page cannot see (before its first byte) and the
+      // latency the shell cannot (a round trip on the socket).
+      // LiveView says why: "error" is a dropped socket on its way back,
+      // which the page's own pill words; the shell's bar says nothing of it.
+      window.addEventListener("phx:page-loading-start", function(e) {
+        post({ kind: "loading", on: true, reason: (e.detail && e.detail.kind) || null });
+      });
+      window.addEventListener("phx:page-loading-stop", function() {
+        post({ kind: "loading", on: false });
+      });
+
+      // Server-driven native acts (interfaces doc §5, `action`): LiveView's
+      // push_event("shell-action", {name}) surfaces as this window event.
+      window.addEventListener("phx:shell-action", function(e) {
+        post({ kind: "action", name: (e.detail && e.detail.name) || null });
+      });
+
+      // Down-calls (interfaces doc §5): activate clicks the real anchor —
+      // LiveView handles the navigation; native never routes.
+      window.__lvShellActivate = function(id) {
+        var a = document.querySelector('[data-shell-tabs] [data-shell-tab="' + id + '"]');
+        if (a) { a.click(); }
+      };
+
+      // A nav-bar item tap clicks the header's own control: the server
+      // decided where ‹, ≡ and the rest go, and a control that declares a
+      // presentation (the chat's settings sheet) resolves through the
+      // capture listener above exactly as a finger would.
+      window.__lvShellItem = function(id) {
+        var h = document.querySelector('[data-shell-chrome="header"]');
+        var a = (h && h.querySelector('[data-shell-item="' + id + '"]')) || document.querySelector('[data-shell-item="' + id + '"]');
+        if (a) { a.click(); }
+      };
+
+      // Handshake ack: only called by native AFTER its chrome is rendered.
+      window.__lvShellAck = function(mode) {
+        // A phone-shaped window only: a wide one keeps the web's chrome
+        // (ShellScreen.markScript has the rule). The drawer is a phone's.
+        var compact = !window.matchMedia || window.matchMedia("(max-width: 767px)").matches;
+        document.documentElement.classList.add("shell-toolbar");
+        if (mode === "drawer" || compact) { document.documentElement.classList.add("shell-native"); }
+        // The screen to the left of a section's root has no native bar
+        // over it, so its page keeps its own header (app.css).
+        if (mode === "drawer") { document.documentElement.classList.add("shell-drawer"); }
+      };
+
+      window.addEventListener("phx:navigate", function(e) {
+        // A live redirect is a new document in all but <head>: the
+        // shell:present meta there spoke for the page as served, so it
+        // goes, and the new page speaks through its own markup
+        // ([data-shell-present]). A patch stays in its page and keeps it.
+        if (e.detail && !e.detail.patch) {
+          var m = document.querySelector('meta[name="shell:present"]');
+          if (m) { m.remove(); }
+        }
+        // phx:navigate can fire before the DOM patch lands (popstate) —
+        // settle a beat before reading declarations (interfaces doc §2).
+        requestAnimationFrame(function() { setTimeout(function() { state(e.detail); }, 50); });
+      });
+
+      // Appearance changes re-derive media-qualified AND computed values —
+      // settle a frame first so getComputedStyle sees the re-resolved CSS,
+      // then the native frame repaints from the fresh snapshot.
+      try {
+        window.matchMedia("(prefers-color-scheme: dark)")
+          .addEventListener("change", function() {
+            requestAnimationFrame(function() { setTimeout(function() { state(null); }, 50); });
+          });
+      } catch (e) {}
+
+      var moT = null;
+      var mo = new MutationObserver(function() {
+        clearTimeout(moT);
+        moT = setTimeout(function() { state(null); }, 150);
+      });
+
+      function start() {
+        mo.observe(document.documentElement, {
+          subtree: true, childList: true,
+          attributes: true, attributeFilter: ["aria-selected", "aria-current", "data-shell-tab"]
+        });
+        state(null);
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", start);
+      } else {
+        start();
+      }
+    })();
+    """
+}

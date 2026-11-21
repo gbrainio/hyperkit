@@ -1,0 +1,206 @@
+import Foundation
+
+/// One `state` snapshot from the bridge — the whole content-side story of a
+/// screen at a moment in time (interfaces doc §5). Native diffs successive
+/// snapshots; the bridge stays nearly stateless.
+public struct ShellState: Codable, Equatable {
+    public var url: String
+    /// Every configured query's result, keyed by query name
+    /// (ShellConfiguration.queries). The built-in accessors below read the
+    /// default keys; app-registered keys are read here directly.
+    public var values: [String: String?]
+    public var tabs: [ShellTab]
+    /// The page's header, read off its own `[data-shell-chrome="header"]`
+    /// (design doc §5, "the header is read two ways"): native draws the nav
+    /// bar from it and the web one hides. Nil when the document has no
+    /// such header (a marketing page, the sign-in sheet).
+    public var header: ShellHeader?
+
+    /// From the "title" query: `meta[name="shell:title"]`, else `<title>`.
+    public var title: String? { values["title"] ?? nil }
+    /// From the "themeColor" query — native paints its container with it,
+    /// the way Safari tints chrome from the same meta (interfaces §5).
+    public var themeColor: String? { values["themeColor"] ?? nil }
+    /// From the "present" query: `meta[name="shell:present"]`.
+    public var present: String? { values["present"] ?? nil }
+
+    public init(
+        url: String, values: [String: String?] = [:], tabs: [ShellTab] = [], header: ShellHeader? = nil
+    ) {
+        self.url = url
+        self.values = values
+        self.tabs = tabs
+        self.header = header
+    }
+
+    // Keys a snapshot may lack (an older bridge, a test fixture) decode to
+    // nothing rather than failing (design doc §9).
+    enum CodingKeys: String, CodingKey { case url, values, tabs, header }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = try c.decode(String.self, forKey: .url)
+        values = try c.decodeIfPresent([String: String?].self, forKey: .values) ?? [:]
+        tabs = try c.decodeIfPresent([ShellTab].self, forKey: .tabs) ?? []
+        header = try c.decodeIfPresent(ShellHeader.self, forKey: .header)
+    }
+}
+
+/// A screen's header as the page declares it: the name in the middle, a
+/// line under it, and the controls either side as ITEMS native draws in
+/// the nav bar. An item is an anchor in the page; native never routes, a
+/// tap clicks the anchor (`ShellScreen.activate(item:)`), so the server
+/// keeps deciding where ‹, ≡ and the rest go. `back` is the item with id
+/// "back": on a pushed screen native's own back button stands in for it.
+public struct ShellHeader: Codable, Equatable {
+    public var title: String?
+    public var subtitle: String?
+    public var items: [ShellHeaderItem]
+
+    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = []) {
+        self.title = title
+        self.subtitle = subtitle
+        self.items = items
+    }
+
+    public var back: ShellHeaderItem? { items.first(where: { $0.id == "back" }) }
+    /// Everything but the way back, in the page's order: the screen's
+    /// action, the menu, you.
+    public var trailing: [ShellHeaderItem] { items.filter { $0.id != "back" && $0.id != "sidebar" } }
+    /// The sidebar's show/hide, which a wide layout draws at the leading edge.
+    public var sidebar: ShellHeaderItem? { items.first(where: { $0.id == "sidebar" }) }
+}
+
+public struct ShellHeaderItem: Codable, Equatable, Identifiable {
+    public var id: String
+    /// Its accessible name; drawn as text when there is no icon.
+    public var label: String
+    /// A semantic icon (design doc §2), mapped per platform by ShellIconMap.
+    public var icon: String?
+    public var href: String?
+
+    public init(id: String, label: String, icon: String? = nil, href: String? = nil) {
+        self.id = id
+        self.label = label
+        self.icon = icon
+        self.href = href
+    }
+}
+
+public struct ShellTab: Codable, Equatable, Identifiable {
+    public var id: String
+    public var label: String
+    public var icon: String?
+    public var href: String?
+    public var active: Bool
+    /// The page the tab opens in the app when its own page is the
+    /// switcher beside it (`data-shell-root`): Workspaces opens a
+    /// workspace, and the list is the screen to its left; Account opens
+    /// the person's page, and the switcher is to its left. Absent, the tab's href is its root and it has no
+    /// drawer.
+    public var root: String?
+    /// The tab's visible word apart from its name (`data-shell-label`):
+    /// Account's is the email, for a wide window's toolbar, which draws
+    /// you at its edge on every page (the phone header's account item
+    /// carries it too, but a chat page has no such item).
+    public var detail: String?
+    /// The section the tab is in, plural, as the web's masthead words it
+    /// (`data-shell-section`: Workspaces, Tools, Accounts), where `label`
+    /// is the place the phone's bar names, singular (`data-shell-place`:
+    /// Workspace, Tools, Account). A wide window's toolbar switch says the
+    /// section; a phone's drawer button is named for it.
+    public var section: String?
+    /// The drawer button's picture (`data-shell-section-icon`): the thing
+    /// you switch among, the squares for workspaces, people for accounts,
+    /// never a sidebar glyph.
+    public var sectionIcon: String?
+}
+
+/// Every way a navigation can resolve (design doc §3). Parsed from the wire
+/// at the bridge boundary — unknown strings become nil and degrade to
+/// inline (design doc §9's tolerance rule), so new server vocabulary never
+/// breaks an old app.
+public enum ShellPresentation: String, Codable, Sendable {
+    case inline, push, sheet, popover, dismiss, external, root
+}
+
+/// Everything a screen can tell its orchestrator, as ONE stream — the
+/// normalized event the interfaces doc (§5) promises. Sync policy questions
+/// (navigationPolicy) stay separate because they demand an answer.
+public enum ShellScreenEvent {
+    /// A fresh state snapshot (bridge `state`).
+    case state(ShellState)
+    /// The bridge intercepted a data-shell link activation. The third value
+    /// is the link's declared PARENT (`data-shell-under`): for a push
+    /// that deep-links past its context, the screen to synthesize beneath
+    /// the destination. Nil for everything else.
+    case navigate(URL?, ShellPresentation, URL?)
+    /// Finger-down on a push link — start loading early, if the resolver
+    /// would simply load it.
+    case prewarm(URL)
+    /// The page scrolled: down (true) folds the bar, up unfolds it.
+    case scroll(down: Bool)
+    /// The page asked native to act (interfaces §5 `action`), with string
+    /// params. No verbs exist on main; unknown names degrade to nothing (§9).
+    case action(String, [String: String])
+}
+
+/// Semantic icon → SF Symbol. The server never says "SF Symbol" — it says
+/// `bubble`, `brain`, `gear` (design doc §2), and each platform maps for itself.
+public enum ShellIconMap {
+    public static func symbol(for semantic: String?) -> String {
+        switch semantic {
+        case "bubble": return "bubble.left.and.bubble.right"
+        case "brain": return "brain"
+        case "sparkles": return "sparkles"
+        case "gear": return "gearshape"
+        case "clock": return "clock"
+        case "link": return "link"
+        case "tools": return "wrench.and.screwdriver"
+        case "grid": return "square.grid.2x2"
+        case "plus": return "plus"
+        case "pencil": return "pencil"
+        case "trash": return "trash"
+        // The phone header's roles. A menu is ⋯
+        // here, the way the platform draws one (the web draws ≡).
+        case "back": return "chevron.left"
+        case "menu": return "ellipsis"
+        case "sidebar": return "sidebar.leading"
+        case "close": return "xmark"
+        case "more": return "ellipsis"
+        case "account": return "person.crop.circle"
+        // A drawer button, named by what it switches among (a tab's
+        // section icon), drawn as the act of switching: the platform's
+        // swap glyph, two panes trading places, which is neither a menu
+        // nor a refresh. The tab beneath already says what.
+        case "workspaces", "accounts": return "rectangle.2.swap"
+        default: return "circle"
+        }
+    }
+}
+
+/// The place's mark for the bar (hyperkit.md §5): a picture (PNG bytes
+/// the page drew of its logo or avatar), a picture's URL when the page
+/// could not draw it, or a lettered badge's letter and colours.
+public struct ShellMark: Equatable {
+    public var image: Data?
+    public var src: String?
+    public var text: String?
+    public var background: String?
+    public var foreground: String?
+
+    init?(_ dict: [String: Any]) {
+        if let data = dict["image"] as? String, let comma = data.firstIndex(of: ","),
+           let bytes = Data(base64Encoded: String(data[data.index(after: comma)...])) {
+            image = bytes
+        } else if let src = dict["src"] as? String {
+            self.src = src
+        } else if let text = dict["text"] as? String, !text.isEmpty {
+            self.text = text
+            background = dict["bg"] as? String
+            foreground = dict["fg"] as? String
+        } else {
+            return nil
+        }
+    }
+}

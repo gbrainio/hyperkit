@@ -1,0 +1,1030 @@
+import SwiftUI
+import XCTest
+@testable import Hyperkit
+
+/// The bar's tabs, which make a root a place (a document with tabs).
+let hubTabs: [[String: Any]] = [
+    ["id": "workspaces", "label": "Workspaces", "href": "https://x.test/users/2/workspaces", "active": true],
+    ["id": "tools", "label": "Tools", "href": "https://x.test/users/2/applications", "active": false]
+]
+
+/// Guardrails on the CONTRACT surfaces only — the parsers, wire generation,
+/// and tolerance rules that are load-bearing and settled. Deliberately no
+/// tests on orchestration (lanes, presentation flows): that layer is still
+/// moving, and calcifying it would tax every iteration. Grow coverage
+/// toward code as it earns stability.
+final class ColorParsingTests: XCTestCase {
+    func testSixDigitHex() {
+        let c = Color.cssColorComponents("#F5F0E3")
+        XCTAssertNotNil(c)
+        XCTAssertEqual(c!.r, 245.0 / 255, accuracy: 0.001)
+        XCTAssertEqual(c!.a, 1)
+    }
+
+    func testThreeDigitHexExpands() {
+        let c = Color.cssColorComponents("#fff")
+        XCTAssertEqual(c!.r, 1, accuracy: 0.001)
+        XCTAssertEqual(c!.b, 1, accuracy: 0.001)
+    }
+
+    func testRgbFromPixelNormalizer() {
+        // The exact shape the bridge's canvas readback produces.
+        let c = Color.cssColorComponents("rgb(22, 16, 13)")
+        XCTAssertEqual(c!.r, 22.0 / 255, accuracy: 0.001)
+        XCTAssertEqual(c!.g, 16.0 / 255, accuracy: 0.001)
+    }
+
+    func testRgbaCarriesAlpha() {
+        let c = Color.cssColorComponents("rgba(0, 0, 0, 0.5)")
+        XCTAssertEqual(c!.a, 0.5, accuracy: 0.001)
+    }
+
+    func testAuthoredColorSpacesAreRejectedNotGuessed() {
+        // oklch crossing the waist was the bug (caught on camera). Native
+        // REFUSES anything but hex/rgb — normalization is the bridge's job.
+        XCTAssertNil(Color.cssColorComponents("oklch(18% 0.012 55)"))
+        XCTAssertNil(Color.cssColorComponents("color(display-p3 1 0 0)"))
+        XCTAssertNil(Color.cssColorComponents("tomato"))
+        XCTAssertNil(Color.cssColorComponents(""))
+    }
+}
+
+final class BridgeGenerationTests: XCTestCase {
+    func testQueriesAreBakedIn() {
+        let src = ShellBridge.source(queries: ShellQuery.defaults)
+        XCTAssertFalse(src.contains("__QUERIES__"), "placeholder must be substituted")
+        XCTAssertTrue(src.contains("themeColor"))
+        XCTAssertTrue(src.contains("shell:title"))
+    }
+
+    func testCustomQueryKeysReachTheScript() {
+        var queries = ShellQuery.defaults
+        queries["hero"] = ShellQuery([.init(#"meta[property="og:image"]"#, attribute: "content")])
+        let src = ShellBridge.source(queries: queries)
+        XCTAssertTrue(src.contains("og:image"), "the escape hatch must actually ship")
+    }
+
+    func testQueryTableRoundTrips() throws {
+        let data = try JSONEncoder().encode(ShellQuery.defaults)
+        let back = try JSONDecoder().decode([String: ShellQuery].self, from: data)
+        XCTAssertEqual(back, ShellQuery.defaults)
+    }
+}
+
+final class WireToleranceTests: XCTestCase {
+    func testUnknownPresentationDegrades() {
+        // Main doc §9: an old app against a new server ignores new vocabulary.
+        XCTAssertNil(ShellPresentation(rawValue: "hologram"))
+        XCTAssertEqual(ShellPresentation(rawValue: "push"), .push)
+    }
+
+    func testStateDecodesWithNullValuesAndUnknownFields() throws {
+        let json = """
+        {"url":"https://x/","values":{"title":"T","themeColor":null,"present":null},
+         "tabs":[{"id":"a","label":"A","icon":null,"href":"/a","active":true}],
+         "nav":null,"someFutureField":123}
+        """.data(using: .utf8)!
+        let state = try JSONDecoder().decode(ShellState.self, from: json)
+        XCTAssertEqual(state.title, "T")
+        XCTAssertNil(state.themeColor)
+        XCTAssertEqual(state.tabs.first?.id, "a")
+        XCTAssertTrue(state.tabs.first?.active == true)
+    }
+}
+
+/// data-shell-under: a deep-link push synthesizes its declared
+/// parent beneath the destination — and skips the synthesis when the lane
+/// is already there, or the destination IS the parent.
+@MainActor
+final class UnderSynthesisTests: XCTestCase {
+    private let origin = URL(string: "https://x.test")!
+    private var chat: URL { URL(string: "https://x.test/workspace/workspace's/1/chats/9")! }
+    private var threads: URL { URL(string: "https://x.test/workspace/workspace's/1/threads")! }
+
+    func testDeepLinkPushSynthesizesDeclaredParent() {
+        let model = ShellStackModel(origin: origin)
+        model.present(chat, as: .push, under: threads)
+        XCTAssertEqual(model.visible.path.count, 2, "parent + destination")
+        XCTAssertEqual(model.visible.path.first?.requestedURL?.path, threads.path)
+        XCTAssertEqual(model.visible.path.last?.requestedURL?.path, chat.path)
+    }
+
+    func testInContextPushSkipsSynthesis() {
+        // The rail case: the lane already sits on the threads list.
+        let model = ShellStackModel(origin: origin)
+        model.root.load(threads)
+        model.present(chat, as: .push, under: threads)
+        XCTAssertEqual(model.visible.path.count, 1, "single push, no duplicate parent")
+        XCTAssertEqual(model.visible.path.last?.requestedURL?.path, chat.path)
+    }
+
+    func testPushOntoTheParentItselfSkipsSynthesis() {
+        // The hub's empty-state link can land ON the threads list.
+        let model = ShellStackModel(origin: origin)
+        model.present(threads, as: .push, under: threads)
+        XCTAssertEqual(model.visible.path.count, 1, "the destination IS the parent")
+    }
+
+    func testPlainPushIsUntouched() {
+        let model = ShellStackModel(origin: origin)
+        model.present(chat, as: .push)
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+}
+
+/// The `action` message (interfaces §5): server-driven native acts.
+@MainActor
+final class ActionTests: XCTestCase {
+    func testUnknownActionDegradesToNothing() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.handleAction("frobnicate")
+        XCTAssertNil(model.externalURL)
+    }
+
+    // The checkout round trip's verbs stayed on feat/apple-shell. On main
+    // they are names like any other unknown one: a page script calling
+    // them opens nothing (adversarial review, 2026-10-06).
+    func testTheRoundTripsVerbsDoNothingOnMain() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.handleAction("open-external", params: ["href": "https://x.test/phish"])
+        XCTAssertNil(model.externalURL)
+        model.externalURL = .init(url: URL(string: "https://elsewhere.test/")!)
+        model.handleAction("dismiss-external")
+        XCTAssertNotNil(model.externalURL, "only the person closes the in-app browser")
+    }
+}
+
+/// Same origin is scheme, host and port (Origin.swift).
+@MainActor
+final class OriginTests: XCTestCase {
+    private let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+
+    func testOurOwnOriginLoads() {
+        guard case .allow = model.decide(URL(string: "https://x.test/workspaces")!) else {
+            return XCTFail("our own page must load in the shell")
+        }
+    }
+
+    func testAnotherSchemeOrPortOfOurHostIsElsewhere() {
+        for url in ["http://x.test/", "https://x.test:8443/", "https://evil.x.test/"] {
+            guard case .external = model.decide(URL(string: url)!) else {
+                return XCTFail("\(url) must leave the shell")
+            }
+        }
+    }
+
+    func testDefaultPortsMatchTheirScheme() {
+        XCTAssertTrue(URL(string: "https://x.test:443/a")!.isSameOrigin(as: URL(string: "https://x.test")!))
+        XCTAssertFalse(URL(string: "https://x.test:80/a")!.isSameOrigin(as: URL(string: "https://x.test")!))
+    }
+}
+
+/// A finger-down is not a tap (adversarial review, 2026-10-06).
+@MainActor
+final class PrewarmTests: XCTestCase {
+    // WebKit asks the navigation policy asynchronously, so each test gives
+    // a warmed load time to reach it before checking nothing happened.
+    func testPrewarmOfAnotherOriginOpensNothing() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        // iOS presents the in-app browser; macOS hands the URL to the system.
+        var handedOff = false
+        model.configuration.openExternally = { _ in handedOff = true }
+        model.root.onEvent?(model.root, .prewarm(URL(string: "https://elsewhere.test/x")!))
+        let opened = await eventually(.seconds(2)) { model.externalURL != nil || handedOff }
+        XCTAssertFalse(opened, "a touch-down must not open a browser")
+    }
+
+    func testPrewarmNeverRunsAnInterceptor() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        var ran = false
+        model.configuration.interceptors.append { url in
+            url.path() == "/sign-in/google" ? .handle { ran = true } : nil
+        }
+        model.root.onEvent?(model.root, .prewarm(URL(string: "https://x.test/sign-in/google")!))
+        let fired = await eventually(.seconds(2)) { ran }
+        XCTAssertFalse(fired, "an interceptor acts on a tap, not a touch-down")
+    }
+}
+
+/// Polls until `condition` holds or `timeout` passes. Fixed sleeps sat
+/// a few hundred milliseconds past the timer they waited on and failed on
+/// a cold simulator.
+@MainActor
+func eventually(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now + timeout
+    while clock.now < deadline {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+    return condition()
+}
+
+/// Sheet flows declare their own completion (ADR 0009 §5): a sheet lives
+/// while its documents declare shell:present=sheet; the first document
+/// without the declaration is the landing.
+@MainActor
+final class SheetCompletionTests: XCTestCase {
+    private func state(url: String, present: String?) -> ShellState {
+        var values: [String: String?] = [:]
+        values["present"] = present
+        return ShellState(url: url, values: values, tabs: [])
+    }
+
+    func testSheetHoldsWhileDocumentsDeclare() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.present(URL(string: "https://x.test/workspace/launch")!, as: .sheet)
+        let sheet = model.sheet!
+        sheet.onEvent?(sheet, .state(state(url: "https://x.test/workspace/launch", present: "sheet")))
+        XCTAssertNotNil(model.sheet)
+        sheet.onEvent?(sheet, .state(state(url: "https://x.test/workspace/orgs/1/brains/new", present: "sheet")))
+        XCTAssertNotNil(model.sheet, "flow pages keep the sheet up")
+    }
+
+    func testSheetDismissesAndLandsWhenDeclarationStops() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.present(URL(string: "https://x.test/workspace/launch")!, as: .sheet)
+        let sheet = model.sheet!
+        sheet.onEvent?(sheet, .state(state(url: "https://x.test/workspace/workspace's/9/chats", present: nil)))
+        let landed = await eventually { model.root.requestedURL?.path == "/workspace/workspace's/9/chats" }
+        XCTAssertTrue(landed, "after the settle, the root loads where the flow ended")
+        // The sheet stays up until the screen beneath has the landing: no
+        // stale page, no blank.
+        XCTAssertNotNil(model.sheet, "the sheet waits for the screen beneath")
+        model.root.onEvent?(model.root, .state(state(url: "https://x.test/workspace/workspace's/9/chats", present: nil)))
+        XCTAssertNil(model.sheet, "the screen beneath has the landing; the sheet goes")
+    }
+
+    /// The landing never paints in the sheet: from the moment a new
+    /// document is on its way until the screen beneath has it, the sheet's
+    /// web view is behind its wash.
+    func testTheSheetIsConcealedWhileADocumentIsOnItsWayAndWhileTheLandingLoadsBeneath() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.present(URL(string: "https://x.test/sign-in")!, as: .sheet)
+        let sheet = model.sheet!
+        XCTAssertFalse(model.sheetConcealed, "its first document shows as it comes")
+        sheet.receive(["kind": "state", "url": "https://x.test/sign-in", "values": ["present": "sheet"], "tabs": [], "header": NSNull()])
+        sheet.webView(sheet.webView, didStartProvisionalNavigation: nil)
+        XCTAssertTrue(sheet.documentPending)
+        XCTAssertTrue(model.sheetConcealed, "a document on its way may be the landing")
+        sheet.receive(["kind": "state", "url": "https://x.test/sign-in/email", "values": ["present": "sheet"], "tabs": [], "header": NSNull()])
+        XCTAssertFalse(sheet.documentPending)
+        XCTAssertFalse(model.sheetConcealed, "a flow page shows")
+        sheet.webView(sheet.webView, didStartProvisionalNavigation: nil)
+        sheet.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertTrue(model.sheetConcealed, "the landing stays behind the wash while it loads beneath")
+        let landed = await eventually { model.root.requestedURL?.path == "/users/2/workspaces" }
+        XCTAssertTrue(landed)
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertNil(model.sheet)
+    }
+
+    /// How a page opens is the link's word, never the page's: a document
+    /// that declares sheet, loaded in an ordinary screen (Browse all in the
+    /// Mac rail opens the store in place), stays where it was loaded.
+    func testADocumentNeverPromotesItselfIntoASheet() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/applications", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/applications/new", "values": ["present": "sheet"], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertNil(model.sheet, "the page's word keeps a sheet up; it never opens one")
+        XCTAssertEqual(model.root.state?.url, "https://x.test/users/2/applications/new")
+    }
+
+    /// The page's heading is the large title, and its top edge the bar's
+    /// divider: both reported by the page, read by the screen.
+    func testThePageReportsItsHeadingAndItsTopEdge() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        XCTAssertFalse(model.root.headingVisible)
+        XCTAssertTrue(model.root.atTop)
+        model.root.receive(["kind": "heading", "visible": true, "text": "Connectors"])
+        XCTAssertTrue(model.root.headingVisible, "the bar's title stays blank")
+        XCTAssertEqual(model.root.headingText, "Connectors")
+        model.root.receive(["kind": "heading", "visible": false])
+        XCTAssertFalse(model.root.headingVisible, "scrolled away: the bar says it")
+        model.root.receive(["kind": "edge", "top": false])
+        XCTAssertFalse(model.root.atTop, "content under the bar: the divider shows")
+        model.root.receive(["kind": "edge", "top": true])
+        XCTAssertTrue(model.root.atTop)
+    }
+
+    /// Switching accounts is a link into the other account's pages; the
+    /// lanes that were not navigated re-root from the new document's bar.
+    func testSwitchingAccountsRerootsTheOtherLanes() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        func tabs(for user: Int, active: String) -> [[String: Any]] {
+            [
+                ["id": "workspaces", "label": "Workspaces", "href": "https://x.test/users/\(user)/workspaces", "active": active == "workspaces"],
+                ["id": "tools", "label": "Tools", "href": "https://x.test/users/\(user)/tools", "active": active == "tools"],
+                ["id": "account", "label": "Account", "href": "https://x.test/accounts/users/\(user)", "active": active == "account"]
+            ]
+        }
+        model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces", "values": [:], "tabs": tabs(for: 1, active: "workspaces"), "header": NSNull()])
+        model.activateTab("tools")
+        let tools = model.lanes.first(where: { $0.boundTab == "tools" })!.root
+        tools.receive(["kind": "state", "url": "https://x.test/users/1/tools", "values": [:], "tabs": tabs(for: 1, active: "tools"), "header": NSNull()])
+        tools.receive(["kind": "navigate", "href": "https://x.test/users/1/applications", "present": "push"])
+        XCTAssertEqual(model.lanes.first(where: { $0.boundTab == "tools" })!.path.count, 1)
+        model.activateTab("account")
+        let account = model.lanes.first(where: { $0.boundTab == "account" })!.root
+        account.receive(["kind": "state", "url": "https://x.test/accounts/users/1", "values": [:], "tabs": tabs(for: 1, active: "account"), "header": NSNull()])
+
+        // The switch: the account lane's document is now the OTHER account's hub.
+        account.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": tabs(for: 2, active: "workspaces"), "header": NSNull()])
+
+        // Account 1's stacks are parked, not reset or reloaded: in view is
+        // only the lane that carried the switch, as account 2's Workspaces.
+        XCTAssertEqual(model.activeAccount, "2")
+        XCTAssertNil(model.lanes.first(where: { $0.boundTab == "tools" }), "account 1's Tools is parked, not shown as account 2's")
+        XCTAssertEqual(model.lanes.count, 1)
+        XCTAssertEqual(model.lanes.first?.boundTab, "workspaces")
+        XCTAssertEqual(model.lanes.first?.root.state?.url, "https://x.test/users/2/workspaces")
+        XCTAssertTrue(model.lanes.first?.root === account, "the lane that carried the switch is the one in view")
+        XCTAssertEqual(tools.requestedURL?.path, "/users/1/tools", "the parked Tools lane was not touched")
+
+        // Account 2 gets its own Tools on demand.
+        model.activateTab("tools")
+        let tools2 = model.lanes.first(where: { $0.boundTab == "tools" })!.root
+        XCTAssertEqual(tools2.requestedURL?.path, "/users/2/tools")
+        tools2.receive(["kind": "state", "url": "https://x.test/users/2/tools", "values": [:], "tabs": tabs(for: 2, active: "tools"), "header": NSNull()])
+
+        // Switching back restores account 1's stacks as they were: Tools
+        // still has its pushed screen.
+        model.activateTab("account")
+        let account2 = model.lanes.first(where: { $0.boundTab == "account" })!.root
+        account2.receive(["kind": "state", "url": "https://x.test/accounts/users/2", "values": [:], "tabs": tabs(for: 2, active: "account"), "header": NSNull()])
+        account2.receive(["kind": "state", "url": "https://x.test/users/1/workspaces", "values": [:], "tabs": tabs(for: 1, active: "workspaces"), "header": NSNull()])
+        XCTAssertEqual(model.activeAccount, "1")
+        let toolsLane = model.lanes.first(where: { $0.boundTab == "tools" })!
+        XCTAssertTrue(toolsLane.root === tools, "account 1's Tools lane is back, the same screen")
+        XCTAssertEqual(toolsLane.path.count, 1, "with the screen pushed over it")
+        XCTAssertTrue(model.lanes.allSatisfy { $0.boundTab != nil }, "no lane lingers with no tab (account 1's old hub gave its tab to the page that came back)")
+        XCTAssertEqual(model.lanes.first(where: { $0.boundTab == "workspaces" })?.root.state?.url, "https://x.test/users/1/workspaces")
+        XCTAssertNil(model.lanes.first(where: { $0.root === tools2 }), "account 2's Tools is parked now")
+    }
+
+    /// A wide window keeps the web's chrome: the
+    /// masthead and rails are the way around, so a root's own ‹ (the phone
+    /// header's way back out) stays out of the toolbar there, as that
+    /// header is not shown in a browser at that width either. A phone's
+    /// bar hides the header, so the ‹ moves up into the bar.
+    func testARootsOwnBackIsDrawnInTheBarOnAPhoneAndNeverOnAWideWindow() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false
+        XCTAssertTrue(model.pageBackInBar, "a phone's bar stands in for the hidden header, ‹ included")
+        model.wideLayout = true
+        XCTAssertFalse(model.pageBackInBar, "a Mac's toolbar holds the title and the sidebar's fold; the masthead is the way back")
+        XCTAssertTrue(model.barPresent, "and the page's own account item stays off the toolbar: the masthead draws you")
+    }
+
+    /// A wide window is titled by its page: the document's title with the site's suffix off, and the
+    /// workspace's name off its tail, since the rail already says it.
+    func testAWideWindowIsTitledByItsPageNotTheWorkspace() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.titleTransform = { $0.components(separatedBy: " · ").first ?? $0 }
+        XCTAssertEqual(model.wideTitle(document: "Memory: Ada's agent · an agent that remembers for you", header: "Ada's agent"), "Memory")
+        XCTAssertEqual(model.wideTitle(document: "Paul Graham: Ada's agent · an agent that remembers for you", header: "Ada's agent"), "Paul Graham")
+        // A chat's header is the chat, and the workspace follows it in
+        // the document's title: the chat's name alone.
+        XCTAssertEqual(model.wideTitle(document: "Morning brief: Harbor & Pine · a workspace that remembers for you", header: "Morning brief"), "Morning brief")
+        XCTAssertEqual(model.wideTitle(document: "Tools · an agent that remembers for you", header: nil), "Tools")
+        XCTAssertEqual(model.wideTitle(document: "", header: "Ada's agent"), "Ada's agent", "a document with no title keeps the header's word")
+        XCTAssertEqual(model.wideTitle(document: nil, header: nil), "")
+    }
+
+    /// One toolbar on a wide window: the masthead's
+    /// Workspaces | Tools is the toolbar's segmented switch, lit for the
+    /// visible lane's section; you at its edge opens the switcher, the
+    /// Account tab's own page, as the web's corner does, since a wide
+    /// window has no drawer to hold it.
+    func testAWideWindowsToolbarSwitchesSectionsAndItsYouOpensTheSwitcher() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = true
+        let tabs: [[String: Any]] = [
+            ["id": "workspaces", "label": "Workspace", "section": "Workspaces", "href": "https://x.test/users/1/workspaces",
+             "root": "https://x.test/users/1/workspaces/5/threads", "active": true],
+            ["id": "tools", "label": "Tools", "section": "Tools", "href": "https://x.test/users/1/tools", "active": false],
+            ["id": "account", "label": "Account", "section": "Accounts", "href": "https://x.test/accounts/users/1",
+             "root": "https://x.test/users/1", "detail": "ada@x.test", "active": false]
+        ]
+        model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces/5/threads", "values": [:], "tabs": tabs, "header": NSNull()])
+        XCTAssertEqual(model.sectionTabs.map(\.id), ["workspaces", "tools"], "the switch holds the sections; you stands apart")
+        XCTAssertEqual(model.sectionTabs.map { $0.section ?? $0.label }, ["Workspaces", "Tools"], "worded as the masthead was")
+        XCTAssertEqual(model.activeSection, "workspaces")
+        XCTAssertEqual(model.accountDetail, "ada@x.test", "you is worded from the tab, on a chat page whose header has no account item")
+
+        model.activateTab("tools")
+        XCTAssertEqual(model.activeSection, "tools", "the switch lights the lane it opened")
+        XCTAssertEqual(model.visible.root.requestedURL?.absoluteString, "https://x.test/users/1/tools")
+
+        // The section already lit, clicked again: its own list, as the
+        // web's masthead tab and a phone's re-tapped tab do.
+        model.activateTab("tools", page: true)
+        XCTAssertEqual(model.visible.boundTab, "tools")
+        XCTAssertEqual(model.visible.root.requestedURL?.absoluteString, "https://x.test/users/1/tools")
+        model.activateTab("workspaces", page: true)
+        XCTAssertEqual(model.visible.boundTab, "workspaces")
+        XCTAssertTrue(model.visible.path.isEmpty, "back to the list, nothing pushed over it")
+        XCTAssertEqual(model.visible.root.requestedURL?.absoluteString, "https://x.test/users/1/workspaces",
+                       "the workspaces list, not the workspace the tab roots")
+
+        model.activateTab("account", page: true)
+        XCTAssertEqual(model.visible.boundTab, "account")
+        XCTAssertEqual(model.visible.root.requestedURL?.absoluteString, "https://x.test/accounts/users/1",
+                       "you opens the switcher, the tab's own page, not the account page the tab roots on a phone")
+        XCTAssertNil(model.activeSection, "no section is lit on the switcher")
+    }
+
+    /// The screen to the left: a tab that names a root
+    /// opens it, its own page is the drawer beside it, a link followed in
+    /// the drawer opens on the main screen and the drawer closes.
+    func testATabWithARootOpensItAndItsOwnPageIsTheScreenToTheLeft() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false // a phone: a Mac's sidebar is its own version of this
+        let tabs: [[String: Any]] = [
+            ["id": "workspaces", "label": "Workspace", "section": "Workspaces", "sectionIcon": "workspaces",
+             "href": "https://x.test/users/1/workspaces",
+             "root": "https://x.test/users/1/workspaces/5/threads", "active": true],
+            ["id": "tools", "label": "Tools", "href": "https://x.test/users/1/tools", "active": false],
+            ["id": "account", "label": "Account", "section": "Accounts", "sectionIcon": "accounts",
+             "href": "https://x.test/accounts/users/1",
+             "root": "https://x.test/users/1", "active": false]
+        ]
+        // The first document is the workspace itself: it is the Workspaces tab's root.
+        model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces/5/threads", "values": [:], "tabs": tabs, "header": NSNull()])
+        XCTAssertEqual(model.lanes.first?.boundTab, "workspaces", "a tab's root binds the lane as its href does")
+        // The drawer's button is the thing you switch among, named for the
+        // section: the tab names the place.
+        XCTAssertEqual(model.drawerLabel(model.root), "Workspaces")
+        XCTAssertEqual(model.drawerIcon(model.root), "workspaces")
+        XCTAssertEqual(ShellIconMap.symbol(for: "workspaces"), "rectangle.2.swap", "the act of switching, not a menu, not a refresh")
+        XCTAssertEqual(ShellIconMap.symbol(for: "accounts"), "rectangle.2.swap")
+        XCTAssertTrue(model.hasDrawer(model.root))
+        XCTAssertEqual(model.drawerURL(for: model.lanes[0])?.path, "/users/1/workspaces", "the tab's own page is the drawer")
+        XCTAssertEqual(model.drawerLabel(model.root), "Workspaces")
+
+        // Tools names no root: no drawer, as before.
+        model.activateTab("tools")
+        let tools = model.lanes.first(where: { $0.boundTab == "tools" })!
+        XCTAssertEqual(tools.root.requestedURL?.path, "/users/1/tools")
+        XCTAssertFalse(model.hasDrawer(tools.root))
+
+        // Account opens the person's page, not the switcher.
+        model.activateTab("account")
+        let account = model.lanes.first(where: { $0.boundTab == "account" })!
+        XCTAssertEqual(account.root.requestedURL?.path, "/users/1", "the tab opens its root")
+        XCTAssertEqual(model.drawerURL(for: account)?.path, "/accounts/users/1")
+
+        // Open it: the drawer screen is made once and loads the tab's page.
+        model.openDrawer(account.id)
+        XCTAssertEqual(model.drawerLaneID, account.id)
+        let drawer = model.lanes.first(where: { $0.id == account.id })!.drawer!
+        XCTAssertTrue(drawer.isDrawer)
+        XCTAssertEqual(drawer.requestedURL?.path, "/accounts/users/1")
+
+        // A push followed in the drawer opens on the main screen; the drawer closes.
+        drawer.receive(["kind": "navigate", "href": "https://x.test/users/2/workspaces", "present": "push"])
+        XCTAssertNil(model.drawerLaneID)
+        let after = model.lanes.first(where: { $0.id == account.id })!
+        XCTAssertEqual(after.root.requestedURL?.path, "/users/2/workspaces", "the main screen took the link")
+        XCTAssertTrue(after.path.isEmpty, "not a push over it")
+        XCTAssertTrue(after.drawer === drawer, "the drawer screen is kept")
+
+        // A sheet from the drawer rises over the main screen, drawer closed.
+        model.openDrawer(account.id)
+        XCTAssertEqual(model.drawerLaneID, account.id)
+        drawer.receive(["kind": "navigate", "href": "https://x.test/users/1/workspaces/new", "present": "sheet"])
+        XCTAssertNil(model.drawerLaneID)
+        XCTAssertEqual(model.sheet?.requestedURL?.path, "/users/1/workspaces/new")
+        XCTAssertTrue(model.sheetPresenter === after.root, "the sheet lands on the main screen")
+    }
+
+    /// A sheet is a flow of its own: a push from one of its pages (the
+    /// bridge's default for a link to a page beneath) is its next page,
+    /// loaded in place, never a screen pushed on the lane under it.
+    func testAPushFromASheetIsItsNextPageInPlace() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.root.receive(["kind": "navigate", "href": "https://x.test/users/1/workspaces/new", "present": "sheet"])
+        let sheet = model.sheet!
+        sheet.receive(["kind": "navigate", "href": "https://x.test/users/1/workspaces/new/orgs/3", "present": "push"])
+        XCTAssertEqual(sheet.requestedURL?.path, "/users/1/workspaces/new/orgs/3", "the sheet went on")
+        XCTAssertTrue(model.sheet === sheet)
+        XCTAssertTrue(model.lanes[0].path.isEmpty, "nothing pushed on the lane beneath")
+    }
+
+    /// A drawer opens only on a lane root in view; a pushed screen's edge
+    /// swipe is the native pop. Escape and a dismiss close it first.
+    func testTheDrawerOpensOnlyOnARootAndCloses() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false // a phone: a Mac's sidebar is its own version of this
+        let tabs: [[String: Any]] = [
+            ["id": "workspaces", "label": "Workspaces", "href": "https://x.test/users/1/workspaces",
+             "root": "https://x.test/users/1/workspaces/5/threads", "active": true]
+        ]
+        model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces/5/threads", "values": [:], "tabs": tabs, "header": NSNull()])
+        let lane = model.lanes[0]
+        model.root.receive(["kind": "navigate", "href": "https://x.test/users/1/workspaces/5/threads/9", "present": "push"])
+        model.openDrawer(lane.id)
+        XCTAssertNil(model.drawerLaneID, "not over a pushed screen")
+        _ = model.dismissTop() // pops the push
+        model.openDrawer(lane.id)
+        XCTAssertEqual(model.drawerLaneID, lane.id)
+        XCTAssertTrue(model.dismissTop(), "a dismiss closes the drawer first")
+        XCTAssertNil(model.drawerLaneID)
+        XCTAssertTrue(model.lanes[0].path.isEmpty, "and pops nothing")
+    }
+
+    /// A redirect inside one account (Tools' overview answering for its
+    /// tab) never re-roots a lane.
+    func testARedirectInsideOneAccountDoesNotReroot() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let tabs: [[String: Any]] = [
+            ["id": "workspaces", "label": "Workspaces", "href": "https://x.test/users/1/workspaces", "active": true],
+            ["id": "tools", "label": "Tools", "href": "https://x.test/users/1/tools", "active": false]
+        ]
+        model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces", "values": [:], "tabs": tabs, "header": NSNull()])
+        model.activateTab("tools")
+        let tools = model.lanes.first(where: { $0.boundTab == "tools" })!.root
+        tools.receive(["kind": "state", "url": "https://x.test/users/1/applications", "values": [:], "tabs": tabs, "header": NSNull()])
+        let before = tools.requestedURL
+        model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces", "values": [:], "tabs": tabs, "header": NSNull()])
+        XCTAssertEqual(tools.requestedURL, before, "same account: left alone")
+    }
+
+    /// The place's mark reaches the screen as a picture or a lettered
+    /// badge, and a header with none clears it.
+    func testThePageReportsItsMark() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "mark", "text": "B", "bg": "rgb(29, 78, 216)", "fg": "rgb(255, 255, 255)"])
+        XCTAssertEqual(model.root.mark?.text, "B")
+        XCTAssertEqual(model.root.mark?.background, "rgb(29, 78, 216)")
+        let png = "data:image/png;base64," + Data([137, 80, 78, 71]).base64EncodedString()
+        model.root.receive(["kind": "mark", "image": png])
+        XCTAssertEqual(model.root.mark?.image?.count, 4)
+        model.root.receive(["kind": "mark"])
+        XCTAssertNil(model.root.mark, "a header with no mark clears it")
+    }
+
+    func testCancellingAPendingLandingForgetsIt() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.present(URL(string: "https://x.test/workspace/launch")!, as: .sheet)
+        let sheet = model.sheet!
+        sheet.onEvent?(sheet, .state(state(url: "https://x.test/workspace/workspace's/9/chats", present: nil)))
+        XCTAssertTrue(model.dismissTop(), "✕ while the landing loads still closes the sheet")
+        XCTAssertNil(model.sheet)
+        model.present(URL(string: "https://x.test/workspace/launch")!, as: .sheet)
+        model.root.onEvent?(model.root, .state(state(url: "https://x.test/workspace/workspace's/9/chats", present: nil)))
+        XCTAssertNotNil(model.sheet, "a later sheet is not closed by the old landing")
+    }
+
+    /// Source 2 (§3): a response that says `sheet` is presented over the
+    /// screen that asked, before that screen paints it. The sign-in wall's
+    /// redirect used to land in the main window and only then become a
+    /// sheet.
+    func testAResponseThatSaysSheetIsPresentedOverThePageNotPaintedInIt() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let root = model.root
+        // A cold start: no document beneath, so the root keeps the load and
+        // shows sign-in full screen, as a browser would.
+        let signIn = URL(string: "https://x.test/workspaces/sign-in")!
+        XCTAssertFalse(root.presentFromResponse!(.sheet, signIn))
+        XCTAssertNil(model.sheet)
+        // The root shows a page; the wall answers the next request with
+        // the header (the screen records its document before it emits).
+        root.state = state(url: "https://x.test/closed", present: nil)
+        root.onEvent?(root, .state(root.state!))
+        XCTAssertTrue(root.presentFromResponse!(.sheet, signIn), "the stack took it")
+        XCTAssertEqual(model.sheet?.requestedURL, signIn)
+        XCTAssertEqual(root.state?.url, "https://x.test/closed", "the root kept its page")
+        // While a sheet is up, a second one is not stacked.
+        XCTAssertFalse(root.presentFromResponse!(.sheet, signIn))
+    }
+
+    /// The screen in view takes the response whichever lane it is: the
+    /// Account lane's root opening "Add another account" got the door
+    /// inline, full screen and with no ✕, because only the MAIN lane's
+    /// root was asked (2026-10-22).
+    func testAnotherLanesRootTakesAResponseThatSaysSheet() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let tabs: [[String: Any]] = [
+            ["id": "workspaces", "label": "Workspaces", "href": "https://x.test/users/1/workspaces", "active": true],
+            ["id": "account", "label": "Account", "href": "https://x.test/accounts/users/1", "active": false]
+        ]
+        model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces", "values": [:], "tabs": tabs, "header": NSNull()])
+        model.activateTab("account")
+        let account = model.lanes.first(where: { $0.boundTab == "account" })!.root
+        account.receive(["kind": "state", "url": "https://x.test/accounts/users/1", "values": [:], "tabs": tabs, "header": NSNull()])
+        let door = URL(string: "https://x.test/accounts/sign-in?add=1")!
+        XCTAssertTrue(account.presentFromResponse!(.sheet, door), "the visible lane's root took it")
+        XCTAssertEqual(model.sheet?.requestedURL, door)
+        XCTAssertEqual(account.state?.url, "https://x.test/accounts/users/1", "the switcher kept its page")
+    }
+
+    /// A response that says `external` is content, not the application:
+    /// it opens outside the shell and the screen keeps its page. On a
+    /// cold start with nothing beneath it loads as the root, as any first
+    /// document does.
+    func testAResponseThatSaysExternalOpensOutsideAndTheScreenKeepsItsPage() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.configuration.externalLinks = .systemBrowser
+        var opened: URL?
+        model.configuration.openExternally = { opened = $0 }
+        let root = model.root
+        let home = URL(string: "https://x.test/home")!
+        XCTAssertFalse(root.presentFromResponse!(.external, home), "a cold start's first document is the root")
+        XCTAssertNil(opened)
+        root.state = state(url: "https://x.test/workspaces", present: nil)
+        XCTAssertTrue(root.presentFromResponse!(.external, home))
+        XCTAssertEqual(opened, home, "handed to the browser")
+        XCTAssertEqual(root.state?.url, "https://x.test/workspaces", "the root kept its page")
+        XCTAssertNil(model.sheet)
+    }
+
+    /// A sheet lands on the screen it was presented over. The chat's
+    /// settings sheet opens over a PUSHED chat; "Done" is a document that
+    /// declares no sheet, and it must reload that chat, not the main root
+    /// beneath the stack.
+    func testASheetLandsOnTheScreenItWasPresentedOver() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.present(URL(string: "https://x.test/w/1/threads/9")!, as: .push)
+        let chat = model.visible.path.last!
+        model.present(URL(string: "https://x.test/w/1/threads/9/settings")!, as: .sheet)
+        let sheet = model.sheet!
+        sheet.onEvent?(sheet, .state(state(url: "https://x.test/w/1/threads/9", present: nil)))
+        let landed = await eventually { chat.requestedURL?.path == "/w/1/threads/9" }
+        XCTAssertTrue(landed, "the chat reloaded")
+        XCTAssertNil(model.root.requestedURL, "the root was left alone")
+        chat.onEvent?(chat, .state(state(url: "https://x.test/w/1/threads/9", present: nil)))
+        XCTAssertNil(model.sheet, "gone once the chat has the landing")
+    }
+
+    /// The sheet's web view fetched the landing and holds its cookies; the
+    /// root must not ask for the landing until the store has carried them
+    /// over, or a closed target's gate answers.
+    func testRootWaitsForTheCookieStoreBeforeLanding() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        var settled = false
+        var loadedBeforeSettle = false
+        model.configuration.settleCookies = {
+            try? await Task.sleep(for: .milliseconds(150))
+            loadedBeforeSettle = model.root.requestedURL != nil
+            settled = true
+        }
+        model.present(URL(string: "https://x.test/sign-in")!, as: .sheet)
+        let sheet = model.sheet!
+        sheet.onEvent?(sheet, .state(state(url: "https://x.test/workspaces", present: nil)))
+        let landed = await eventually { model.root.requestedURL?.path == "/workspaces" }
+        XCTAssertTrue(landed)
+        XCTAssertTrue(settled, "the store was settled")
+        XCTAssertFalse(loadedBeforeSettle, "the root loaded only after the cookies settled")
+    }
+}
+
+@MainActor
+final class LoadFailureTests: XCTestCase {
+    private func screen() -> ShellScreen {
+        ShellScreen(origin: URL(string: "https://x.test")!)
+    }
+
+    func testOfflineCodesClassifyAsUnreachable() {
+        let s = screen()
+        s.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        XCTAssertEqual(s.loadFailure, .unreachable)
+        s.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost))
+        XCTAssertEqual(s.loadFailure, .unreachable)
+    }
+
+    func testTimeoutIsItsOwnShape() {
+        let s = screen()
+        s.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+        XCTAssertEqual(s.loadFailure, .timedOut)
+    }
+
+    func testCancellationIsNotAFailure() {
+        let s = screen()
+        s.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+        XCTAssertNil(s.loadFailure, "policy denials and interceptions never show the offline card")
+    }
+
+    func testCommitOnOwnOriginClears() {
+        let s = screen()
+        s.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+        s.webView(s.webView, didCommit: nil)
+        // The test web view has no URL → host comparison can't flag a
+        // foreign host → treated as ours → cleared.
+        XCTAssertNil(s.loadFailure)
+    }
+
+    func testRetryClearsAndReloadsTheIntent() {
+        let s = screen()
+        s.load(URL(string: "https://x.test/workspace")!)
+        s.classify(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet))
+        s.retry()
+        XCTAssertNil(s.loadFailure)
+        XCTAssertEqual(s.requestedURL?.path, "/workspace")
+    }
+}
+
+/// The server's side of this contract is the app's own test of what it emits
+/// (the `{tab, icon}` table). Every semantic name it emits must map to a
+/// real symbol here — an unmapped name degrades to a plain circle, which
+/// is exactly how two tabs shipped without a glyph.
+final class IconMapTests: XCTestCase {
+    func testEveryServerEmittedIconMapsToASymbol() {
+        for name in ["bubble", "brain", "sparkles", "clock", "link", "gear"] {
+            XCTAssertNotEqual(ShellIconMap.symbol(for: name), "circle", "unmapped icon: \(name)")
+        }
+    }
+
+    func testUnknownIconDegradesToACircle() {
+        XCTAssertEqual(ShellIconMap.symbol(for: "hexagon-of-doom"), "circle")
+        XCTAssertEqual(ShellIconMap.symbol(for: nil), "circle")
+    }
+}
+
+
+/// The header is read two ways (design doc §5): the page's own phone
+/// header is the declaration native draws its nav bar from.
+@MainActor
+final class HeaderTests: XCTestCase {
+    func testAStateCarriesTheHeaderThePageDeclares() throws {
+        let json = """
+        {"url":"https://x.test/users/1/workspaces/2/threads","values":{},"tabs":[],
+         "header":{"title":"Ada's agent","subtitle":"Running",
+                   "items":[{"id":"back","label":"Back to Workspaces","icon":"back","href":"/users/1/workspaces"},
+                            {"id":"menu","label":"Menu","icon":"menu","href":"/users/1/workspaces/2/menu"}]}}
+        """
+        let state = try JSONDecoder().decode(ShellState.self, from: Data(json.utf8))
+        XCTAssertEqual(state.header?.title, "Ada's agent")
+        XCTAssertEqual(state.header?.subtitle, "Running")
+        XCTAssertEqual(state.header?.back?.href, "/users/1/workspaces")
+        XCTAssertEqual(state.header?.trailing.map(\.id), ["menu"], "the way back is not a trailing item")
+    }
+
+    /// An old app meets a server that declares no header, and a new app an
+    /// old server: both decode, the bar simply stays as it was.
+    func testAStateWithoutAHeaderStillDecodes() throws {
+        let json = #"{"url":"https://x.test/home","values":{},"tabs":[]}"#
+        let state = try JSONDecoder().decode(ShellState.self, from: Data(json.utf8))
+        XCTAssertNil(state.header)
+    }
+
+    /// Leaving a section (‹ from a workspace to the hub) is a main-root
+    /// document with no tabs. The lanes were that section's tab pages;
+    /// kept, the next workspace's Memory tab would have shown this one's.
+    func testLeavingASectionDropsItsLanes() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let root = model.root
+        let tabs = [
+            ShellTab(id: "threads", label: "Chats", icon: "bubble", href: "/w/1/threads", active: true),
+            ShellTab(id: "memory", label: "Memory", icon: "brain", href: "/w/1/memories", active: false),
+        ]
+        root.state = ShellState(url: "https://x.test/w/1/threads", tabs: tabs)
+        root.onEvent?(root, .state(root.state!))
+        model.activateTab("memory")
+        XCTAssertEqual(model.lanes.count, 2, "Memory got its own lane")
+        // Leave from the Memory lane: it is the one that shows the hub now.
+        let memory = model.visible.root
+        XCTAssertFalse(memory === root)
+        memory.state = ShellState(url: "https://x.test/workspaces", tabs: [])
+        memory.onEvent?(memory, .state(memory.state!))
+        XCTAssertEqual(model.lanes.count, 1, "only the lane that left survives the hub")
+        XCTAssertTrue(model.visible.root === memory)
+        XCTAssertTrue(model.root === memory, "and it is the main lane now")
+    }
+}
+
+/// The shell's face is one setting (ShellConfiguration.fontFamily):
+/// named, every text style comes out in it at the style's size and the
+/// asked weight; unnamed, the system's. The app registers the file; the
+/// package only names the family.
+final class ShellFontTests: XCTestCase {
+    func testNamedFamilyIsEveryStyle() {
+        var c = ShellConfiguration()
+        c.fontFamily = "Libre Franklin"
+        XCTAssertEqual(
+            c.font(.headline, weight: .semibold),
+            Font.custom("Libre Franklin", size: 17, relativeTo: .headline).weight(.semibold))
+        XCTAssertEqual(
+            c.font(.caption),
+            Font.custom("Libre Franklin", size: 12, relativeTo: .caption).weight(.regular))
+        XCTAssertEqual(
+            c.font(size: 10, weight: .medium, relativeTo: .caption2),
+            Font.custom("Libre Franklin", size: 10, relativeTo: .caption2).weight(.medium))
+    }
+
+    func testNoFamilyIsTheSystemFace() {
+        let c = ShellConfiguration()
+        XCTAssertEqual(c.font(.headline, weight: .semibold), Font.system(.headline).weight(.semibold))
+        XCTAssertEqual(c.font(.body, weight: .medium), Font.system(.body).weight(.medium))
+    }
+}
+
+/// The shell's mark on a document is there from its first byte, not one
+/// round trip after it ends: a full load under a native bar never shows
+/// the page's own header first.
+@MainActor
+final class DocumentMarkTests: XCTestCase {
+    func testTheMarkIsAUserScriptAtDocumentStart() {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        let scripts = screen.webView.configuration.userContentController.userScripts
+        let mark = scripts.first { $0.source.contains("shell-native") }
+        XCTAssertNotNil(mark, "the document is marked by a user script")
+        XCTAssertEqual(mark?.injectionTime, .atDocumentStart)
+        XCTAssertEqual(mark?.source, ShellScreen.markScript)
+    }
+}
+
+/// Loading is the shell's to show (design doc §7): the page's own round
+/// trips reach it through the bridge, document loads it sees itself, and
+/// one indicator in the bar covers both. Sleep and wake reach every
+/// screen alive.
+@MainActor
+final class LoadingAndWakeTests: XCTestCase {
+    func testTheBridgeReportsThePagesLoadingLifecycle() {
+        let source = ShellBridge.source(queries: [:])
+        XCTAssertTrue(source.contains("phx:page-loading-start"))
+        XCTAssertTrue(source.contains("phx:page-loading-stop"))
+    }
+
+    func testAPagesRoundTripTurnsLoadingOnAndOff() {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        XCTAssertFalse(screen.loading)
+        screen.receive(["kind": "loading", "on": true])
+        XCTAssertTrue(screen.loading)
+        screen.receive(["kind": "loading", "on": false])
+        XCTAssertFalse(screen.loading)
+    }
+
+    /// Until the page has spoken for its heading, the bar holds its title
+    /// (a title shown for a frame and then hidden under the heading was a
+    /// flash on every load). A page without one says so.
+    func testTheBarWaitsForThePagesWordOnItsHeading() {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        XCTAssertFalse(screen.headingKnown)
+        screen.receive(["kind": "heading", "visible": true, "text": "Connectors"])
+        XCTAssertTrue(screen.headingKnown)
+        XCTAssertTrue(screen.headingVisible)
+        let bare = ShellScreen(origin: URL(string: "https://x.test")!)
+        bare.receive(["kind": "heading", "visible": false])
+        XCTAssertTrue(bare.headingKnown, "a page with no heading has spoken too")
+        XCTAssertFalse(bare.headingVisible)
+    }
+
+    func testADroppedSocketIsReconnectingUntilThePageIsBack() {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        screen.receive(["kind": "loading", "on": true, "reason": "error"])
+        XCTAssertTrue(screen.loading)
+        XCTAssertTrue(screen.reconnecting)
+        screen.receive(["kind": "loading", "on": false])
+        XCTAssertFalse(screen.reconnecting)
+        screen.receive(["kind": "loading", "on": true, "reason": "patch"])
+        XCTAssertFalse(screen.reconnecting, "a plain round trip is loading, not reconnecting")
+    }
+
+    func testEveryScreenAliveIsReachedOnWake() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let pushed = ShellScreen(origin: URL(string: "https://x.test")!)
+        model.lanes[0].path.append(pushed)
+        XCTAssertEqual(model.allScreens.count, 2)
+        XCTAssertTrue(model.allScreens.contains { $0 === pushed })
+    }
+}
+
+/// Compatibility (design doc): the app says its build, the server says the
+/// oldest it serves, and the comparison is one rule, tolerant of a server
+/// that draws no line.
+final class CompatibilityTests: XCTestCase {
+    func testTheBuildRidesTheUserAgent() {
+        var c = ShellConfiguration()
+        c.build = 14
+        XCTAssertEqual(c.userAgentSuffix, "Hyperkit/14", "the default names the framework")
+        c.userAgentProduct = "MyAppShell"
+        XCTAssertEqual(c.userAgentSuffix, "MyAppShell/14")
+    }
+
+    func testBelowTheLineIsOutdatedAndNoLineServesEveryone() {
+        XCTAssertTrue(ShellConfiguration.outdated(build: 11, minimum: 12))
+        XCTAssertFalse(ShellConfiguration.outdated(build: 12, minimum: 12))
+        XCTAssertFalse(ShellConfiguration.outdated(build: 11, minimum: nil), "an older server")
+        XCTAssertFalse(ShellConfiguration.outdated(build: 11, minimum: 0), "zero serves every build")
+        XCTAssertFalse(ShellConfiguration.outdated(build: 0, minimum: 0), "a Debug build says nothing")
+    }
+}
+
+/// A snapshot from an older or newer bridge decodes with what it has
+/// (design doc §9); the menu role draws ⋯, the platform's picture for one.
+final class SnapshotToleranceTests: XCTestCase {
+    func testASnapshotWithoutHeaderOrTabsDecodes() throws {
+        let json = """
+        {"url":"https://x/","values":{}}
+        """.data(using: .utf8)!
+        let state = try JSONDecoder().decode(ShellState.self, from: json)
+        XCTAssertTrue(state.tabs.isEmpty)
+        XCTAssertNil(state.header)
+    }
+
+    func testTheMenuRoleIsDots() {
+        XCTAssertEqual(ShellIconMap.symbol(for: "menu"), "ellipsis")
+    }
+}
+
+/// A cold start resumes where the person was (design doc §5): the visible
+/// screen's URL is remembered on every state, same origin only, and a
+/// sheet is a flow mid-way, not a place.
+@MainActor
+final class ResumeWhereYouWereTests: XCTestCase {
+    private func freshDefaults() -> UserDefaults {
+        let d = UserDefaults(suiteName: "HyperkitTests.resume.\(UUID().uuidString)")!
+        d.removePersistentDomain(forName: "HyperkitTests.resume")
+        return d
+    }
+
+    func testARootWithNoTabsIsNotAPlace() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.defaults = freshDefaults()
+        model.defaults.set("https://x.test/users/2/workspaces", forKey: ShellStackModel.rememberedURLKey)
+        // A flow's landing loaded into the root (a door), or the sign-in wall.
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/orgs/3/workspaces/new", "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertEqual(model.launchURL.absoluteString, "https://x.test/users/2/workspaces")
+    }
+
+    func testTheVisibleScreensURLIsRememberedAndLoadedNextTime() {
+        let origin = URL(string: "https://x.test")!
+        let defaults = freshDefaults()
+        let model = ShellStackModel(origin: origin)
+        model.defaults = defaults
+        XCTAssertEqual(model.launchURL, origin, "nothing remembered yet")
+
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        let next = ShellStackModel(origin: origin)
+        next.defaults = defaults
+        XCTAssertEqual(next.launchURL.absoluteString, "https://x.test/users/2/workspaces")
+    }
+
+    func testAnotherOriginsMemoryAndASheetAreNotPlaces() {
+        let defaults = freshDefaults()
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.defaults = defaults
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+
+        let elsewhere = ShellStackModel(origin: URL(string: "http://localhost:4000")!)
+        elsewhere.defaults = defaults
+        XCTAssertEqual(elsewhere.launchURL.absoluteString, "http://localhost:4000", "a dev build pointed elsewhere starts at its root")
+
+        let sheet = ShellScreen(origin: URL(string: "https://x.test")!)
+        model.sheet = sheet
+        sheet.receive(["kind": "state", "url": "https://x.test/sign-in", "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertEqual(model.launchURL.absoluteString, "https://x.test/users/2/workspaces", "a sheet's page is not remembered")
+    }
+}
+
+/// The bar folds while a person reads (the page says which way it
+/// scrolls) and unfolds on the way back up; a launch restores the root
+/// and the screen pushed over it.
+@MainActor
+final class BarAndResumeTests: XCTestCase {
+    func testScrollingDownFoldsTheBarAndUpUnfoldsIt() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        XCTAssertFalse(model.barMinimized)
+        model.root.receive(["kind": "scroll", "down": true])
+        XCTAssertTrue(model.barMinimized)
+        model.root.receive(["kind": "scroll", "down": false])
+        XCTAssertFalse(model.barMinimized)
+    }
+
+    /// A fold belongs to the page that was scrolled: a new document on the
+    /// screen in view, or another lane, starts with the bar whole (after an
+    /// account switch the bar sat folded on a page nobody had scrolled).
+    func testANewDocumentOrAnotherLaneUnfoldsTheBar() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.root.receive(["kind": "scroll", "down": true])
+        XCTAssertTrue(model.barMinimized)
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertFalse(model.barMinimized, "a new document on the visible screen unfolds the bar")
+
+        model.root.receive(["kind": "scroll", "down": true])
+        XCTAssertTrue(model.barMinimized)
+        model.activateTab("tools")
+        XCTAssertFalse(model.barMinimized, "another lane starts with the bar whole")
+    }
+
+    func testTheScreenPushedOverTheRootIsRememberedAndPushedAgain() {
+        let origin = URL(string: "https://x.test")!
+        let defaults = UserDefaults(suiteName: "HyperkitTests.resume2.\(UUID().uuidString)")!
+        let model = ShellStackModel(origin: origin)
+        model.defaults = defaults
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.root.receive(["kind": "navigate", "href": "https://x.test/users/2/workspaces/7/threads", "present": "push"])
+        let pushed = model.lanes[0].path.last!
+        pushed.receive(["kind": "state", "url": "https://x.test/users/2/workspaces/7/threads", "values": [:], "tabs": [], "header": NSNull()])
+
+        let next = ShellStackModel(origin: origin)
+        next.defaults = defaults
+        XCTAssertEqual(next.launchURL.absoluteString, "https://x.test/users/2/workspaces")
+        XCTAssertEqual(next.launchPushURL?.absoluteString, "https://x.test/users/2/workspaces/7/threads")
+        next.start()
+        XCTAssertEqual(next.lanes[0].path.count, 1, "the workspace is pushed over the list again")
+    }
+}
