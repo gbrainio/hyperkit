@@ -52,7 +52,12 @@ final class AppModel: ObservableObject {
         // What your server looks for in the user agent to know it is the app.
         configuration.userAgentProduct = "MyAppShell"
         configuration.build = 14
+        // How a link leaves the app. Nothing opens until this is set.
+        #if os(macOS)
+        configuration.openExternally = { NSWorkspace.shared.open($0) }
+        #else
         configuration.openExternally = { UIApplication.shared.open($0) }
+        #endif
         stack = ShellStackModel(
             origin: URL(string: "https://example.com")!,
             configuration: configuration)
@@ -63,6 +68,9 @@ final class AppModel: ObservableObject {
 
 Name the product and build in the configuration you pass to `ShellStackModel.init`:
 the first screen is made there, and a web view's user agent is fixed when it is made.
+
+One model drives one window. A second window on the same model takes the web views
+from the first.
 
 ## The server
 
@@ -78,8 +86,8 @@ A tab bar is your own `<nav>`:
 </nav>
 ```
 
-The app draws it as a glass tab bar. A tap on a native tab clicks the matching
-anchor, so LiveView navigates as it would for a mouse.
+The app draws it as a glass tab bar. Each tab is its own navigation stack: a tap on
+a native tab shows that tab's stack, and loads the anchor's `href` the first time.
 
 How a link opens is the link's word:
 
@@ -102,6 +110,9 @@ X-Shell-Present: sheet
 
 Link beats header beats meta.
 
+Every page of a flow shown in a sheet declares `sheet`. A page that does not is taken
+as the flow's landing: the sheet closes and the screen beneath loads it.
+
 ### Vocabulary
 
 | Declaration | Where | Says |
@@ -116,12 +127,15 @@ Link beats header beats meta.
 | `data-shell-chrome="header"`, `data-shell-title`, `data-shell-item`, `data-shell-label` | the page's own header | toolbar items the app draws in its place |
 | `data-shell-heading`, `data-shell-mark` | the page | the large title, and the picture beside the bar's title |
 | `X-Shell-Minimum-Build` | response header | the oldest app build the server still serves |
-| `phx:shell-action` | a LiveView `push_event` | an imperative, such as dismissing a sheet after a save |
 
-The app adds a `shell-native` class to `<html>` once its chrome is on screen, and
-sets `--shell-inset-bottom` to the height the tab bar covers. Hide your web chrome
-under `.shell-native`, never before it: if the bridge fails, the page keeps its own
-navigation.
+In a phone-width window (under 768px) the app adds a `shell-native` class to `<html>`
+as each document starts, and sets `--shell-inset-bottom` to the height the tab bar
+covers. Every window the app opens gets `shell-toolbar`. Hide your web chrome under
+those classes. A wide window keeps the page's own masthead and rails.
+
+A screen that is covered or in a hidden tab is disconnected from LiveView and
+reconnected when it shows again. That reads `window.liveSocket`, so keep the
+LiveView socket there, as a generated Phoenix app does.
 
 Unknown values degrade to an ordinary page load. An old app against a new server is
 a working browser.

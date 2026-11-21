@@ -202,8 +202,7 @@ public final class ShellStackModel: ObservableObject {
     /// URL, remembered on every state snapshot. Without it every launch
     /// loaded the origin's root, which the server answers for the ACTIVE
     /// session, and an account switch, which is a link into the other
-    /// account's pages and never a session change (identity model rule
-    /// 2), was forgotten the moment the app was quit.
+    /// account's pages and never a session change, was forgotten the moment the app was quit.
     public func start() {
         root.load(launchURL)
         if let pushed = launchPushURL {
@@ -625,7 +624,7 @@ public final class ShellStackModel: ObservableObject {
     }
 
     /// Each account's stacks: switching accounts is a link into the other
-    /// account's pages (identity model rule 2), and the lanes that were not
+    /// account's pages, and the lanes that were not
     /// navigated are that account's sections, so they are PARKED, whole,
     /// with their pushes and scroll, and come back when a document under
     /// that account is in view again. Switching is a switch, not a reset:
@@ -994,7 +993,7 @@ public final class ShellStackModel: ObservableObject {
                 // cross-web-view cookie sync, land the root there. The
                 // server owns flow membership; the shell owns nothing but
                 // this one rule (it replaced an app-side path predicate
-                // that hardcoded which URLs live in which flow — ADR 0009).
+                // that hardcoded which URLs live in which flow).
                 // Every page of a sheet flow declares the sheet, the first
                 // included: a flow that opens with a redirect (Add a
                 // workspace: the launch page straight to the new workspace)
@@ -1528,15 +1527,12 @@ struct ScreenChrome: ViewModifier {
                 // One toolbar on a wide window: the
                 // web's masthead hides under this one, which carries what the
                 // masthead did, natively. Its middle is the section switch,
-                // Workspaces | Tools, the platform's own segmented control
-                // ("there is kind of a switcher type of UI ... part of the
-                // glass toolkit"); the wordmark is not carried ("that G-brain
-                // thing on the top left ... we don't need that").
+                // Workspaces | Tools, the platform's own segmented control; the wordmark is not carried.
                 // Each section is its picture and its word, as the masthead
                 // draws them, in the platform's own
                 // segmented control, the lit one the section in view. A
                 // group of bordered toggles was tried first and was not
-                // glass ("looks like shit right now", padding and all).
+                // glass.
                 if model.wideLayout, !presented, model.sectionTabs.count > 1 {
                     ToolbarItem(placement: .principal) {
                         #if os(macOS)

@@ -196,8 +196,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // WebKit's OWN history swipe stays off: the shell's stack is the
         // way back, and a screen reached inline has the page's ‹ in the
         // bar. With it on, a swipe slid the page over WebKit's stale
-        // snapshot of the one before (rendered before dark mode fell:
-        // "looks like shit because of the white background"), went back
+        // snapshot of the one before (rendered before dark mode fell), went back
         // while a slow link was still loading and then landed on it
         // anyway, and after an account switch walked into the old
         // account's pages. The native pop of a pushed

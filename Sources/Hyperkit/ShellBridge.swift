@@ -147,7 +147,7 @@ public enum ShellBridge {
           }
         );
         // The sidebar's own fold stands in the rail, not the header: one
-        // item the bar may take from anywhere (hyperkit.md §5).
+        // item the bar may take from anywhere.
         var fold = document.querySelector('[data-shell-item="sidebar"]');
         if (fold) {
           items.push({ id: "sidebar", label: fold.getAttribute("aria-label") || "Sidebar", icon: "sidebar", href: null });
@@ -373,7 +373,7 @@ public enum ShellBridge {
       // The page's own loading lifecycle (LiveView's page-loading events:
       // a live navigation, a form submit, a reconnect) reaches the shell,
       // which draws the platform's indicator in the bar; the web's own
-      // bar stays out of the app (loading_chrome.js). The shell adds the
+      // bar stays out of the app. The shell adds the
       // document loads it sees itself, so one indicator covers the
       // latency the page cannot see (before its first byte) and the
       // latency the shell cannot (a round trip on the socket).
@@ -417,7 +417,7 @@ public enum ShellBridge {
         document.documentElement.classList.add("shell-toolbar");
         if (mode === "drawer" || compact) { document.documentElement.classList.add("shell-native"); }
         // The screen to the left of a section's root has no native bar
-        // over it, so its page keeps its own header (app.css).
+        // over it, so its page keeps its own header.
         if (mode === "drawer") { document.documentElement.classList.add("shell-drawer"); }
       };
 

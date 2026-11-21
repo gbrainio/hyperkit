@@ -179,7 +179,7 @@ public enum ShellIconMap {
     }
 }
 
-/// The place's mark for the bar (hyperkit.md §5): a picture (PNG bytes
+/// The place's mark for the bar: a picture (PNG bytes
 /// the page drew of its logo or avatar), a picture's URL when the page
 /// could not draw it, or a lettered badge's letter and colours.
 public struct ShellMark: Equatable {
