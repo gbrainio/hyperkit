@@ -1028,3 +1028,31 @@ final class BarAndResumeTests: XCTestCase {
         XCTAssertEqual(next.lanes[0].path.count, 1, "the workspace is pushed over the list again")
     }
 }
+
+/// A screen that leaves the stack is freed, with its web view and the
+/// page's live connection. A closure the stack hung on each screen held
+/// the screen itself, so every pushed page and every sheet lived until the
+/// app quit.
+@MainActor
+final class ScreenLifetimeTests: XCTestCase {
+    func testAPoppedScreenIsFreed() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.present(URL(string: "https://x.test/workspace/chats/9")!, as: .push)
+        weak var pushed = model.lanes[0].path.last
+        XCTAssertNotNil(pushed, "the push made a screen")
+        model.lanes[0].path.removeAll()
+        model.pathDidChange(model.lanes[0].id)
+        let freed = await eventually { pushed == nil }
+        XCTAssertTrue(freed, "nothing holds a screen the stack let go of")
+    }
+
+    func testAClosedSheetIsFreed() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.present(URL(string: "https://x.test/sign-in")!, as: .sheet)
+        weak var sheet = model.sheet
+        XCTAssertNotNil(sheet, "the sheet is up")
+        _ = model.dismissTop()
+        let freed = await eventually { sheet == nil }
+        XCTAssertTrue(freed, "nothing holds a sheet that closed")
+    }
+}
