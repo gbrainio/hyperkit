@@ -3,7 +3,7 @@
  * The parent system is GBrain's (Libre Franklin, paper and ink, the 4px
  * grid, one hue per thing). What makes it a GBrain *open-source* project:
  * the engineering-sheet ground (the grid shows), mono for every label,
- * numbered sections, and one hue of its own. Hyperkit's is terracotta,
+ * numbered sections, and one hue of its own. Hyperkit's is clay,
  * used in its own shades and nowhere as a stray accent. */
 
 @font-face {
@@ -33,17 +33,11 @@
   --paper-800: oklch(32% 0.006 55);
   --paper-900: oklch(20% 0.006 50);
   --paper-950: oklch(15% 0.005 50);
-  /* GBrain's terracotta, verbatim: Hyperkit's hue. */
-  --tc-50: oklch(97% 0.012 45);
-  --tc-100: oklch(94% 0.028 44);
-  --tc-200: oklch(89% 0.055 43);
-  --tc-300: oklch(83% 0.09 42);
-  --tc-400: oklch(71% 0.13 40);
-  --tc-600: oklch(55% 0.15 38);
-  --tc-700: oklch(46% 0.13 36);
-  --tc-800: oklch(37% 0.10 34);
-  --tc-900: oklch(29% 0.075 32);
-  --tc-950: oklch(22% 0.05 30);
+  /* GBrain's clay, verbatim (its four weights): Hyperkit's hue. */
+  --clay-wash: #ffd5cb;
+  --clay-fill: #e27e6b;
+  --clay-line: #c13f29;
+  --clay-deep: #871200;
 
   --ground: var(--paper-50);
   --panel: var(--paper-100);
@@ -53,16 +47,18 @@
   --ink: var(--paper-900);
   --ink-2: var(--paper-700);
   --ink-3: var(--paper-600);
-  --hue: var(--tc-700);
-  --hue-fill: var(--tc-600);
-  --hue-wash: var(--tc-100);
-  --hue-on-fill: var(--tc-50);
+  /* One hue per thing: text in the line weight, a filled thing in the
+   * deep weight with its words in the wash. */
+  --hue: var(--clay-line);
+  --hue-fill: var(--clay-deep);
+  --hue-wash: var(--clay-wash);
+  --hue-on-fill: var(--clay-wash);
 
   /* Code is always on the night ground, in both schemes. */
   --code-bg: var(--paper-950);
   --code-ink: var(--paper-200);
   --code-dim: var(--paper-500);
-  --code-tag: var(--tc-300);
+  --code-tag: #ffb5a4;
   --code-attr: oklch(80% 0.07 258);
   --code-str: oklch(82% 0.07 155);
 
@@ -85,10 +81,10 @@
     --ink: oklch(92% 0.004 80);
     --ink-2: var(--paper-300);
     --ink-3: var(--paper-500);
-    --hue: var(--tc-300);
-    --hue-fill: var(--tc-400);
-    --hue-wash: color-mix(in oklch, var(--tc-400) 16%, transparent);
-    --hue-on-fill: var(--tc-950);
+    --clay-wash: #3f150d;
+    --clay-fill: #812e1f;
+    --clay-line: #f56f57;
+    --clay-deep: #ffb5a4;
     --code-bg: oklch(12% 0.004 50);
   }
 }

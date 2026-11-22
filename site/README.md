@@ -8,7 +8,7 @@ publishes this folder to GitHub Pages on a push to main.
 It wears GBrain's open-source dress: Libre Franklin (self-hosted, SIL OFL,
 `fonts/OFL.txt`), GBrain's paper and ink, the 4px grid shown as the ground,
 mono for every label, numbered sections, and one hue of its own
-(terracotta, in its own shades only).
+(clay, in its own four weights only).
 
 The share card, `img/og.png`, is drawn from `og-source.html`:
 
