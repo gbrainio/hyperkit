@@ -1,0 +1,25 @@
+<!-- A page rendered from a markdown file in the repository. The file is
+     the source; this template only frames it. -->
+<div class="doc">
+  <aside class="doc-side" aria-label="Docs">
+    <p class="doc-side-label">Docs</p>
+    <nav class="doc-pages">
+{{{doc_nav}}}
+    </nav>
+{{{toc}}}
+  </aside>
+  <article class="doc-body">
+    <header class="doc-head">
+      <p class="num">{{kicker}}</p>
+      <h1>{{heading}}</h1>
+{{{lede}}}
+      <p class="doc-source">From <a href="{{source_url}}"><code>{{source}}</code></a> on GitHub · <a href="{{edit_url}}">Edit this page</a></p>
+    </header>
+    <div class="prose">
+{{{body}}}
+    </div>
+    <nav class="doc-next" aria-label="Next">
+{{{next}}}
+    </nav>
+  </article>
+</div>

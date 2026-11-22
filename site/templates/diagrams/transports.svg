@@ -1,0 +1,44 @@
+<svg class="dg" viewBox="0 0 960 330" role="img" aria-labelledby="dg-tr-t dg-tr-d">
+  <title id="dg-tr-t">One vocabulary, two transports</title>
+  <desc id="dg-tr-d">Your Phoenix app reaches the native chrome two ways. A full page load, redirect or 401 or 403 is read by WebKit's navigation delegate from X-Shell headers. Every LiveView render and patch is read by the bridge script in the page from data-shell attributes and shell meta tags. Both feed one resolver, ShellStackModel, which draws the SwiftUI tab bar, stack, sheets and toolbar.</desc>
+  <defs>
+    <marker id="dg-tr-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="dg-head"/></marker>
+  </defs>
+
+  <rect class="dg-box" x="16" y="100" width="210" height="130" rx="16"/>
+  <text class="dg-t" x="121" y="146" text-anchor="middle">Your Phoenix app</text>
+  <text class="dg-s" x="121" y="170" text-anchor="middle">pages, as they render today</text>
+  <text class="dg-m" x="121" y="200" text-anchor="middle">HTML + LiveView</text>
+
+  <path class="dg-line" d="M226 140 C 262 140, 262 86, 300 86" marker-end="url(#dg-tr-arrow)"/>
+  <path class="dg-line" d="M226 190 C 262 190, 262 244, 300 244" marker-end="url(#dg-tr-arrow)"/>
+  <text class="dg-k" x="250" y="72" text-anchor="middle">the response</text>
+  <text class="dg-k" x="250" y="272" text-anchor="middle">the DOM</text>
+
+  <rect class="dg-box" x="302" y="30" width="300" height="112" rx="16"/>
+  <text class="dg-t" x="324" y="64">WebKit's navigation delegate</text>
+  <text class="dg-s" x="324" y="88">full loads, redirects, 401 and 403</text>
+  <text class="dg-m" x="324" y="118">X-Shell-* response headers</text>
+
+  <rect class="dg-box" x="302" y="188" width="300" height="112" rx="16"/>
+  <text class="dg-t" x="324" y="222">The bridge, in the page</text>
+  <text class="dg-s" x="324" y="246">every LiveView render and patch</text>
+  <text class="dg-m" x="324" y="276">data-shell-* · &lt;meta name="shell:*"&gt;</text>
+
+  <path class="dg-line" d="M602 86 C 636 86, 636 150, 662 150" marker-end="url(#dg-tr-arrow)"/>
+  <path class="dg-line" d="M602 244 C 636 244, 636 180, 662 180" marker-end="url(#dg-tr-arrow)"/>
+
+  <rect class="dg-box" x="664" y="118" width="128" height="94" rx="16"/>
+  <text class="dg-t" x="728" y="152" text-anchor="middle">One resolver</text>
+  <text class="dg-m" x="728" y="180" text-anchor="middle">ShellStack</text>
+  <text class="dg-m" x="728" y="196" text-anchor="middle">Model</text>
+
+  <path class="dg-line" d="M792 165 L 818 165" marker-end="url(#dg-tr-arrow)"/>
+
+  <rect class="dg-accent" x="820" y="70" width="124" height="190" rx="16"/>
+  <text class="dg-t dg-on-accent" x="882" y="104" text-anchor="middle">SwiftUI</text>
+  <text class="dg-s dg-on-accent" x="882" y="138" text-anchor="middle">tab bar</text>
+  <text class="dg-s dg-on-accent" x="882" y="164" text-anchor="middle">stack</text>
+  <text class="dg-s dg-on-accent" x="882" y="190" text-anchor="middle">sheets</text>
+  <text class="dg-s dg-on-accent" x="882" y="216" text-anchor="middle">toolbar</text>
+</svg>

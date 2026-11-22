@@ -1,0 +1,48 @@
+<svg class="dg" viewBox="0 0 960 360" role="img" aria-labelledby="dg-ln-t dg-ln-d">
+  <title id="dg-ln-t">Each tab is its own stack</title>
+  <desc id="dg-ln-d">Three tabs, each with its own navigation stack: Workspaces holds three pushed pages and is on screen; Tools holds two and Account one, kept where they were with their LiveView disconnected. A sheet sits over whichever tab is showing, with a stack of its own. The tab bar at the foot switches between them.</desc>
+
+  <!-- A lane: its pages, root at the back. -->
+  <g class="dg-lane">
+    <text class="dg-k" x="140" y="26" text-anchor="middle">on screen</text>
+    <rect class="dg-box" x="40" y="44" width="200" height="200" rx="14"/>
+    <rect class="dg-box" x="52" y="56" width="200" height="200" rx="14"/>
+    <rect class="dg-accent" x="64" y="68" width="200" height="200" rx="14"/>
+    <text class="dg-t dg-on-accent" x="84" y="100">Memory</text>
+    <text class="dg-s dg-on-accent" x="84" y="124">pushed over</text>
+    <text class="dg-s dg-on-accent" x="84" y="144">Harbor &amp; Pine,</text>
+    <text class="dg-s dg-on-accent" x="84" y="164">over Workspaces</text>
+    <text class="dg-m dg-on-accent" x="84" y="244">3 deep · ‹ goes back</text>
+  </g>
+  <g class="dg-lane dg-dim">
+    <text class="dg-k" x="400" y="26" text-anchor="middle">kept, LiveView paused</text>
+    <rect class="dg-box" x="312" y="56" width="200" height="200" rx="14"/>
+    <rect class="dg-box" x="324" y="68" width="200" height="200" rx="14"/>
+    <text class="dg-t" x="344" y="100">Connectors</text>
+    <text class="dg-s" x="344" y="124">over Tools</text>
+    <text class="dg-m" x="344" y="244">2 deep</text>
+  </g>
+  <g class="dg-lane dg-dim">
+    <text class="dg-k" x="640" y="26" text-anchor="middle">kept</text>
+    <rect class="dg-box" x="560" y="68" width="200" height="200" rx="14"/>
+    <text class="dg-t" x="580" y="100">Account</text>
+    <text class="dg-s" x="580" y="124">its root</text>
+    <text class="dg-m" x="580" y="244">1 deep</text>
+  </g>
+
+  <!-- The sheet: over whichever lane is showing, with a stack of its own. -->
+  <rect class="dg-box dg-sheet" x="790" y="40" width="152" height="236" rx="16"/>
+  <rect class="dg-grab" x="846" y="52" width="40" height="5" rx="2.5"/>
+  <text class="dg-t" x="810" y="92">A sheet</text>
+  <text class="dg-s" x="810" y="116">over the lane</text>
+  <text class="dg-s" x="810" y="136">on screen,</text>
+  <text class="dg-s" x="810" y="156">its own stack</text>
+  <text class="dg-m" x="810" y="244">✕ or swipe</text>
+
+  <!-- The glass tab bar, under the lanes it switches. -->
+  <rect class="dg-bar" x="60" y="298" width="720" height="48" rx="24"/>
+  <rect class="dg-accent" x="70" y="304" width="220" height="36" rx="18"/>
+  <text class="dg-m dg-on-accent" x="180" y="327" text-anchor="middle">Workspaces</text>
+  <text class="dg-m dg-ink" x="420" y="327" text-anchor="middle">Tools</text>
+  <text class="dg-m dg-ink" x="660" y="327" text-anchor="middle">Account</text>
+</svg>

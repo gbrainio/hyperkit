@@ -1,10 +1,15 @@
 name: site
-# Publishes site/ to GitHub Pages. Pages serves a private repository only on
-# a paid plan, so this runs once the repository is public.
+# Builds site/ (the home page, and the repository's markdown rendered into
+# pages) and publishes it to GitHub Pages. Pages serves a private repository
+# only on a paid plan, so the job skips while the repository is private.
+#
+# Share cards: set the repository variable OGPLUS_ID to the OpenGraph+ site
+# id and every page's og:image is OpenGraph+'s capture of it. Without it, the
+# build draws each card with the runner's Chrome.
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "README.md", "docs/**", "LICENSE", ".github/workflows/pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +20,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   deploy:
-    # Skipped, not failed, while the repository is private.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     environment:
@@ -23,9 +27,21 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+        working-directory: site
+      - run: node build.mjs
+        working-directory: site
+        env:
+          OGPLUS_ID: ${{ vars.OGPLUS_ID }}
+          CHROME: /usr/bin/google-chrome
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: site/_site
       - id: deployment
         uses: actions/deploy-pages@v4

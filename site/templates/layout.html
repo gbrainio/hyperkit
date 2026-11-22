@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="canonical" href="{{url}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Hyperkit, a GBrain project">
+<meta property="og:title" content="{{og_title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:url" content="{{url}}">
+<meta property="og:image" content="{{og_image}}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f8f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="{{base}}img/mark.svg" type="image/svg+xml">
+<link rel="preload" href="{{base}}fonts/libre-franklin-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{base}}style.css">
+</head>
+<body class="{{body_class}}">
+
+<!-- The share card. Hidden on the page; OpenGraph+ adds data-ogplus to
+     <html> while it captures, and the stylesheet then shows this card and
+     nothing else. Its words are the page's own title and opening. -->
+<div class="og-card" aria-hidden="true">
+  <div class="og-top">
+    <img src="{{base}}img/mark.svg" alt="" width="44" height="44">
+    <span class="og-name">hyperkit</span>
+    <span class="og-label">{{og_label}}</span>
+  </div>
+  <p class="og-title">{{og_title}}</p>
+  <p class="og-sub">{{og_sub}}</p>
+  <p class="og-foot">A GBrain project · MIT · gbrain.io</p>
+  <img class="og-robot" src="{{base}}img/robot-typing.webp" alt="" width="520" height="881" loading="lazy">
+</div>
+
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="bar">
+  <div class="bar-left">
+    <a class="brand" href="{{base}}" aria-label="Hyperkit home">
+      <img src="{{base}}img/mark.svg" alt="" width="28" height="28">
+      <span>hyperkit</span>
+    </a>
+    <a class="by" href="https://gbrain.io/?utm_source=hyperkit&amp;utm_medium=site&amp;utm_campaign=bar">by GBrain</a>
+  </div>
+  <nav class="bar-nav" aria-label="Site">
+    <a href="{{base}}#how"{{nav_how}}>How it works</a>
+    <a href="{{base}}docs/"{{nav_docs}}>Docs</a>
+    <a href="{{base}}#start">Quick start</a>
+    <a class="gh" href="https://github.com/gbrainio/hyperkit">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+{{{content}}}
+</main>
+
+<!-- Where it comes from, said plainly, with the way to the product that
+     runs on it. -->
+<section class="made" aria-labelledby="made-title">
+  <div class="made-copy">
+    <p class="num">Made by GBrain</p>
+    <h2 id="made-title">Hyperkit runs the GBrain apps</h2>
+    <p>GBrain is a shared AI workspace for teams: one memory for everything a team tells it, and an AI that works from it. Its iPhone, iPad and Mac apps are built on Hyperkit, and the code here is what ships in them.</p>
+    <div class="made-links">
+      <a class="button" href="https://gbrain.io/?utm_source=hyperkit&amp;utm_medium=site&amp;utm_campaign=made">See GBrain</a>
+      <a class="button quiet" href="https://apps.apple.com/app/id6825489762">Get the app</a>
+      <a class="button quiet" href="https://github.com/gbrainio">More from gbrainio</a>
+    </div>
+  </div>
+  <a class="made-mark" href="https://gbrain.io/?utm_source=hyperkit&amp;utm_medium=site&amp;utm_campaign=made-mark" aria-label="GBrain">
+    <img src="{{base}}img/gbrain-wordmark.svg" alt="GBrain" width="220" height="57">
+  </a>
+</section>
+
+<footer class="foot">
+  <nav class="foot-nav" aria-label="Pages">
+    <a href="{{base}}">Home</a>
+    <a href="{{base}}docs/">Guide</a>
+    <a href="{{base}}docs/interfaces/">Interfaces</a>
+    <a href="{{base}}license/">License</a>
+    <a href="https://github.com/gbrainio/hyperkit">GitHub</a>
+    <a href="https://gbrain.io/?utm_source=hyperkit&amp;utm_medium=site&amp;utm_campaign=foot">gbrain.io</a>
+  </nav>
+  <p class="foot-legal">Code is <a href="{{base}}license/">MIT licensed</a>. The GBrain name, marks and robot pictures are GBrain's and are not covered by it. No cookies, no analytics.</p>
+</footer>
+
+<script>
+  // The one script on the page: copy a snippet, say so, then say Copy again.
+  for (const b of document.querySelectorAll("button.copy")) {
+    b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; }
+      catch { b.textContent = "Select it"; }
+      setTimeout(() => { b.textContent = "Copy"; }, 1600);
+    });
+  }
+</script>
+</body>
+</html>

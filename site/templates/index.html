@@ -1,57 +1,19 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hyperkit: native chrome for Phoenix LiveView apps</title>
-<meta name="description" content="Your pages stay HTML in a web view. The tab bar, navigation stack, sheets and toolbar are drawn by SwiftUI, from attributes your server already renders. MIT licensed, from GBrain.">
-<meta property="og:title" content="Hyperkit: native chrome for Phoenix LiveView apps">
-<meta property="og:description" content="The server declares the chrome. SwiftUI draws it. The client never routes.">
-<meta property="og:image" content="https://gbrainio.github.io/hyperkit/img/og.png">
-<meta property="og:url" content="https://gbrainio.github.io/hyperkit/">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f8f7f5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="img/mark.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/libre-franklin-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
-</head>
-<body>
-
-<a class="skip" href="#main">Skip to the page</a>
-
-<header class="bar">
-  <a class="brand" href="./" aria-label="Hyperkit home">
-    <img src="img/mark.svg" alt="" width="28" height="28">
-    <span>hyperkit</span>
-  </a>
-  <nav class="bar-nav" aria-label="Sections">
-    <a href="#how">How it works</a>
-    <a href="#vocabulary">Vocabulary</a>
-    <a href="#start">Quick start</a>
-    <a href="#status">Status</a>
-    <a class="gh" href="https://github.com/gbrainio/hyperkit">GitHub</a>
-  </nav>
-</header>
-
-<main id="main">
-
 <!-- The opening: what it is, in one sentence a stranger understands, then
      the two lines of code that make it real. -->
 <section class="hero grid-ground">
   <div class="hero-copy">
-    <p class="kicker"><span class="dot" aria-hidden="true"></span>A GBrain project · MIT</p>
+    <p class="kicker"><span class="dot" aria-hidden="true"></span>A <a href="https://gbrain.io/?utm_source=hyperkit&amp;utm_medium=site&amp;utm_campaign=kicker">GBrain</a> project · MIT</p>
     <h1>Native chrome for Phoenix LiveView apps</h1>
     <p class="lede">Your pages stay HTML in a web view. The tab bar, navigation stack, sheets and toolbar are drawn by SwiftUI, from attributes your server already renders. A new screen ships with a deploy, not an App Store review.</p>
     <div class="actions">
       <a class="button" href="https://github.com/gbrainio/hyperkit">View on GitHub</a>
-      <a class="button quiet" href="#start">Quick start</a>
+      <a class="button quiet" href="{{base}}docs/">Read the guide</a>
     </div>
     <p class="specs"><span>Swift package</span><span>iOS 26</span><span>iPadOS 26</span><span>macOS 26</span><span>LiveView 1.1</span></p>
   </div>
 
   <div class="hero-code">
-    <img class="perch" src="img/robot-typing.webp" alt="" width="520" height="881" aria-hidden="true">
+    <img class="perch" src="{{base}}img/robot-typing.webp" alt="" width="520" height="881" aria-hidden="true">
     <figure class="window">
       <figcaption class="window-bar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>layouts/app.html.heex</figcaption>
 <pre><code><span class="c">&lt;!-- A browser ignores every attribute here. --&gt;</span>
@@ -74,13 +36,13 @@
   <header class="section-head">
     <p class="num">§1</p>
     <h2 id="how-title">The page says what its chrome is</h2>
-    <p>This is the GBrain iPhone app, built on Hyperkit. Everything inside the screen is the web page. The four numbered things are native, and each one comes from markup the page already had.</p>
+    <p>This is the <a href="https://gbrain.io/?utm_source=hyperkit&amp;utm_medium=site&amp;utm_campaign=how">GBrain</a> iPhone app, built on Hyperkit. Everything inside the screen is the web page. The four numbered things are native, and each one comes from markup the page already had.</p>
   </header>
 
   <div class="annotated">
     <figure class="phone">
       <div class="phone-frame">
-        <img src="img/memory.png" width="1200" height="2607" alt="The GBrain iPhone app on a workspace's Memory page: a native header with the workspace's name, a large Memory heading, a list of folders, and a glass tab bar at the foot with Workspace, Tools and Account.">
+        <img src="{{base}}img/memory.png" width="1200" height="2607" alt="The GBrain iPhone app on a workspace's Memory page: a native header with the workspace's name, a large Memory heading, a list of folders, and a glass tab bar at the foot with Workspace, Tools and Account.">
         <span class="pin" style="--x: 50; --y: 3.6">1</span>
         <span class="pin" style="--x: 80; --y: 8.8">2</span>
         <span class="pin" style="--x: 37; --y: 16.4">3</span>
@@ -118,12 +80,25 @@
   </div>
 </section>
 
+<!-- §2. The two roads a declaration travels, drawn. -->
+<section class="section" aria-labelledby="tr-title">
+  <header class="section-head">
+    <p class="num">§2</p>
+    <h2 id="tr-title">One vocabulary, two transports</h2>
+    <p>A LiveView patch never touches HTTP, and a 403 raised in a plug never reaches a template, so neither channel covers the whole app alone. Headers answer how a response is presented, before it renders. The DOM answers what chrome a screen has, after every patch.</p>
+  </header>
+  <figure class="diagram">
+{{> transports}}
+    <figcaption>Both roads end in one resolver, so the app has exactly one place that decides. <a href="{{base}}docs/interfaces/">How the two transports work</a></figcaption>
+  </figure>
+</section>
+
 <!-- §2. The two decisions the whole thing rests on, and how they differ
      from the projects a reader will already know. Stated plainly; no
      claims about anyone else's project beyond what each one is. -->
 <section class="section" aria-labelledby="bets-title">
   <header class="section-head">
-    <p class="num">§2</p>
+    <p class="num">§3</p>
     <h2 id="bets-title">Two decisions</h2>
   </header>
   <div class="bets">
@@ -145,7 +120,7 @@
 <!-- §3. The whole contract, in one table, because it is that small. -->
 <section class="section" id="vocabulary" aria-labelledby="vocab-title">
   <header class="section-head">
-    <p class="num">§3</p>
+    <p class="num">§4</p>
     <h2 id="vocab-title">The whole vocabulary</h2>
     <p>Every declaration is something a browser ignores, so the same page works in Safari with nothing native around it.</p>
   </header>
@@ -165,13 +140,29 @@
       </tbody>
     </table>
   </div>
-  <p class="rule"><span class="rule-label">Precedence</span> Link beats header beats meta. A presentation is never corrected after it has begun animating.</p>
+  <figure class="diagram">
+{{> precedence}}
+    <figcaption>Link beats header beats meta, so a presentation is never corrected after it has begun animating.</figcaption>
+  </figure>
+</section>
+
+<!-- §5. What a tab is, drawn. -->
+<section class="section" aria-labelledby="lanes-title">
+  <header class="section-head">
+    <p class="num">§5</p>
+    <h2 id="lanes-title">Each tab keeps its place</h2>
+    <p>A tab is a lane: its own navigation stack, kept while you are in another. Switch away from three pages deep in Workspaces and back, and you are still three pages deep. A lane out of sight disconnects its LiveView until it shows again, so a hidden tab costs the server nothing.</p>
+  </header>
+  <figure class="diagram">
+{{> lanes}}
+    <figcaption>The sheet is not a lane: it sits over whichever lane is showing, with a stack of its own.</figcaption>
+  </figure>
 </section>
 
 <!-- §4. From nothing to a running app. -->
 <section class="section" id="start" aria-labelledby="start-title">
   <header class="section-head">
-    <p class="num">§4</p>
+    <p class="num">§6</p>
     <h2 id="start-title">Quick start</h2>
   </header>
   <div class="steps">
@@ -216,7 +207,7 @@
      look for first. -->
 <section class="section" aria-labelledby="fail-title">
   <header class="section-head">
-    <p class="num">§5</p>
+    <p class="num">§7</p>
     <h2 id="fail-title">When it goes wrong, it is a browser</h2>
   </header>
   <ul class="facts">
@@ -231,7 +222,7 @@
      doesn't do yet. -->
 <section class="section" id="status" aria-labelledby="status-title">
   <header class="section-head">
-    <p class="num">§6</p>
+    <p class="num">§8</p>
     <h2 id="status-title">Status</h2>
     <p>Hyperkit runs the GBrain apps on the App Store today. It is early as a library: the API will move, and a few examples in its comments still read like the app it grew up in.</p>
   </header>
@@ -257,28 +248,5 @@
       </ul>
     </div>
   </div>
-  <p class="contribute">Issues and pull requests are welcome. <a href="https://github.com/gbrainio/hyperkit/issues">Open an issue</a> or read <a href="https://github.com/gbrainio/hyperkit/blob/main/docs/interfaces.md">how the two transports work</a>.</p>
+  <p class="contribute">Issues and pull requests are welcome. <a href="https://github.com/gbrainio/hyperkit/issues">Open an issue</a>, read <a href="{{base}}docs/">the guide</a>, or read <a href="{{base}}docs/interfaces/">how the two transports work</a>.</p>
 </section>
-
-</main>
-
-<footer class="foot">
-  <div class="foot-made">
-    <p>Hyperkit is built, and used every day, by</p>
-    <a class="gbrain" href="https://gbrain.io" aria-label="GBrain"><img src="img/gbrain-wordmark.svg" alt="GBrain" width="112" height="29"></a>
-  </div>
-  <p class="foot-legal">Code is <a href="https://github.com/gbrainio/hyperkit/blob/main/LICENSE">MIT licensed</a>. The GBrain name, marks and robot pictures are GBrain's and are not covered by it. No cookies, no analytics.</p>
-</footer>
-
-<script>
-  // The one script on the page: copy a snippet, say so, then say Copy again.
-  for (const b of document.querySelectorAll("button.copy")) {
-    b.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; }
-      catch { b.textContent = "Select it"; }
-      setTimeout(() => { b.textContent = "Copy"; }, 1600);
-    });
-  }
-</script>
-</body>
-</html>
