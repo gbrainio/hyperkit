@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hyperkit: native chrome for Phoenix LiveView apps</title>
+<meta name="description" content="Your pages stay HTML in a web view. The tab bar, navigation stack, sheets and toolbar are drawn by SwiftUI, from attributes your server already renders. MIT licensed, from GBrain.">
+<meta property="og:title" content="Hyperkit: native chrome for Phoenix LiveView apps">
+<meta property="og:description" content="The server declares the chrome. SwiftUI draws it. The client never routes.">
+<meta property="og:image" content="https://gbrainio.github.io/hyperkit/img/og.png">
+<meta property="og:url" content="https://gbrainio.github.io/hyperkit/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f8f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/libre-franklin-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="bar">
+  <a class="brand" href="./" aria-label="Hyperkit home">
+    <img src="img/mark.svg" alt="" width="28" height="28">
+    <span>hyperkit</span>
+  </a>
+  <nav class="bar-nav" aria-label="Sections">
+    <a href="#how">How it works</a>
+    <a href="#vocabulary">Vocabulary</a>
+    <a href="#start">Quick start</a>
+    <a href="#status">Status</a>
+    <a class="gh" href="https://github.com/gbrainio/hyperkit">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<!-- The opening: what it is, in one sentence a stranger understands, then
+     the two lines of code that make it real. -->
+<section class="hero grid-ground">
+  <div class="hero-copy">
+    <p class="kicker"><span class="dot" aria-hidden="true"></span>A GBrain project · MIT</p>
+    <h1>Native chrome for Phoenix LiveView apps</h1>
+    <p class="lede">Your pages stay HTML in a web view. The tab bar, navigation stack, sheets and toolbar are drawn by SwiftUI, from attributes your server already renders. A new screen ships with a deploy, not an App Store review.</p>
+    <div class="actions">
+      <a class="button" href="https://github.com/gbrainio/hyperkit">View on GitHub</a>
+      <a class="button quiet" href="#start">Quick start</a>
+    </div>
+    <p class="specs"><span>Swift package</span><span>iOS 26</span><span>iPadOS 26</span><span>macOS 26</span><span>LiveView 1.1</span></p>
+  </div>
+
+  <div class="hero-code">
+    <img class="perch" src="img/robot-typing.webp" alt="" width="520" height="881" aria-hidden="true">
+    <figure class="window">
+      <figcaption class="window-bar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>layouts/app.html.heex</figcaption>
+<pre><code><span class="c">&lt;!-- A browser ignores every attribute here. --&gt;</span>
+<span class="t">&lt;nav</span> <span class="a">data-shell-tabs</span><span class="t">&gt;</span>
+  <span class="t">&lt;a</span> <span class="a">href</span>=<span class="s">"/inbox"</span> <span class="a">data-shell-tab</span>=<span class="s">"inbox"</span>
+     <span class="a">data-shell-icon</span>=<span class="s">"bubble"</span><span class="t">&gt;</span>Inbox<span class="t">&lt;/a&gt;</span>
+  <span class="t">&lt;a</span> <span class="a">href</span>=<span class="s">"/settings"</span> <span class="a">data-shell-tab</span>=<span class="s">"settings"</span>
+     <span class="a">data-shell-icon</span>=<span class="s">"gear"</span><span class="t">&gt;</span>Settings<span class="t">&lt;/a&gt;</span>
+<span class="t">&lt;/nav&gt;</span>
+
+<span class="t">&lt;a</span> <span class="a">href</span>=<span class="s">"/billing"</span> <span class="a">data-shell</span>=<span class="s">"sheet"</span><span class="t">&gt;</span>Billing<span class="t">&lt;/a&gt;</span></code></pre>
+    </figure>
+    <p class="note">That <code>nav</code> becomes a glass tab bar. That link opens as a native sheet.</p>
+  </div>
+</section>
+
+<!-- §1. Show, don't tell: a real screen from the GBrain iPhone app, and
+     the markup that drew its native chrome, numbered against each other. -->
+<section class="section" id="how" aria-labelledby="how-title">
+  <header class="section-head">
+    <p class="num">§1</p>
+    <h2 id="how-title">The page says what its chrome is</h2>
+    <p>This is the GBrain iPhone app, built on Hyperkit. Everything inside the screen is the web page. The four numbered things are native, and each one comes from markup the page already had.</p>
+  </header>
+
+  <div class="annotated">
+    <figure class="phone">
+      <div class="phone-frame">
+        <img src="img/memory.png" width="1200" height="2607" alt="The GBrain iPhone app on a workspace's Memory page: a native header with the workspace's name, a large Memory heading, a list of folders, and a glass tab bar at the foot with Workspace, Tools and Account.">
+        <span class="pin" style="--x: 50; --y: 3.6">1</span>
+        <span class="pin" style="--x: 80; --y: 8.8">2</span>
+        <span class="pin" style="--x: 37; --y: 16.4">3</span>
+        <span class="pin" style="--x: 89; --y: 92.4">4</span>
+      </div>
+      <figcaption>The GBrain app, showing demo data.</figcaption>
+    </figure>
+
+    <ol class="legend">
+      <li>
+        <h3>The header is the page's own header</h3>
+        <p>Its title and mark are read from it, and the toolbar draws them natively.</p>
+<pre><code><span class="t">&lt;header</span> <span class="a">data-shell-chrome</span>=<span class="s">"header"</span>
+        <span class="a">data-shell-title</span>=<span class="s">"Harbor &amp; Pine"</span><span class="t">&gt;</span>
+  <span class="t">&lt;img</span> <span class="a">data-shell-mark</span> <span class="a">src</span>=<span class="s">"/logo.png"</span><span class="t">&gt;</span></code></pre>
+      </li>
+      <li>
+        <h3>Its items become toolbar buttons</h3>
+        <p>A role the platform knows gets the platform's own glyph. The menu is ⋯ on a phone.</p>
+<pre><code><span class="t">&lt;a</span> <span class="a">href</span>=<span class="s">"/menu"</span> <span class="a">data-shell-item</span>=<span class="s">"menu"</span><span class="t">&gt;</span>Menu<span class="t">&lt;/a&gt;</span></code></pre>
+      </li>
+      <li>
+        <h3>The heading is the large title</h3>
+        <p>The bar stays blank while the heading is on screen and takes the title as it scrolls away, the way Settings does.</p>
+<pre><code><span class="t">&lt;h1</span> <span class="a">data-shell-heading</span><span class="t">&gt;</span>Memory<span class="t">&lt;/h1&gt;</span></code></pre>
+      </li>
+      <li>
+        <h3>The nav is the tab bar</h3>
+        <p>Each tab is its own navigation stack. A tap loads the anchor's <code>href</code>; selection follows <code>aria-current</code>.</p>
+<pre><code><span class="t">&lt;nav</span> <span class="a">data-shell-tabs</span><span class="t">&gt;</span>
+  <span class="t">&lt;a</span> <span class="a">data-shell-tab</span>=<span class="s">"workspaces"</span> <span class="a">data-shell-icon</span>=<span class="s">"grid"</span>
+     <span class="a">aria-current</span>=<span class="s">"page"</span> <span class="a">href</span>=<span class="s">"…"</span><span class="t">&gt;</span>Workspace<span class="t">&lt;/a&gt;</span></code></pre>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<!-- §2. The two decisions the whole thing rests on, and how they differ
+     from the projects a reader will already know. Stated plainly; no
+     claims about anyone else's project beyond what each one is. -->
+<section class="section" aria-labelledby="bets-title">
+  <header class="section-head">
+    <p class="num">§2</p>
+    <h2 id="bets-title">Two decisions</h2>
+  </header>
+  <div class="bets">
+    <article class="bet">
+      <p class="bet-label">The web view stays</p>
+      <h3>Only the chrome goes native</h3>
+      <p>Reimplementing a view layer means chasing every control and every platform release. The frame around a page is small and bounded: a tab bar, a stack, sheets, a toolbar. That is the part a person feels as "native", and it maps onto a handful of SwiftUI containers.</p>
+      <p class="aside">LiveView Native renders SwiftUI from LiveView templates instead of HTML. Hyperkit keeps the HTML.</p>
+    </article>
+    <article class="bet">
+      <p class="bet-label">The server declares</p>
+      <h3>The client never routes</h3>
+      <p>The declaration travels with the response it describes: an attribute, a meta tag or a header. There is no route table in the app to keep in step with the server, so a new screen, or a new way to present one, is a deploy.</p>
+      <p class="aside">Hotwire Native also keeps HTML, and maps URL patterns to presentations in a path configuration shipped with the app. Hyperkit has no second router.</p>
+    </article>
+  </div>
+</section>
+
+<!-- §3. The whole contract, in one table, because it is that small. -->
+<section class="section" id="vocabulary" aria-labelledby="vocab-title">
+  <header class="section-head">
+    <p class="num">§3</p>
+    <h2 id="vocab-title">The whole vocabulary</h2>
+    <p>Every declaration is something a browser ignores, so the same page works in Safari with nothing native around it.</p>
+  </header>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th scope="col">Declaration</th><th scope="col">Where</th><th scope="col">Says</th></tr></thead>
+      <tbody>
+        <tr><td><code>data-shell-tabs</code>, <code>data-shell-tab</code>, <code>data-shell-icon</code></td><td>a <code>&lt;nav&gt;</code> and its links</td><td>the tab bar</td></tr>
+        <tr><td><code>data-shell="push | sheet | popover | dismiss | external | root"</code></td><td>a link</td><td>how the navigation is presented</td></tr>
+        <tr><td><code>data-shell-under</code></td><td>a <code>push</code> link</td><td>the screen that belongs beneath a deep link</td></tr>
+        <tr><td><code>X-Shell-Present</code></td><td>response header</td><td>presentation, decided before the page renders</td></tr>
+        <tr><td><code>data-shell-present</code>, <code>&lt;meta name="shell:present"&gt;</code></td><td>the page</td><td>presentation, for navigation with no HTTP response</td></tr>
+        <tr><td><code>&lt;meta name="shell:title"&gt;</code></td><td>the page</td><td>the bar's title (falls back to <code>&lt;title&gt;</code>)</td></tr>
+        <tr><td><code>data-shell-chrome="header"</code>, <code>data-shell-item</code></td><td>the page's header</td><td>toolbar items the app draws in its place</td></tr>
+        <tr><td><code>data-shell-heading</code>, <code>data-shell-mark</code></td><td>the page</td><td>the large title, and the picture beside the bar's title</td></tr>
+        <tr><td><code>X-Shell-Minimum-Build</code></td><td>response header</td><td>the oldest app build the server still serves</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="rule"><span class="rule-label">Precedence</span> Link beats header beats meta. A presentation is never corrected after it has begun animating.</p>
+</section>
+
+<!-- §4. From nothing to a running app. -->
+<section class="section" id="start" aria-labelledby="start-title">
+  <header class="section-head">
+    <p class="num">§4</p>
+    <h2 id="start-title">Quick start</h2>
+  </header>
+  <div class="steps">
+    <div class="step">
+      <p class="step-n">1 · Package.swift</p>
+      <div class="copyable">
+<pre><code>.package(url: <span class="s">"https://github.com/gbrainio/hyperkit"</span>, from: <span class="s">"0.1.1"</span>)</code></pre>
+        <button class="copy" type="button" data-copy='.package(url: "https://github.com/gbrainio/hyperkit", from: "0.1.1")'>Copy</button>
+      </div>
+    </div>
+    <div class="step">
+      <p class="step-n">2 · The app</p>
+<pre><code><span class="k">import</span> SwiftUI
+<span class="k">import</span> Hyperkit
+
+<span class="k">@main</span> <span class="k">struct</span> MyApp: App {
+  <span class="k">@StateObject</span> <span class="k">private var</span> app = AppModel()
+  <span class="k">var</span> body: <span class="k">some</span> Scene { WindowGroup { ShellStack(model: app.stack) } }
+}
+
+<span class="k">@MainActor final class</span> AppModel: ObservableObject {
+  <span class="k">let</span> stack: ShellStackModel
+  <span class="k">init</span>() {
+    <span class="k">var</span> config = ShellConfiguration()
+    config.userAgentProduct = <span class="s">"MyAppShell"</span>   <span class="c">// what your server looks for</span>
+    stack = ShellStackModel(origin: URL(string: <span class="s">"https://example.com"</span>)!,
+                            configuration: config)
+    stack.start()
+  }
+}</code></pre>
+    </div>
+    <div class="step">
+      <p class="step-n">3 · Your server</p>
+      <p>Mark up what you already render, then hide your web chrome under <code>.shell-native</code>, which the app puts on <code>&lt;html&gt;</code> in a phone-width window. A wide window keeps the page's own masthead and rails.</p>
+<pre><code><span class="k">.shell-native</span> [data-web-tabs] { display: none; }
+<span class="k">main</span> { padding-bottom: var(--shell-inset-bottom, 0); }</code></pre>
+    </div>
+  </div>
+</section>
+
+<!-- §5. What happens when it goes wrong: the part a careful reader will
+     look for first. -->
+<section class="section" aria-labelledby="fail-title">
+  <header class="section-head">
+    <p class="num">§5</p>
+    <h2 id="fail-title">When it goes wrong, it is a browser</h2>
+  </header>
+  <ul class="facts">
+    <li><strong>Unknown values degrade</strong> to an ordinary page load. The vocabulary only grows by adding.</li>
+    <li><strong>An old app against a new server</strong> is a working browser. A server that needs a newer app says so with <code>X-Shell-Minimum-Build</code>, and the app shows an update card.</li>
+    <li><strong>One origin is trusted.</strong> The bridge answers the main frame of your origin only, other schemes are refused unless the app claims them, and a link that leaves it opens in Safari's in-app browser.</li>
+    <li><strong>Chrome follows the document.</strong> Nothing is sticky: a screen that declares no tabs gets no tab bar, which is what a browser would show.</li>
+  </ul>
+</section>
+
+<!-- §6. Honest status. A reader trusts the project that says what it
+     doesn't do yet. -->
+<section class="section" id="status" aria-labelledby="status-title">
+  <header class="section-head">
+    <p class="num">§6</p>
+    <h2 id="status-title">Status</h2>
+    <p>Hyperkit runs the GBrain apps on the App Store today. It is early as a library: the API will move, and a few examples in its comments still read like the app it grew up in.</p>
+  </header>
+  <div class="status">
+    <div>
+      <p class="status-label ok">Works today</p>
+      <ul>
+        <li>Tabs as separate navigation stacks, pushes, sheets, popovers</li>
+        <li>The native header, toolbar items and large titles</li>
+        <li>iPhone, iPad at every size, and the Mac</li>
+        <li>Dark mode, read from the page's own background</li>
+        <li>Offline, timed-out and update screens</li>
+      </ul>
+    </div>
+    <div>
+      <p class="status-label todo">Not yet</p>
+      <ul>
+        <li>JavaScript dialogs: <code>alert</code>, <code>confirm</code>, <code>prompt</code></li>
+        <li>File downloads, and the file picker on the Mac</li>
+        <li>Reloading a hidden screen only when it is shown again</li>
+        <li>A published design document and runnable examples</li>
+        <li>CI on iOS (it builds and tests on macOS)</li>
+      </ul>
+    </div>
+  </div>
+  <p class="contribute">Issues and pull requests are welcome. <a href="https://github.com/gbrainio/hyperkit/issues">Open an issue</a> or read <a href="https://github.com/gbrainio/hyperkit/blob/main/docs/interfaces.md">how the two transports work</a>.</p>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="foot-made">
+    <p>Hyperkit is built, and used every day, by</p>
+    <a class="gbrain" href="https://gbrain.io" aria-label="GBrain"><img src="img/gbrain-wordmark.svg" alt="GBrain" width="112" height="29"></a>
+  </div>
+  <p class="foot-legal">Code is <a href="https://github.com/gbrainio/hyperkit/blob/main/LICENSE">MIT licensed</a>. The GBrain name, marks and robot pictures are GBrain's and are not covered by it. No cookies, no analytics.</p>
+</footer>
+
+<script>
+  // The one script on the page: copy a snippet, say so, then say Copy again.
+  for (const b of document.querySelectorAll("button.copy")) {
+    b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; }
+      catch { b.textContent = "Select it"; }
+      setTimeout(() => { b.textContent = "Copy"; }, 1600);
+    });
+  }
+</script>
+</body>
+</html>

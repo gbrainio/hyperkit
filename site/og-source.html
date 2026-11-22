@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<!-- The share card, drawn from the site's own styles. Regenerate img/og.png
+     by screenshotting this page at 1200x630 (see site/README.md). -->
+<style>
+  body { width: 1200px; height: 630px; overflow: hidden; margin: 0; }
+  .og { box-sizing: border-box; width: 1200px; height: 630px; padding: 64px 72px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 48px; align-items: center; }
+  .og h1 { font-size: 66px; }
+  .og .brand { font-size: 26px; margin-bottom: 36px; }
+  .og .brand img { width: 40px; height: 40px; }
+  .og .sub { font: 500 19px/1.4 var(--mono); color: var(--ink-2); margin: 28px 0 0; }
+  .og .hero-code { padding-top: 120px; animation: none; }
+  .og .perch { top: 120px; width: 96px; }
+  .og pre code { font-size: 15px; }
+  .og .hero-copy > * { animation: none; }
+</style>
+<div class="og grid-ground">
+  <div class="hero-copy">
+    <div class="brand"><img src="img/mark.svg" alt=""><span>hyperkit</span></div>
+    <h1>Native chrome for Phoenix LiveView apps</h1>
+    <p class="sub">The server declares it. SwiftUI draws it.</p>
+  </div>
+  <div class="hero-code">
+    <img class="perch" src="img/robot-typing.webp" alt="">
+    <figure class="window">
+      <figcaption class="window-bar"><span class="lights"><i></i><i></i><i></i></span>app.html.heex</figcaption>
+<pre><code><span class="t">&lt;nav</span> <span class="a">data-shell-tabs</span><span class="t">&gt;</span>
+  <span class="t">&lt;a</span> <span class="a">data-shell-tab</span>=<span class="s">"inbox"</span><span class="t">&gt;</span>
+    Inbox<span class="t">&lt;/a&gt;</span>
+<span class="t">&lt;/nav&gt;</span>
+
+<span class="t">&lt;a</span> <span class="a">data-shell</span>=<span class="s">"sheet"</span>
+   <span class="a">href</span>=<span class="s">"/billing"</span><span class="t">&gt;</span>…<span class="t">&lt;/a&gt;</span></code></pre>
+    </figure>
+  </div>
+</div>

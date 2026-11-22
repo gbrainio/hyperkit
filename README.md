@@ -142,6 +142,8 @@ a working browser.
 
 ## Docs
 
+- The site: [gbrainio.github.io/hyperkit](https://gbrainio.github.io/hyperkit/), from `site/`.
+
 - [docs/interfaces.md](docs/interfaces.md): the two transports (LiveView's JS runtime
   and WebKit), what each fires and what each cannot see.
 

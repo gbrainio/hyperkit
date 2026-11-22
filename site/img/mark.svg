@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Hyperkit">
+  <title>Hyperkit</title>
+  <!-- A screen: the page (HTML, the wash) inside native chrome (the deep
+       frame), with the glass tab bar floating at its foot. One hue,
+       terracotta, all the way through. -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#a8432a"/>
+  <rect x="10" y="10" width="44" height="44" rx="8" fill="#fde9e1"/>
+  <rect x="16" y="17" width="20" height="4" rx="2" fill="#a8432a"/>
+  <rect x="16" y="25" width="28" height="3" rx="1.5" fill="#e8a48c"/>
+  <rect x="16" y="31" width="24" height="3" rx="1.5" fill="#e8a48c"/>
+  <rect x="17" y="41" width="30" height="8" rx="4" fill="#a8432a"/>
+  <circle cx="24" cy="45" r="1.8" fill="#fde9e1"/>
+  <circle cx="32" cy="45" r="1.8" fill="#e8a48c"/>
+  <circle cx="40" cy="45" r="1.8" fill="#e8a48c"/>
+</svg>
