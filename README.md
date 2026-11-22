@@ -25,7 +25,7 @@ comments still read like the app it grew up in.
 ## Install
 
 ```swift
-.package(url: "https://github.com/overtonxyz/hyperkit", from: "0.1.0")
+.package(url: "https://github.com/gbrainio/hyperkit", from: "0.1.1")
 ```
 
 ## The app
