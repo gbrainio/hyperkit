@@ -9,7 +9,7 @@ name: site
 on:
   push:
     branches: [main]
-    paths: ["site/**", "README.md", "docs/**", "LICENSE", ".github/workflows/pages.yml"]
+    paths: ["site/**", "README.md", "PROMPT.md", "docs/**", "LICENSE", ".github/workflows/pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
