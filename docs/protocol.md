@@ -1,0 +1,321 @@
+# The Hyperkit protocol
+
+What a server says, and what the app does with it. This page is for anyone
+putting Hyperkit in front of a server that is not Phoenix: Rails, Laravel,
+Django, or plain HTML from anywhere.
+
+The protocol is HTML attributes, meta tags, response headers and four window
+events. Nothing in it is specific to Elixir. A server needs no library to speak
+it, only templates.
+
+**What has been run.** Phoenix LiveView 1.1 is the only server Hyperkit has
+shipped against. The Rails and Laravel sections below are written from the
+protocol and have not been run in an app yet. If you try one, an issue saying
+what happened is the most useful thing you can send.
+
+## 1. The shape
+
+The app is a native frame around web views. Each screen is a web view showing
+one of your pages. The frame (tab bar, navigation stack, sheets, toolbar) is
+drawn by SwiftUI from what the page and its response declare.
+
+Two rules hold everywhere:
+
+- **The server declares, the client renders.** The app has no route table. It
+  only ever opens a link the server sent.
+- **A browser ignores all of it.** Every declaration is inert in Safari, so one
+  set of templates serves the app and the web.
+
+There are two ways a declaration reaches the app:
+
+| Transport | Carries | Read by |
+|---|---|---|
+| The HTTP response | `X-Shell-*` headers | WebKit's navigation delegate, before the page renders |
+| The document | `data-shell-*` attributes, `<meta name="shell:*">` | a script the app injects into every page |
+
+A server that only does full page loads needs nothing more than this. Section 5
+covers pages that change without a page load.
+
+## 2. Knowing a request is from the app
+
+The app appends `<Product>/<build>` to the web view's user agent. The product
+is yours to name (`configuration.userAgentProduct`), the build is an integer:
+
+```
+Mozilla/5.0 (iPhone; ...) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MyAppShell/14
+```
+
+Use it to leave something out of the app's pages or to read the build. Do not
+use it to decide whether to send declarations: send them always.
+
+The app marks the document so CSS can tell where it is:
+
+| On `<html>` | When | Use it to |
+|---|---|---|
+| `shell-toolbar` class | every window the app opens | hide web chrome the native toolbar replaces |
+| `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width | hide your web header and tab bar |
+| `shell-drawer` class | a phone screen whose list is shown as a drawer | lay the list out for the drawer |
+| `--shell-inset-bottom` | set to the height the tab bar covers | pad the bottom of the page |
+
+```css
+.shell-native .site-header,
+.shell-native nav[data-shell-tabs] { display: none; }
+body { padding-bottom: var(--shell-inset-bottom, 0px); }
+```
+
+## 3. Declarations
+
+### Tabs
+
+Your own navigation, marked up:
+
+```html
+<nav data-shell-tabs>
+  <a href="/inbox"    data-shell-tab="inbox"    data-shell-icon="bubble" aria-current="page">Inbox</a>
+  <a href="/settings" data-shell-tab="settings" data-shell-icon="gear">Settings</a>
+</nav>
+```
+
+| Attribute | On | Says |
+|---|---|---|
+| `data-shell-tabs` | the `<nav>` | this is the tab bar |
+| `data-shell-tab="<id>"` | each link | a tab, and its stable id |
+| `data-shell-icon="<name>"` | each link | the icon, by a name the app maps to a symbol |
+| `aria-current="page"` or `aria-selected="true"` | one link | the selected tab |
+| `data-shell-root` | a tab link | the page that is the tab's root |
+| `data-shell-section`, `data-shell-section-icon`, `data-shell-place`, `data-shell-label` | a tab link | how a wide window and a phone word the tab |
+
+Each tab is its own navigation stack. Tapping a native tab shows that tab's
+stack and loads the link's `href` the first time. The label is the link's text.
+Render the same `<nav>` on every page, with the same ids.
+
+### How a navigation is presented
+
+Three places can say it. The first that speaks wins.
+
+1. The link, as it is tapped: `<a href="/billing" data-shell="sheet">`
+2. The response, before it renders: `X-Shell-Present: sheet`
+3. The page: `<meta name="shell:present" content="sheet">`, or
+   `data-shell-present="sheet"` on an element, for a page that arrived without
+   an HTTP response
+
+| Value | The app |
+|---|---|
+| `push` | pushes a new screen onto the tab's stack |
+| `sheet` | opens a sheet with a stack of its own |
+| `popover` | opens a popover over the screen |
+| `dismiss` | closes whatever is on top (a popover, a sheet, or the pushed screen). With nothing to close, the link loads as a plain link. |
+| `external` | hands the URL to the system (Safari, another app) |
+| `root` | reserved. Today it loads in place. |
+| `inline` or nothing | loads in place, as a browser would |
+
+An unknown value is the same as nothing said.
+
+`data-shell-under="<url>"` on a `push` link names the screen that belongs
+beneath it, so back from a deep link goes up, not to wherever the person came
+from.
+
+Every page of a flow shown in a sheet declares `sheet`. A page that does not is
+taken as the flow's landing: the sheet closes and the screen beneath loads it.
+
+**Links with no word.** On a phone, a same-origin link that goes deeper than
+the current path (`/threads` to `/threads/7`) pushes without being told. A link
+to a file (`download`), another window (`target`), another origin or a `#hash`
+never does. Say `data-shell="inline"` on a deeper link that should load in
+place.
+
+### The page's header
+
+The app draws the bar. The page says what goes in it.
+
+| Declaration | Says |
+|---|---|
+| `<meta name="shell:title" content="...">` | the bar's title. Falls back to `<title>`. |
+| `data-shell-heading` | the page's large heading. The bar's title stays blank while it is on screen and fills in as it scrolls away. |
+| `data-shell-mark` | a picture beside the bar's title |
+| `data-shell-chrome="header"` | your own header, which the app hides once its bar is drawn |
+| `data-shell-title` | inside that header: the title element |
+| `data-shell-item="<role>"`, `data-shell-label` | inside that header: a control the app draws as a toolbar button. A tap clicks your control. |
+| `data-shell-chrome="<part>"` | any other web chrome the app replaces (`masthead`, `sidebar-toggle`) |
+
+A tap on a native toolbar button clicks the real element in the page. The
+server decides what a button does by what that element is.
+
+### The oldest app you still serve
+
+```
+X-Shell-Minimum-Build: 12
+```
+
+An app whose build is below this shows an update card and does not render the
+page. A build of 0 is never outdated. Leave the header off until you need it.
+
+## 4. Sessions
+
+The web views share one cookie store, so a normal cookie session works with no
+changes. Sign-in pages are web pages.
+
+If you sign in natively (Sign in with Apple, a system web auth session), end by
+loading a URL in the web view that sets the session cookie. Hyperkit has no
+opinion on what that URL is.
+
+## 5. Pages that change without a page load
+
+LiveView, Turbo, Livewire and Inertia all change the URL and the page without
+an HTTP navigation, which WebKit's delegate never sees. The injected script
+follows these through four window events. LiveView fires them itself. Any other
+framework dispatches them from a few lines of JavaScript.
+
+| Window event | `detail` | Tells the app |
+|---|---|---|
+| `phx:navigate` | `{ href, patch, pop }` | the URL changed in place. `patch: true` means the same page updated; `false` means a new page replaced it. `pop: true` for back and forward. |
+| `phx:page-loading-start` | `{ kind }` | a round trip started; the bar shows the platform's progress |
+| `phx:page-loading-stop` | none | it finished |
+| `phx:shell-action` | `{ name }` | run a native action the app registered under `name` |
+
+The names carry LiveView's `phx:` prefix because that is where they came from.
+They are the protocol's names now, whatever the server.
+
+After `phx:navigate` the script re-reads every declaration in the document. It
+also re-reads when the DOM changes (child nodes, `aria-current`,
+`aria-selected`, `data-shell-tab`), so a page that swaps its content and
+updates its markup is followed even with no event.
+
+When a non-patch `phx:navigate` arrives, the script removes
+`<meta name="shell:present">`, because that meta spoke for the page as first
+served. The new page says its presentation with `data-shell-present` in its
+body.
+
+### Screens that are not showing
+
+A screen that is covered, or in a tab that is not selected, is told to let go
+of its connection, and to take it back when it shows again:
+
+```js
+window.liveSocket && window.liveSocket.disconnect()
+window.liveSocket && window.liveSocket.connect()
+```
+
+Any object at `window.liveSocket` with those two methods will be called. If
+there is none, nothing happens and the page keeps whatever it has open.
+
+## 6. When something is wrong
+
+- An unknown attribute, value or header is ignored. The page loads as a page.
+- A server that declares nothing gives a working browser in a native window.
+- A new server works with an old app: the old app ignores what it does not know.
+- The app has one screen of its own, shown when the network is gone.
+
+## 7. By framework
+
+### Phoenix LiveView
+
+Supported, and what Hyperkit is tested against. Nothing to add beyond the
+markup: LiveView fires all four events and keeps its socket at
+`window.liveSocket` in a generated app. Use `push_event(socket, "shell-action",
+%{name: "..."})` for a native action. See the [guide](../README.md).
+
+### Rails
+
+Not yet run. Full page loads need only the markup. With Turbo Drive, add an
+adapter:
+
+```js
+// app/javascript/hyperkit.js
+let first = true
+document.addEventListener("turbo:load", () => {
+  if (first) { first = false; return }   // the first load is a real document
+  window.dispatchEvent(new CustomEvent("phx:navigate", {
+    detail: { href: location.href, patch: false, pop: false }
+  }))
+})
+document.addEventListener("turbo:visit", () =>
+  window.dispatchEvent(new CustomEvent("phx:page-loading-start", { detail: { kind: "redirect" } })))
+document.addEventListener("turbo:render", () =>
+  window.dispatchEvent(new CustomEvent("phx:page-loading-stop")))
+```
+
+```erb
+<%# app/views/layouts/application.html.erb %>
+<nav data-shell-tabs>
+  <%= link_to "Inbox", inbox_path, data: { shell_tab: "inbox", shell_icon: "bubble" },
+        aria: { current: ("page" if current_page?(inbox_path)) } %>
+</nav>
+```
+
+```ruby
+# A flow in a sheet
+class BillingController < ApplicationController
+  before_action { response.headers["X-Shell-Present"] = "sheet" }
+end
+```
+
+Open questions for Rails: Turbo Frames change part of a page without
+`turbo:load`, which the DOM observer should cover; Turbo's own link handling
+runs alongside the script's click handler and the two have not been tried
+together; Action Cable has no `disconnect` and `connect` pair at
+`window.liveSocket` unless you put one there.
+
+### Laravel
+
+Not yet run. Blade with full page loads needs only the markup.
+
+```blade
+{{-- resources/views/layouts/app.blade.php --}}
+<nav data-shell-tabs>
+  <a href="{{ route('inbox') }}" data-shell-tab="inbox" data-shell-icon="bubble"
+     @if(request()->routeIs('inbox')) aria-current="page" @endif>Inbox</a>
+</nav>
+```
+
+```php
+// A flow in a sheet
+return response()->view('billing.show')->header('X-Shell-Present', 'sheet');
+```
+
+With Livewire's `wire:navigate`:
+
+```js
+document.addEventListener("livewire:navigate", () =>
+  window.dispatchEvent(new CustomEvent("phx:page-loading-start", { detail: { kind: "redirect" } })))
+document.addEventListener("livewire:navigated", () => {
+  window.dispatchEvent(new CustomEvent("phx:page-loading-stop"))
+  window.dispatchEvent(new CustomEvent("phx:navigate", {
+    detail: { href: location.href, patch: false, pop: false }
+  }))
+})
+```
+
+With Inertia, dispatch the same events from `router.on("start")`,
+`router.on("finish")` and `router.on("navigate")`.
+
+### Anything else
+
+Send the markup and the headers. If the URL changes without a page load,
+dispatch `phx:navigate` after the new content is in the document.
+
+## 8. Parts that still assume GBrain or LiveView
+
+These are in the code today and are honest limits, not design:
+
+- A link with `data-phx-link="patch"` or `data-phx-link-state="replace"` is
+  never pushed. Those are LiveView's attributes; other frameworks have no way
+  to say the same thing yet except `data-shell="inline"`.
+- On a wide window, links inside an element with id `facet-rail` stay in
+  place. That id is GBrain's sidebar.
+- Icon names map to symbols in the app (`ShellIconMap`), not on the server.
+- The app is Apple platforms only. There is no Android or desktop Chromium
+  client.
+
+## 9. A server checks itself
+
+Open the app against your server and confirm:
+
+1. With no declarations at all, every page loads and links work.
+2. The `<nav data-shell-tabs>` shows as the native tab bar, and your web tab
+   bar is hidden on a phone.
+3. Each tab keeps its place when you switch away and back.
+4. A `data-shell="sheet"` link opens a sheet, and its last page closes it.
+5. Back from a pushed screen returns to the screen beneath, scrolled where it
+   was.
+6. The same pages work in Safari with nothing native around them.

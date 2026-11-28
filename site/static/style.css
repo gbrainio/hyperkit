@@ -162,6 +162,17 @@ h1 { font: 800 clamp(42px, 6.4vw, 76px)/0.98 var(--display); letter-spacing: -0.
  * the picture), never by eye. */
 .hero-code { position: relative; padding-top: 148px; }
 .perch { position: absolute; z-index: 2; right: 12%; top: 148px; width: 104px; transform: translateY(-68%); filter: drop-shadow(0 10px 10px rgb(0 0 0 / .18)); pointer-events: none; }
+/* The laser horse: stands on the window's top edge by its hooves (the solid
+   figure ends 98.9% down the picture), beams running out to the left and
+   fading before the picture's own edge. */
+.hero-code:has(.horse) { padding-top: 250px; }
+.perch.horse { right: 3%; top: 250px; width: min(360px, 82%); height: auto; transform: translateY(-98.6%); filter: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22%); mask-image: linear-gradient(to right, transparent 0, #000 22%); }
+.note.salute { margin-top: 6px; font-size: 13px; color: var(--ink-3); }
+.prompt pre { background: var(--code-bg); border-radius: 14px; max-height: 420px; overflow: auto; }
+.prompt pre code { display: block; padding: 22px 24px; padding-right: 24px; font: 13.5px/1.7 var(--mono); color: var(--code-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt .copy { top: 12px; right: 12px; translate: none; }
+.prompt-source { margin-top: 14px; color: var(--ink-2); font-size: 15px; }
 .window { margin: 0; background: var(--code-bg); border-radius: 16px; box-shadow: 0 1px 0 var(--line), 0 30px 60px -30px rgb(20 10 5 / .45); overflow: hidden; }
 .window-bar { display: flex; align-items: center; gap: 12px; padding: 12px 14px; font: 500 12px/1 var(--mono); color: var(--code-dim); border-bottom: 1px solid rgb(255 255 255 / .07); }
 .lights { display: inline-flex; gap: 6px; }

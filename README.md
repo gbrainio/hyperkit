@@ -15,6 +15,13 @@ Hyperkit was built for [GBrain](https://gbrain.io)'s iPhone, iPad and Mac apps a
 what they run on. It is early: the API will move, and the examples in the code
 comments still read like the app it grew up in.
 
+## Start with a prompt
+
+Paste [PROMPT.md](PROMPT.md) into the coding agent you use, in your web app's
+repository. It reads this guide and the protocol, marks up the navigation you
+already render, makes the Xcode project, and checks the result in the simulator
+and in a browser.
+
 ## Requirements
 
 - iOS 26 / macOS 26, Swift 6.2 toolchain
@@ -143,6 +150,9 @@ a working browser.
 ## Docs
 
 - The site: [gbrainio.github.io/hyperkit](https://gbrainio.github.io/hyperkit/), from `site/`.
+
+- [docs/protocol.md](docs/protocol.md): what a server says and what the app does with
+  it, for Rails, Laravel or any server that is not Phoenix.
 
 - [docs/interfaces.md](docs/interfaces.md): the two transports (LiveView's JS runtime
   and WebKit), what each fires and what each cannot see.

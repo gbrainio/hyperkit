@@ -40,6 +40,9 @@ const GITHUB = "https://github.com/gbrainio/hyperkit";
 const DOCS = [
   { src: "README.md", path: "docs/", nav: "Guide", kicker: "Guide", heading: "The Hyperkit guide",
     label: "Guide" },
+  { src: "docs/protocol.md", path: "docs/protocol/", nav: "Protocol", kicker: "Reference",
+    heading: "The Hyperkit protocol", label: "Reference",
+    lede: "What a server says and what the app does with it: attributes, meta tags, response headers and four window events. Written for Rails, Laravel and any server that is not Phoenix." },
   { src: "docs/interfaces.md", path: "docs/interfaces/", nav: "Interfaces", kicker: "Reference",
     heading: "The two transports", label: "Reference",
     lede: "What LiveView's JavaScript runtime and WebKit each fire, what each cannot see, and the narrow protocol between them." },
@@ -162,7 +165,9 @@ const built = [];
 
 // The home page.
 {
-  const content = render(tpl(HOME.template), { base: BASE });
+  // The starter prompt is one file in the repository; the page shows it and copies it.
+  const prompt = readFileSync(join(REPO, "PROMPT.md"), "utf8").trim();
+  const content = render(tpl(HOME.template), { base: BASE, prompt });
   write(HOME.path, layout({ ...HOME, og_sub: HOME.description, body_class: "home" }, content));
   built.push(HOME.path);
 }

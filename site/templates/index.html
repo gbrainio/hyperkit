@@ -13,7 +13,7 @@
   </div>
 
   <div class="hero-code">
-    <img class="perch" src="{{base}}img/robot-typing.webp" alt="" width="520" height="881" aria-hidden="true">
+    <img class="perch horse" src="{{base}}img/laser-horse.webp" alt="A clay-orange robot horse standing on the code window, firing two red laser beams from the eyes on its screen." width="1100" height="736">
     <figure class="window">
       <figcaption class="window-bar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>layouts/app.html.heex</figcaption>
 <pre><code><span class="c">&lt;!-- A browser ignores every attribute here. --&gt;</span>
@@ -27,6 +27,7 @@
 <span class="t">&lt;a</span> <span class="a">href</span>=<span class="s">"/billing"</span> <span class="a">data-shell</span>=<span class="s">"sheet"</span><span class="t">&gt;</span>Billing<span class="t">&lt;/a&gt;</span></code></pre>
     </figure>
     <p class="note">That <code>nav</code> becomes a glass tab bar. That link opens as a native sheet.</p>
+    <p class="note salute">The horse is a salute to <a href="https://htmx.org">htmx</a>, which made the case for hypermedia.</p>
   </div>
 </section>
 
@@ -159,10 +160,24 @@
   </figure>
 </section>
 
+<!-- The prompt: the quickest way in is to hand the work to a coding agent. -->
+<section class="section" id="prompt" aria-labelledby="prompt-title">
+  <header class="section-head">
+    <p class="num">§6</p>
+    <h2 id="prompt-title">Start with a prompt</h2>
+    <p class="lede">Paste this into the coding agent you use, in your web app's repository. It reads the guide and the protocol, marks up the navigation you already render, makes the Xcode project and checks the result.</p>
+  </header>
+  <div class="prompt copyable">
+    <pre><code>{{prompt}}</code></pre>
+    <button class="copy" type="button" data-copy="{{prompt}}">Copy</button>
+  </div>
+  <p class="prompt-source">The same text is <a href="https://github.com/gbrainio/hyperkit/blob/main/PROMPT.md"><code>PROMPT.md</code></a> in the repository. Not on Phoenix? Read <a href="{{base}}docs/protocol/">the protocol</a> first.</p>
+</section>
+
 <!-- §4. From nothing to a running app. -->
 <section class="section" id="start" aria-labelledby="start-title">
   <header class="section-head">
-    <p class="num">§6</p>
+    <p class="num">§7</p>
     <h2 id="start-title">Quick start</h2>
   </header>
   <div class="steps">
@@ -207,7 +222,7 @@
      look for first. -->
 <section class="section" aria-labelledby="fail-title">
   <header class="section-head">
-    <p class="num">§7</p>
+    <p class="num">§8</p>
     <h2 id="fail-title">When it goes wrong, it is a browser</h2>
   </header>
   <ul class="facts">
@@ -222,7 +237,7 @@
      doesn't do yet. -->
 <section class="section" id="status" aria-labelledby="status-title">
   <header class="section-head">
-    <p class="num">§8</p>
+    <p class="num">§9</p>
     <h2 id="status-title">Status</h2>
     <p>Hyperkit runs the GBrain apps on the App Store today. It is early as a library: the API will move, and a few examples in its comments still read like the app it grew up in.</p>
   </header>
