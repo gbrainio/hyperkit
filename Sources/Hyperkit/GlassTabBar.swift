@@ -10,6 +10,10 @@ public struct GlassTabBar: View {
     /// Folded to a pill showing only the lit tab, while a person reads;
     /// a tap on it unfolds (the container decides, from the page's scroll).
     public var minimized: Bool
+    /// The width the bar may take, when the container knows it: the tabs
+    /// share it once they would not fit at their own size. nil is a bar
+    /// composed by hand, at its natural width.
+    public var available: CGFloat?
     public var onActivate: (String) -> Void
     /// The shell's one face (ShellConfiguration.fontFamily), from the
     /// environment the stack sets at its root.
@@ -18,9 +22,13 @@ public struct GlassTabBar: View {
     /// fraction, or nil when nobody is dragging.
     @GestureState private var dragging: CGFloat? = nil
 
-    public init(tabs: [ShellTab], minimized: Bool = false, onActivate: @escaping (String) -> Void) {
+    public init(
+        tabs: [ShellTab], minimized: Bool = false, available: CGFloat? = nil,
+        onActivate: @escaping (String) -> Void
+    ) {
         self.tabs = tabs
         self.minimized = minimized
+        self.available = available
         self.onActivate = onActivate
     }
 
@@ -30,19 +38,32 @@ public struct GlassTabBar: View {
     // A Mac window is wide and its pointer is small: the bar runs larger
     // there, and it is lifted and shadowed by the container.
     #if os(macOS)
-    private let slot: CGFloat = 108
+    private static let naturalSlot: CGFloat = 108
     private let height: CGFloat = 64
     private let glyph: CGFloat = 24
     private let word: CGFloat = 12
     #else
     // Air between the picture, the word and the lens's edge: the lens
     // hugged the label.
-    private let slot: CGFloat = 100
+    private static let naturalSlot: CGFloat = 100
     private let height: CGFloat = 66
     private let glyph: CGFloat = 22
     private let word: CGFloat = 11
     #endif
-    private let inset: CGFloat = 5
+    private static let inset: CGFloat = 5
+    private var inset: CGFloat { Self.inset }
+    /// Every declared tab's width, folded or not, so the lit tab keeps its
+    /// size as the bar folds around it.
+    private var slot: CGFloat { Self.slot(tabs: tabs.count, available: available) }
+
+    /// A tab's width: its own, or an equal share of the room there is when
+    /// that many would not fit. A document may declare any number of tabs,
+    /// and a bar wider than the screen pushes the whole screen off its edge.
+    static func slot(tabs count: Int, available: CGFloat?) -> CGFloat {
+        guard let available, count > 0 else { return naturalSlot }
+        return min(naturalSlot, ((available - 2 * inset) / CGFloat(count)).rounded(.down))
+    }
+
 
     public var body: some View {
         GlassEffectContainer(spacing: 6) {
@@ -66,6 +87,8 @@ public struct GlassTabBar: View {
                                     .font(.system(size: glyph, weight: .medium))
                                 Text(tab.label)
                                     .font(type.font(size: word, weight: .medium, relativeTo: .caption2))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
                             }
                             .foregroundStyle(tab.active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                             .frame(width: slot, height: height)
