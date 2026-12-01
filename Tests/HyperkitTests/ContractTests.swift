@@ -1029,6 +1029,33 @@ final class BarAndResumeTests: XCTestCase {
     }
 }
 
+/// The bar holds however many tabs a document declares, and never asks for
+/// more width than the screen has: four tabs at a fixed 100pt made a bar
+/// wider than most phones, and it pushed the whole screen off the edge.
+final class BarFitsTests: XCTestCase {
+    private let gutter: CGFloat = 32 // 16pt either side, as the stack pads it
+
+    func testThreeTabsKeepTheirRoomOnEveryPhone() {
+        for phone: CGFloat in [375, 390, 393, 402, 440] {
+            XCTAssertEqual(GlassTabBar.slot(tabs: 3, available: phone - gutter), GlassTabBar.slot(tabs: 3, available: nil), "\(phone)pt")
+        }
+    }
+
+    func testNoNumberOfTabsIsWiderThanTheScreen() {
+        for phone: CGFloat in [320, 375, 390, 393, 402, 440] {
+            for count in 1...6 {
+                let slot = GlassTabBar.slot(tabs: count, available: phone - gutter)
+                XCTAssertLessThanOrEqual(CGFloat(count) * slot + 10, phone - gutter, "\(count) tabs, \(phone)pt")
+                XCTAssertGreaterThanOrEqual(slot, 44, "\(count) tabs, \(phone)pt: too small to tap")
+            }
+        }
+    }
+
+    func testABarComposedByHandKeepsItsNaturalWidth() {
+        XCTAssertEqual(GlassTabBar.slot(tabs: 4, available: nil), GlassTabBar.slot(tabs: 1, available: nil))
+    }
+}
+
 /// A screen that leaves the stack is freed, with its web view and the
 /// page's live connection. A closure the stack hung on each screen held
 /// the screen itself, so every pushed page and every sheet lived until the

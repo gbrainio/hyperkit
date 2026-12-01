@@ -89,6 +89,12 @@ Each tab is its own navigation stack. Tapping a native tab shows that tab's
 stack and loads the link's `href` the first time. The label is the link's text.
 Render the same `<nav>` on every page, with the same ids.
 
+Which tabs there are is the document's to say, and it may say it per person: a
+tab only some people are let into is a link only they are sent. The app has no
+list of its own, so a tab is added or taken away with no build of it. A phone's
+tabs share its width once they would not fit at their own size. A build from
+before 0.1.2 does not, and more than three tabs run off a phone's edge there.
+
 ### How a navigation is presented
 
 Three places can say it. The first that speaks wins.

@@ -1088,7 +1088,10 @@ public struct ShellStack: View {
             // there the toolbar carries the sections as a segmented
             // control and the account as a button (ScreenChrome).
             if !model.wideLayout, !model.lineageTabs.isEmpty, !model.keyboardVisible {
-                GlassTabBar(tabs: model.lineageTabs, minimized: model.barMinimized) { id in
+                GlassTabBar(
+                    tabs: model.lineageTabs, minimized: model.barMinimized,
+                    available: container.size.width - 32 // the 16pt gutters below
+                ) { id in
                     if model.barMinimized { model.unfoldBar() } else { model.activateTab(id) }
                 }
                     // Folded, the pill stands at the left edge, out of the
@@ -1291,6 +1294,25 @@ struct LaneView: View {
                 closing = 0
                 if far { model.closeDrawer() }
             }
+    }
+}
+
+/// A wide window's title at its words' own width, up to a limit. An iPad's
+/// bar measures a leading item once, when the title may still be empty, and
+/// kept "Memory" to "Me…" for good; a phone's centred title has its width
+/// from the bar, between its buttons, and is left alone.
+struct WideTitleWidth: ViewModifier {
+    var wide: Bool
+
+    func body(content: Content) -> some View {
+        if wide {
+            content
+                .lineLimit(1)
+                .frame(maxWidth: 320, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
+        } else {
+            content
+        }
     }
 }
 
@@ -1514,6 +1536,7 @@ struct ScreenChrome: ViewModifier {
                             Text(title)
                                 .font(titleFont)
                                 .opacity(headingShown ? 0 : 1)
+                                .modifier(WideTitleWidth(wide: model.wideLayout))
                             // One line on a wide window, as Finder names a
                             // window beside its toolbar's controls: a second
                             // line under the title is a phone's.
