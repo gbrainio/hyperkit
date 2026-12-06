@@ -204,6 +204,18 @@ public enum ShellBridge {
         return out;
       }
 
+      // The page's own <meta name="theme-color"> tags, each with its
+      // media, normalised: the app remembers them to paint its window
+      // before the next launch's first page.
+      function readThemeColors() {
+        var out = [];
+        Array.prototype.forEach.call(document.querySelectorAll('meta[name="theme-color"]'), function(m) {
+          var c = normalizeColor(m.getAttribute("content") || "");
+          if (c) { out.push({ media: m.getAttribute("media"), color: c }); }
+        });
+        return out;
+      }
+
       function readMenu() {
         var nav = document.querySelector("[data-shell-menu]");
         if (!nav) { return []; }
@@ -336,6 +348,7 @@ public enum ShellBridge {
           header: readHeader(),
           menu: readMenu(),
           warm: readWarm(),
+          themeColors: readThemeColors(),
           // The page's own height, for a popover sized to its content.
           height: document.body ? Math.ceil(document.body.scrollHeight) : null,
           nav: nav || null

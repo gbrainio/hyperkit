@@ -609,7 +609,46 @@ public final class ShellStackModel: ObservableObject {
     /// areas so the status-bar region matches the page, Safari-style.
     public var themeColor: Color? {
         (top.state?.themeColor ?? visible.root.state?.themeColor ?? root.state?.themeColor)
-            .flatMap(Color.cssHex)
+            .flatMap(Color.cssHex) ?? rememberedThemeColor
+    }
+
+    /// Where the last page's theme colours are kept, per origin.
+    var themeColorsKey: String { "hyperkit.v2.themeColors " + origin.absoluteString }
+
+    /// Keeps a page's `<meta name="theme-color">` tags for the next launch.
+    func rememberThemeColors(_ colors: [ShellThemeColor]) {
+        guard !colors.isEmpty, let data = try? JSONEncoder().encode(colors) else { return }
+        if defaults.data(forKey: themeColorsKey) != data { defaults.set(data, forKey: themeColorsKey) }
+    }
+
+    /// The last page's theme colour, for the window before a page has
+    /// painted (a launch, a screen still loading): its light and dark
+    /// variants as one colour that follows the appearance. Nil when no
+    /// page of this origin has said one.
+    public var rememberedThemeColor: Color? {
+        guard let data = defaults.data(forKey: themeColorsKey),
+              let colors = try? JSONDecoder().decode([ShellThemeColor].self, from: data)
+        else { return nil }
+        return Self.themeColor(colors)
+    }
+
+    /// The colour for one appearance: a tag whose media names that
+    /// scheme, else one with no media.
+    static func themeColor(_ colors: [ShellThemeColor], dark: Bool) -> String? {
+        let scheme = dark ? "dark" : "light"
+        return colors.first(where: { ($0.media ?? "").contains("prefers-color-scheme: \(scheme)") })?.color
+            ?? colors.first(where: { ($0.media ?? "").isEmpty })?.color
+    }
+
+    static func themeColor(_ colors: [ShellThemeColor]) -> Color? {
+        let light = themeColor(colors, dark: false).flatMap(Color.cssHex)
+        let dark = themeColor(colors, dark: true).flatMap(Color.cssHex)
+        guard let light = light ?? dark, let dark = dark ?? Optional(light) else { return nil }
+        #if os(iOS)
+        return Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
+        #else
+        return Color(NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(dark) : NSColor(light) })
+        #endif
     }
 
     /// The chrome's tint: the page's CSS `accent-color`, from the top
@@ -1211,6 +1250,7 @@ public final class ShellStackModel: ObservableObject {
                 self.switchAccountLanes(from: state, reporter: s)
                 self.bindLane(rootedAt: s, state: state)
                 self.remember(state, of: s)
+                self.rememberThemeColors(state.themeColors)
                 // A lane root left the section its lanes belonged to (‹ out
                 // of a workspace to the hub, from whichever tab): a document
                 // with no tabs. The other lanes are that section's tab
@@ -1677,6 +1717,14 @@ struct ScreenChrome: ViewModifier {
 
     private var titleAlignment: HorizontalAlignment { model.wideLayout ? .leading : .center }
 
+    @Environment(\.shellContainerSize) private var container
+
+    /// The most a phone's centred title may take: the window less room for
+    /// a button either side (‹ and the page's action).
+    static func compactTitleWidth(_ window: CGFloat) -> CGFloat {
+        max(window - 2 * 100, 120)
+    }
+
     /// The title's menu, as the page declares it (`data-shell-menu`).
     private var menu: [ShellMenuGroup] { (screen.state?.menu ?? []).filter { !$0.items.isEmpty } }
 
@@ -1735,6 +1783,8 @@ struct ScreenChrome: ViewModifier {
                 HStack(spacing: 3) {
                     Text(title)
                         .font(titleFont)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .modifier(WideTitleWidth(wide: model.wideLayout))
                     // A title that opens a menu says so, as the
                     // platform's own title menus do.
@@ -1745,11 +1795,16 @@ struct ScreenChrome: ViewModifier {
                     }
                 }
                 .opacity(headingShown ? 0 : 1)
+                // A phone's centred title stays between the bar's buttons:
+                // a long one ran over ‹ (pushed, in a sheet).
+                .frame(maxWidth: model.wideLayout ? nil : Self.compactTitleWidth(container.width))
                 // One line on a wide window, as Finder names a
                 // window beside its toolbar's controls: a second
                 // line under the title is a phone's.
                 if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
                     Text(sub).font(type.font(.caption)).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: Self.compactTitleWidth(container.width))
                 }
             }
         }
@@ -2011,6 +2066,22 @@ struct TitleMenu: View {
         ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
             Section {
                 ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
+                    #if os(iOS)
+                    // A button, whose second text an iOS menu draws as the
+                    // row's second line (a toggle's it drops); the page in
+                    // view wears the checkmark in the picture's place.
+                    Button {
+                        if !item.current { screen.activate(menuItem: item.href) }
+                    } label: {
+                        Text(item.label)
+                        if let detail = item.detail, !detail.isEmpty { Text(detail) }
+                        if item.current {
+                            Image(systemName: "checkmark")
+                        } else if let icon = item.icon {
+                            Image(systemName: ShellIconMap.symbol(for: icon))
+                        }
+                    }
+                    #else
                     Toggle(isOn: Binding(
                         get: { item.current },
                         set: { _ in if !item.current { screen.activate(menuItem: item.href) } }
@@ -2022,6 +2093,7 @@ struct TitleMenu: View {
                             if let icon = item.icon { Image(systemName: ShellIconMap.symbol(for: icon)) }
                         }
                     }
+                    #endif
                 }
             } header: {
                 if let label = group.label, !label.isEmpty { Text(label) }

@@ -26,6 +26,8 @@ public struct ShellState: Codable, Equatable {
     /// Destinations the page asks to keep ready (`data-shell-warm` on a
     /// `popover` or `sheet` link), as absolute URLs.
     public var warm: [ShellWarmLink]
+    /// The page's `<meta name="theme-color">` tags, each with its media.
+    public var themeColors: [ShellThemeColor]
     /// The page's content height (its body's), in CSS pixels: a popover
     /// under the title is sized to it.
     public var height: Double?
@@ -46,6 +48,7 @@ public struct ShellState: Codable, Equatable {
         menu: [ShellMenuGroup] = [], warm: [ShellWarmLink] = []
     ) {
         self.warm = warm
+        self.themeColors = []
         self.url = url
         self.values = values
         self.tabs = tabs
@@ -55,7 +58,7 @@ public struct ShellState: Codable, Equatable {
 
     // Keys a snapshot may lack (an older bridge, a test fixture) decode to
     // nothing rather than failing (design doc §9).
-    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu, warm, height }
+    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu, warm, height, themeColors }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -65,6 +68,7 @@ public struct ShellState: Codable, Equatable {
         header = try c.decodeIfPresent(ShellHeader.self, forKey: .header)
         menu = (try? c.decodeIfPresent([ShellMenuGroup].self, forKey: .menu)) ?? []
         height = try? c.decodeIfPresent(Double.self, forKey: .height)
+        themeColors = (try? c.decodeIfPresent([ShellThemeColor].self, forKey: .themeColors)) ?? []
         // An entry with a presentation this build does not know is dropped.
         warm = ((try? c.decodeIfPresent([ShellWarmLink].self, forKey: .warm)) ?? []).filter {
             $0.presentation == .popover || $0.presentation == .sheet
@@ -114,6 +118,18 @@ public struct ShellHeaderItem: Codable, Equatable, Identifiable {
         self.label = label
         self.icon = icon
         self.href = href
+    }
+}
+
+/// One `<meta name="theme-color">`: its colour, normalised by the bridge,
+/// and its `media`, if any.
+public struct ShellThemeColor: Codable, Equatable {
+    public var media: String?
+    public var color: String
+
+    public init(media: String? = nil, color: String) {
+        self.media = media
+        self.color = color
     }
 }
 

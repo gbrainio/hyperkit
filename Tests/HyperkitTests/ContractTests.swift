@@ -1677,3 +1677,51 @@ final class LandingTests: XCTestCase {
         XCTAssertFalse(ShellStackModel.isBeneath(u("/agents"), u("/agents/9")))
     }
 }
+
+/// Before a page paints, the window wears the last page's
+/// `<meta name="theme-color">` (its media variants kept), per origin, else
+/// the system background.
+@MainActor
+final class LaunchColorTests: XCTestCase {
+    func testTheBridgeReportsEveryThemeColorWithItsMedia() async throws {
+        let s = try await bridgeState("""
+        <meta name="theme-color" content="#f5f0e3" media="(prefers-color-scheme: light)">
+        <meta name="theme-color" content="#1c1b19" media="(prefers-color-scheme: dark)">
+        """)
+        XCTAssertEqual(s?.themeColors, [
+            ShellThemeColor(media: "(prefers-color-scheme: light)", color: "rgb(245, 240, 227)"),
+            ShellThemeColor(media: "(prefers-color-scheme: dark)", color: "rgb(28, 27, 25)")
+        ])
+    }
+
+    func testTheLastPagesColoursAreKeptPerOriginForTheNextLaunch() {
+        let defaults = UserDefaults(suiteName: "launch-color-\(UUID())")!
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.defaults = defaults
+        XCTAssertNil(model.rememberedThemeColor, "nothing seen: the system background")
+        model.root.receive(["kind": "state", "url": "https://x.test/", "values": [:], "tabs": [], "header": NSNull(),
+                            "themeColors": [["media": "(prefers-color-scheme: dark)", "color": "rgb(28, 27, 25)"],
+                                            ["color": "rgb(245, 240, 227)"]]])
+        let next = ShellStackModel(origin: URL(string: "https://x.test")!)
+        next.defaults = defaults
+        XCTAssertNotNil(next.rememberedThemeColor)
+        XCTAssertNotNil(next.themeColor, "the window's colour before any page reports")
+        let other = ShellStackModel(origin: URL(string: "https://y.test")!)
+        other.defaults = defaults
+        XCTAssertNil(other.rememberedThemeColor, "per origin")
+    }
+
+    func testTheSchemesOwnVariantWinsOverOneWithNoMedia() {
+        let colors = [ShellThemeColor(color: "#ffffff"), ShellThemeColor(media: "(prefers-color-scheme: dark)", color: "#000000")]
+        XCTAssertEqual(ShellStackModel.themeColor(colors, dark: true), "#000000")
+        XCTAssertEqual(ShellStackModel.themeColor(colors, dark: false), "#ffffff")
+    }
+}
+
+/// A phone's title stays between the bar's buttons.
+final class TitleWidthTests: XCTestCase {
+    func testACompactTitleLeavesRoomForAButtonEitherSide() {
+        XCTAssertEqual(ScreenChrome.compactTitleWidth(402), 202)
+        XCTAssertEqual(ScreenChrome.compactTitleWidth(200), 120)
+    }
+}

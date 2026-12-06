@@ -339,6 +339,20 @@ There is no attribute: a browser already tints its own form controls with
 `accent-color`. A page that sets none, or says `auto`, leaves the app's own
 accent colour. A build of 0.1.2 or earlier ignores it and keeps the app's.
 
+Before a page has painted (a launch, a screen still loading) the app paints
+its window with the last page's `<meta name="theme-color">`, kept per origin,
+its `media` variants included, so a dark page launches dark:
+
+```html
+<meta name="theme-color" content="#f5f0e3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1b19" media="(prefers-color-scheme: dark)">
+```
+
+With none seen yet, it is the system background. A build of 0.2.0 or earlier
+used the system background (black in dark mode) until the first page
+painted. A browser reads the same tags for its own chrome. The app's launch
+screen, before Hyperkit runs at all, is the app's own.
+
 ### The oldest app you still serve
 
 ```
