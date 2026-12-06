@@ -1783,6 +1783,9 @@ struct ScreenChrome: ViewModifier {
                 HStack(spacing: 3) {
                     Text(title)
                         .font(titleFont)
+                        // The title's own colour, also when it is a button
+                        // or a menu, which the bar would tint or whiten.
+                        .foregroundStyle(Color.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .modifier(WideTitleWidth(wide: model.wideLayout))
@@ -1802,7 +1805,7 @@ struct ScreenChrome: ViewModifier {
                 // window beside its toolbar's controls: a second
                 // line under the title is a phone's.
                 if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
-                    Text(sub).font(type.font(.caption)).foregroundStyle(.secondary)
+                    Text(sub).font(type.font(.caption)).foregroundStyle(Color.secondary)
                         .lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: Self.compactTitleWidth(container.width))
                 }
