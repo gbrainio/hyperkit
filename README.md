@@ -128,6 +128,8 @@ A landing that declares `push` is pushed over the screen beneath instead.
 | `data-shell-tabs`, `data-shell-tab`, `data-shell-icon` | a `<nav>` and its links | the tab bar |
 | `data-shell-icon="<name>"` | a tab link | a name from the app's map (`bubble`, `gear`), or else an SF Symbol's own name (`folder`); anything else is a circle |
 | `data-shell-root`, `data-shell-section`, `data-shell-place`, `data-shell-section-icon` | a tab link | the tab's root page, and how a wide window and a phone word it |
+| `data-shell-account` | a tab link | the tab is the person, drawn apart from the sections |
+| `<meta name="shell:account">` | the page | whose pages these are, so an account switch keeps each account's tabs |
 | `data-shell="push \| sheet \| popover \| dismiss \| external \| root \| inline"` | a link | how the navigation is presented |
 | `data-shell-under` | a `push` link | the screen that belongs beneath a deep link |
 | `X-Shell-Present` | response header | presentation, decided before the page renders |

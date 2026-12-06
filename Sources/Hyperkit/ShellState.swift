@@ -160,6 +160,12 @@ public struct ShellTab: Codable, Equatable, Identifiable {
     /// you switch among, the squares for workspaces, people for accounts,
     /// never a sidebar glyph.
     public var sectionIcon: String?
+    /// The tab is you, not a section (`data-shell-account`): a wide
+    /// window draws it apart, at the toolbar's trailing edge.
+    public var account: Bool?
+
+    /// You: declared, or the legacy id `account`.
+    public var isAccount: Bool { account ?? (id == "account") }
 }
 
 /// Every way a navigation can resolve (design doc §3). Parsed from the wire

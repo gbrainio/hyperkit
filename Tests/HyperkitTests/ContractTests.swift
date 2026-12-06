@@ -1310,3 +1310,51 @@ final class NewWindowLinkTests: XCTestCase {
         XCTAssertTrue(ShellBridge.source(queries: [:]).contains(#"a.hasAttribute("target")"#))
     }
 }
+
+/// GBrain's special names, each also said generically: the tab that is
+/// you (`data-shell-account`, legacy id `account`) and whose pages these
+/// are (`<meta name="shell:account">`, legacy `/users/:id`).
+@MainActor
+final class GenericDeclarationTests: XCTestCase {
+    func testATabDeclaredAsTheAccountStandsApartWhateverItsId() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = true
+        let tabs: [[String: Any]] = [
+            ["id": "agents", "label": "Agents", "href": "https://x.test/agents", "active": true],
+            ["id": "files", "label": "Files", "href": "https://x.test/files", "active": false],
+            ["id": "me", "label": "Me", "href": "https://x.test/me", "detail": "ada@x.test", "account": true, "active": false]
+        ]
+        model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": tabs, "header": NSNull()])
+        XCTAssertEqual(model.sectionTabs.map(\.id), ["agents", "files"])
+        XCTAssertEqual(model.accountTab?.id, "me")
+        XCTAssertEqual(model.accountDetail, "ada@x.test")
+        model.activateTab("me", page: true)
+        XCTAssertNil(model.activeSection, "no section is lit on you")
+    }
+
+    func testTheLegacyAccountIdStillCountsAndFalseOptsOut() {
+        XCTAssertTrue(ShellTab(id: "account", label: "A", active: false).isAccount)
+        var tab = ShellTab(id: "account", label: "A", active: false)
+        tab.account = false
+        XCTAssertFalse(tab.isAccount)
+    }
+
+    func testThePagesOwnAccountWinsOverTheUsersPath() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let said = ShellState(url: "https://x.test/users/1/agents", values: ["account": "team-7"], tabs: [])
+        XCTAssertEqual(model.account(of: said), "team-7")
+        let legacy = ShellState(url: "https://x.test/users/1/agents", tabs: [])
+        XCTAssertEqual(model.account(of: legacy), "1")
+        XCTAssertNil(model.account(of: ShellState(url: "https://x.test/agents", tabs: [])))
+    }
+
+    func testTheBridgeReadsBothDeclarations() async throws {
+        let s = try await bridgeState("""
+        <meta name="shell:account" content="team-7">
+        <nav data-shell-tabs><a href="/agents" data-shell-tab="agents">Agents</a>
+          <a href="/me" data-shell-tab="me" data-shell-account>Me</a></nav>
+        """)
+        XCTAssertEqual(s?.values["account"] ?? nil, "team-7")
+        XCTAssertEqual(s?.tabs.map(\.isAccount), [false, true])
+    }
+}

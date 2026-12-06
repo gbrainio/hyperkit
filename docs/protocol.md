@@ -88,6 +88,7 @@ Your own navigation, marked up:
 | `aria-current="page"` or `aria-selected="true"` | one link | the selected tab |
 | `data-shell-root` | a tab link | the page that is the tab's root |
 | `data-shell-section`, `data-shell-section-icon`, `data-shell-place`, `data-shell-label` | a tab link | how a wide window and a phone word the tab |
+| `data-shell-account` | a tab link | this tab is the person, not a section: a wide window draws it apart, at the toolbar's trailing edge, worded by its `data-shell-label` |
 
 An icon name is looked up in the app's map first (`bubble`, `gear`, `grid`
 and the rest in `ShellIconMap`), so the names that worked before keep their
@@ -276,6 +277,19 @@ If you sign in natively (Sign in with Apple, a system web auth session), end by
 loading a URL in the web view that sets the session cookie. Hyperkit has no
 opinion on what that URL is.
 
+A person with more than one account (switching is a link into the other
+account's pages) says whose pages these are:
+
+```html
+<meta name="shell:account" content="team-7">
+```
+
+The value is opaque. When a document says a different account from the last
+one, the app parks the tabs of the account left, whole, and brings back the
+ones of the account switched to. With no meta, the app falls back to the
+legacy rule (section 8). A build of 0.1.2 or earlier reads only that rule. A
+browser ignores the meta.
+
 ## 5. Pages that change without a page load
 
 LiveView, Turbo, Livewire and Inertia all change the URL and the page without
@@ -421,6 +435,12 @@ These are in the code today and are honest limits, not design:
 - The header's title and line are still read from elements marked
   `data-scope-name` and `data-scope-sub`, GBrain's names. They are legacy:
   mark them with `data-shell-title` and `data-shell-subtitle` instead.
+- A tab with the id `account` is still taken as the person, as
+  `data-shell-account` says; `data-shell-account="false"` opts out. A build
+  of 0.1.2 or earlier reads only the id.
+- With no `<meta name="shell:account">`, the account a page belongs to is
+  read from a `/users/<number>` segment in the first tab's href or the page's
+  URL. That is GBrain's URL shape, and legacy.
 - The id `facet-rail` is still read as the page's sidebar. It is GBrain's,
   and legacy: declare a sidebar with `data-shell-sidebar` instead.
 - The short icon names (`bubble`, `gear`) are a map in the app

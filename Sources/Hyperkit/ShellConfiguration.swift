@@ -201,6 +201,11 @@ public struct ShellQuery: Codable, Equatable {
         // A page's own markup first: a live navigation replaces the
         // body but never <head>, so a meta there speaks only for the
         // document as served (the bridge drops it on a live redirect).
+        // Whose pages these are: an account switch parks one account's
+        // tabs and brings back the other's.
+        "account": ShellQuery([
+            .init(#"meta[name="shell:account"]"#, attribute: "content"),
+        ]),
         "present": ShellQuery([
             .init("[data-shell-present]", attribute: "data-shell-present"),
             .init(#"meta[name="shell:present"]"#, attribute: "content"),

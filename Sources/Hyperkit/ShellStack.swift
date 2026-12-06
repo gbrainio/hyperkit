@@ -252,7 +252,7 @@ public final class ShellStackModel: ObservableObject {
     /// top right.
     public var barPresent: Bool {
         if wideLayout { return true }
-        return lineageTabs.contains(where: { $0.id == "account" })
+        return accountTab != nil
     }
 
     /// Whether a root's declared ‹ (the phone header's way back out) is
@@ -288,19 +288,23 @@ public final class ShellStackModel: ObservableObject {
     /// tabs without Account, which stands apart as you, top right, the
     /// way the web's masthead has Workspaces | Tools in the middle and
     /// you at its edge.
-    public var sectionTabs: [ShellTab] { lineageTabs.filter { $0.id != "account" } }
+    public var sectionTabs: [ShellTab] { lineageTabs.filter { !$0.isAccount } }
+
+    /// The tab that is you (`data-shell-account`, or the legacy id
+    /// `account`), which stands apart from the sections.
+    public var accountTab: ShellTab? { lineageTabs.first(where: \.isAccount) }
 
     /// You, for a wide window's toolbar: the Account tab's own word (the
     /// email, on every signed-in page), else the last root header's.
     public var accountDetail: String {
-        if let detail = lineageTabs.first(where: { $0.id == "account" })?.detail, !detail.isEmpty { return detail }
+        if let detail = accountTab?.detail, !detail.isEmpty { return detail }
         return accountLabel
     }
 
     /// The lit section: the visible lane's tab when it has one, else
     /// whichever tab the page lights.
     public var activeSection: String? {
-        if let bound = visible.boundTab, bound != "account" { return bound }
+        if let bound = visible.boundTab, !(lineageTabs.first(where: { $0.id == bound })?.isAccount ?? (bound == "account")) { return bound }
         return sectionTabs.first(where: \.active)?.id
     }
 
@@ -684,9 +688,11 @@ public final class ShellStackModel: ObservableObject {
         unfoldBar()
     }
 
-    /// The account a document's bar belongs to: the first tab href under a
-    /// person, else the document's own URL.
+    /// The account a document belongs to: what the page says
+    /// (`<meta name="shell:account">`), else, as legacy, the first tab
+    /// href under a person, else the document's own URL.
     func account(of state: ShellState) -> String? {
+        if let said = state.values["account"] ?? nil, !said.isEmpty { return said }
         for tab in state.tabs {
             if let href = tab.href, let url = URL(string: href, relativeTo: origin)?.absoluteURL,
                let id = Self.accountID(in: url) { return id }
@@ -1671,10 +1677,10 @@ struct ScreenChrome: ViewModifier {
                 // window: the email, opening the switcher as the web's
                 // corner does.
                 if model.wideLayout, !presented, !model.accountDetail.isEmpty,
-                   model.lineageTabs.contains(where: { $0.id == "account" }) {
+                   let you = model.accountTab {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
-                            model.activateTab("account", page: true)
+                            model.activateTab(you.id, page: true)
                         } label: {
                             Label(model.accountDetail, systemImage: ShellIconMap.symbol(for: "account"))
                                 .labelStyle(.titleAndIcon)

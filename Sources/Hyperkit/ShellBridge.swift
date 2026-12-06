@@ -119,6 +119,7 @@ public enum ShellBridge {
               detail: a.getAttribute("data-shell-label"),
               section: a.getAttribute("data-shell-section"),
               sectionIcon: a.getAttribute("data-shell-section-icon"),
+              account: a.hasAttribute("data-shell-account") ? a.getAttribute("data-shell-account") !== "false" : null,
               active: a.getAttribute("aria-selected") === "true" ||
                       a.getAttribute("aria-current") === "page"
             };
