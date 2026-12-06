@@ -223,6 +223,14 @@ public final class ShellStackModel: ObservableObject {
         }
     }
 
+    /// Starts at a URL the app was handed (a new window opened by
+    /// `ShellConfiguration.openWindow`), not at the remembered place. A URL
+    /// of another origin starts at the origin.
+    public func start(at url: URL) {
+        guard !stopped else { return }
+        root.load(url.isSameOrigin(as: origin) ? url : origin)
+    }
+
     /// The mirror of `start()`: the network monitor stops, every screen
     /// stops loading and lets go of its page's connection, and the sheet,
     /// popover and in-app browser close. A stopped model is done; to show
@@ -957,6 +965,13 @@ public final class ShellStackModel: ObservableObject {
         // holding it here kept every screen alive, with its web view and
         // the page's connection, after the stack let it go.
         screen.authenticate = configuration.authenticate
+        // A link asked for in a new window: the app's window, when it
+        // opens one and the resolver would simply load the URL here.
+        screen.openWindow = { [weak self] url in
+            guard let self, let open = self.configuration.openWindow, case .allow = self.decide(url) else { return false }
+            open(url)
+            return true
+        }
         screen.presentFromResponse = { [weak self, weak screen] present, url in
             guard let self, let screen else { return false }
             return self.presentFromResponse(screen, present, url)

@@ -162,6 +162,12 @@ there. Another origin goes outside, as every cross-origin link does. A build
 of 0.1.2 or earlier loaded it over the current screen instead. A browser opens
 a new tab, as always.
 
+A same-origin link clicked with Command held (or the middle button) opens in a
+new window of the app, when the app opens windows
+(`configuration.openWindow`). That is the web's own convention, so there is
+no attribute for it. With no such hook, and in a build of 0.1.2 or earlier,
+it opens as a plain click would. A browser opens a new tab or window.
+
 ### The page's header
 
 The app draws the bar. The page says what goes in it.

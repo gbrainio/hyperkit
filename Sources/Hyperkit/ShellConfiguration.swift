@@ -41,6 +41,12 @@ public struct ShellConfiguration {
     /// the macOS build). Default set by the app (UIApplication.shared.open).
     public var openExternally: (URL) -> Void = { _ in }
 
+    /// How a same-origin link asked for in a new window (Command-click, a
+    /// middle click) opens one: the app makes a window with its own
+    /// `ShellStackModel` at that URL. Nil, the default, opens no window:
+    /// the link opens as it would with no modifier.
+    public var openWindow: ((URL) -> Void)?
+
     /// Ordered interceptor chain — the app's programmatic override point
     /// (auth flows, deep-link rewriting). First non-nil answer wins;
     /// all-nil falls through to same-origin/cross-origin defaults.

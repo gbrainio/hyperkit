@@ -306,7 +306,8 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// it opens as a pushed screen, through the stack's one resolver, so
     /// another origin still goes outside and a sheet's flow loads it in
     /// place. A screen outside a stack loads it itself.
-    func windowRequested(_ url: URL) {
+    func windowRequested(_ url: URL, newWindow: Bool = false) {
+        if newWindow, openWindow?(url) == true { return }
         if let onEvent {
             onEvent(self, .navigate(url, .push, nil))
         } else {
@@ -323,6 +324,22 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         onEvent = nil
         navigationPolicy = { _ in false }
         presentFromResponse = nil
+    }
+
+    /// Opens a same-origin URL in a new window of the app's
+    /// (`ShellConfiguration.openWindow`); false when the app opens none or
+    /// the URL is not one to load here.
+    public var openWindow: ((URL) -> Bool)?
+
+    /// Whether a navigation asks for a new window: Command held, or the
+    /// middle button, as a browser reads a link click.
+    static func asksForNewWindow(_ action: WKNavigationAction) -> Bool {
+        guard action.navigationType == .linkActivated else { return false }
+        #if os(macOS)
+        return action.modifierFlags.contains(.command) || action.buttonNumber == 2
+        #else
+        return action.modifierFlags.contains(.command)
+        #endif
     }
 
     /// Native tab tap → click the real anchor. Native never routes (design doc §2).
@@ -589,6 +606,10 @@ extension ShellScreen: WKNavigationDelegate {
         guard let url = navigationAction.request.url,
               navigationAction.targetFrame?.isMainFrame != false
         else { return decisionHandler(.allow) }
+        // Command-click: the app's new window, when it opens one.
+        if Self.asksForNewWindow(navigationAction), openWindow?(url) == true {
+            return decisionHandler(.cancel)
+        }
         // No policy set (a screen used outside a ShellStack): only our own
         // origin loads, never "anything, since nobody said no".
         let allowed = navigationPolicy?(url) ?? (origin.map { url.isSameOrigin(as: $0) } ?? false)
@@ -640,7 +661,8 @@ private final class UISink: NSObject, WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-            Task { @MainActor in owner?.windowRequested(url) }
+            let newWindow = ShellScreen.asksForNewWindow(navigationAction)
+            Task { @MainActor in owner?.windowRequested(url, newWindow: newWindow) }
         }
         return nil
     }

@@ -79,6 +79,46 @@ the first screen is made there, and a web view's user agent is fixed when it is 
 One model drives one window. A second window on the same model takes the web views
 from the first.
 
+For several windows (Command-N on a Mac), give each window its own model, made in
+the window's content, and pass `start(at:)` the URL a window was opened for.
+Cookies are shared by every web view, so every window is signed in; web views are
+not. With `configuration.openWindow` set, Command-click (or a middle click) on a
+same-origin link opens that page in a new window, as a browser does:
+
+```swift
+@main
+struct MyApp: App {
+    var body: some Scene {
+        WindowGroup(for: URL.self) { $url in AppWindow(url: url) }
+    }
+}
+
+struct AppWindow: View {
+    let url: URL?
+    @Environment(\.openWindow) private var openWindow
+    @State private var stack: ShellStackModel?
+
+    var body: some View {
+        Group { if let stack { ShellStack(model: stack) } }
+            .onAppear {
+                guard stack == nil else { return }
+                var configuration = ShellConfiguration()
+                configuration.userAgentProduct = "MyAppShell"
+                configuration.openExternally = { NSWorkspace.shared.open($0) }
+                configuration.openWindow = { openWindow(value: $0) }
+                let model = ShellStackModel(origin: URL(string: "https://example.com")!,
+                                            configuration: configuration)
+                if let url { model.start(at: url) } else { model.start() }
+                stack = model
+            }
+    }
+}
+```
+
+Every window remembers its place under the same key, so a cold start opens at the
+place the last window remembered. Give a window's model its own `defaults` to keep
+them apart.
+
 A server behind HTTP Basic authentication is answered by
 `configuration.authenticate`, asked only for challenges from the origin. Nil keeps
 WebKit's default handling:

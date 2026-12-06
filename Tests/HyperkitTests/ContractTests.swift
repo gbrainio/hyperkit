@@ -1450,3 +1450,49 @@ final class AccentColorTests: XCTestCase {
         XCTAssertEqual(model.accentColor, Color.cssHex("rgb(10, 125, 85)"))
     }
 }
+
+/// Several windows: a same-origin link asked for in a new window
+/// (Command-click) goes to the app's `openWindow`, which makes a window
+/// with its own model. With no hook, nothing opens a window.
+@MainActor
+final class OpenWindowTests: XCTestCase {
+    func testANewWindowRequestGoesToTheAppsHookAndOnlyForThisOrigin() {
+        var windows: [URL] = []
+        var outside: [URL] = []
+        var configuration = ShellConfiguration()
+        configuration.externalLinks = .systemBrowser
+        configuration.openExternally = { outside.append($0) }
+        configuration.openWindow = { windows.append($0) }
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: configuration)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": hubTabs, "header": NSNull()])
+
+        model.root.windowRequested(URL(string: "https://x.test/agents/2")!, newWindow: true)
+        XCTAssertEqual(windows.map(\.path), ["/agents/2"])
+        XCTAssertTrue(model.visible.path.isEmpty, "a new window, not a push")
+
+        model.root.windowRequested(URL(string: "https://elsewhere.test/")!, newWindow: true)
+        XCTAssertEqual(windows.count, 1, "another origin never opens an app window")
+        XCTAssertEqual(outside.map(\.host), ["elsewhere.test"])
+
+        model.root.windowRequested(URL(string: "https://x.test/agents/3")!)
+        XCTAssertEqual(windows.count, 1, "target=_blank with no modifier still pushes")
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+
+    func testANewWindowsModelStartsAtTheURLItWasHanded() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.start(at: URL(string: "https://x.test/agents/2")!)
+        XCTAssertEqual(model.root.requestedURL?.path, "/agents/2")
+        let other = ShellStackModel(origin: URL(string: "https://x.test")!)
+        other.start(at: URL(string: "https://elsewhere.test/agents/2")!)
+        XCTAssertEqual(other.root.requestedURL?.absoluteString, "https://x.test")
+    }
+
+    func testWithNoHookACommandClickOpensAsAPlainOne() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertEqual(model.root.openWindow?(URL(string: "https://x.test/agents/2")!), false, "nothing opens a window until the app sets one")
+        model.root.windowRequested(URL(string: "https://x.test/agents/2")!, newWindow: true)
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+}
