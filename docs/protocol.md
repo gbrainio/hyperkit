@@ -80,10 +80,19 @@ Your own navigation, marked up:
 |---|---|---|
 | `data-shell-tabs` | the `<nav>` | this is the tab bar |
 | `data-shell-tab="<id>"` | each link | a tab, and its stable id |
-| `data-shell-icon="<name>"` | each link | the icon, by a name the app maps to a symbol |
+| `data-shell-icon="<name>"` | each link | the icon: a name from the app's map, or an SF Symbol's own name |
 | `aria-current="page"` or `aria-selected="true"` | one link | the selected tab |
 | `data-shell-root` | a tab link | the page that is the tab's root |
 | `data-shell-section`, `data-shell-section-icon`, `data-shell-place`, `data-shell-label` | a tab link | how a wide window and a phone word the tab |
+
+An icon name is looked up in the app's map first (`bubble`, `gear`, `grid`
+and the rest in `ShellIconMap`), so the names that worked before keep their
+glyph. A name the map does not know is used as the name of an SF Symbol
+(`folder`, `person.2`) when the system has one by that name. Anything else is
+drawn as a circle. The same rule applies wherever the app draws an icon the
+page named: `data-shell-section-icon` and the header's toolbar items. A build
+of 0.1.2 or earlier knows only its map and draws a circle for any other name. A
+browser ignores the attribute.
 
 Each tab is its own navigation stack. Tapping a native tab shows that tab's
 stack and loads the link's `href` the first time. The label is the link's text.
@@ -146,6 +155,28 @@ The app draws the bar. The page says what goes in it.
 
 A tap on a native toolbar button clicks the real element in the page. The
 server decides what a button does by what that element is.
+
+### The page's sidebar
+
+```html
+<aside data-shell-sidebar>
+  <a href="/threads/7">Thread 7</a>
+  <a href="/threads/8">Thread 8</a>
+</aside>
+```
+
+`data-shell-sidebar` on an element says it is the page's own sidebar, the list
+a wide window shows beside the detail. On a wide window (768px and up) a link
+to the same path as one of the sidebar's links loads in place, even when it is
+declared `push` or is deeper than the current page: picking a row switches the
+detail beside the list rather than pushing a screen. A phone is unchanged:
+there the sidebar's links push as any other link does.
+
+The element with id `facet-rail` is read the same way and always will be; it
+is the name GBrain's pages used before the attribute existed. A build of
+0.1.2 or earlier reads only that id, so on an old app a sidebar marked only with
+the attribute pushes its links on a wide window. A browser ignores the
+attribute.
 
 ### The oldest app you still serve
 
@@ -307,9 +338,11 @@ These are in the code today and are honest limits, not design:
 - A link with `data-phx-link="patch"` or `data-phx-link-state="replace"` is
   never pushed. Those are LiveView's attributes; other frameworks have no way
   to say the same thing yet except `data-shell="inline"`.
-- On a wide window, links inside an element with id `facet-rail` stay in
-  place. That id is GBrain's sidebar.
-- Icon names map to symbols in the app (`ShellIconMap`), not on the server.
+- The id `facet-rail` is still read as the page's sidebar. It is GBrain's,
+  and legacy: declare a sidebar with `data-shell-sidebar` instead.
+- The short icon names (`bubble`, `gear`) are a map in the app
+  (`ShellIconMap`). A server that wants another glyph names the SF Symbol
+  itself, which is Apple's vocabulary, not a portable one.
 - The app is Apple platforms only. There is no Android or desktop Chromium
   client.
 

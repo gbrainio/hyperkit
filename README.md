@@ -32,7 +32,7 @@ and in a browser.
 ## Install
 
 ```swift
-.package(url: "https://github.com/gbrainio/hyperkit", from: "0.1.1")
+.package(url: "https://github.com/gbrainio/hyperkit", from: "0.1.2")
 ```
 
 ## The app
@@ -125,6 +125,7 @@ as the flow's landing: the sheet closes and the screen beneath loads it.
 | Declaration | Where | Says |
 |---|---|---|
 | `data-shell-tabs`, `data-shell-tab`, `data-shell-icon` | a `<nav>` and its links | the tab bar |
+| `data-shell-icon="<name>"` | a tab link | a name from the app's map (`bubble`, `gear`), or else an SF Symbol's own name (`folder`); anything else is a circle |
 | `data-shell-root`, `data-shell-section`, `data-shell-place`, `data-shell-section-icon` | a tab link | the tab's root page, and how a wide window and a phone word it |
 | `data-shell="push \| sheet \| popover \| dismiss \| external \| root \| inline"` | a link | how the navigation is presented |
 | `data-shell-under` | a `push` link | the screen that belongs beneath a deep link |
@@ -133,6 +134,7 @@ as the flow's landing: the sheet closes and the screen beneath loads it.
 | `<meta name="shell:title">` | the page | the bar's title (falls back to `<title>`) |
 | `data-shell-chrome="header"`, `data-shell-title`, `data-shell-item`, `data-shell-label` | the page's own header | toolbar items the app draws in its place |
 | `data-shell-heading`, `data-shell-mark` | the page | the large title, and the picture beside the bar's title |
+| `data-shell-sidebar` | the page's own sidebar | on a wide window its links switch the detail in place instead of pushing (the id `facet-rail` is read the same way, as legacy) |
 | `X-Shell-Minimum-Build` | response header | the oldest app build the server still serves |
 
 In a phone-width window (under 768px) the app adds a `shell-native` class to `<html>`
