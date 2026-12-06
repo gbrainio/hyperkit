@@ -32,7 +32,7 @@ and in a browser.
 ## Install
 
 ```swift
-.package(url: "https://github.com/gbrainio/hyperkit", from: "0.1.1")
+.package(url: "https://github.com/gbrainio/hyperkit", from: "0.1.2")
 ```
 
 ## The app
