@@ -1544,7 +1544,7 @@ final class WarmPresentationTests: XCTestCase {
         XCTAssertEqual(model.visible.path.count, 1)
     }
 
-    func testAWarmScreenThatWentElsewhereIsBroughtBackWhenItCloses() {
+    func testAWarmScreenThatWentElsewhereIsBroughtBackWhenItCloses() async {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)
         model.root.receive(state("https://x.test/agents/1", warm: [("https://x.test/agents", "popover")]))
         let ready = model.warm[0].screen
@@ -1552,7 +1552,21 @@ final class WarmPresentationTests: XCTestCase {
         ready.receive(["kind": "state", "url": "https://x.test/agents/archive", "values": ["present": "popover"], "tabs": [], "header": NSNull()])
         ready.load(URL(string: "https://x.test/agents/archive")!)
         model.popover = nil
-        XCTAssertEqual(ready.requestedURL?.path, "/agents", "loaded back at its own URL, ready again")
+        XCTAssertEqual(ready.requestedURL?.path, "/agents/archive", "untouched while it closes: it would redraw as it shrank")
+        let restored = await eventually { ready.requestedURL?.path == "/agents" }
+        XCTAssertTrue(restored, "loaded back at its own URL once it has gone, ready again")
+    }
+
+    func testAWarmScreenOpenedAgainBeforeItsRestoreIsRestoredThen() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(state("https://x.test/agents/1", warm: [("https://x.test/agents", "popover")]))
+        let ready = model.warm[0].screen
+        model.present(URL(string: "https://x.test/agents")!, as: .popover)
+        ready.load(URL(string: "https://x.test/agents/archive")!)
+        model.popover = nil
+        model.present(URL(string: "https://x.test/agents")!, as: .popover)
+        XCTAssertTrue(model.popover === ready)
+        XCTAssertEqual(ready.requestedURL?.path, "/agents")
     }
 
     func testWarmScreensAreCappedAndDroppedWhenNoPageAsks() {

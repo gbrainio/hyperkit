@@ -127,21 +127,42 @@ public final class ShellStackModel: ObservableObject {
         guard let entry = warm.first(where: { $0.url == url && $0.present == present }),
               entry.screen !== sheet, entry.screen !== popover
         else { return nil }
+        // Opened again before its restore came round: restore it now.
+        if warmRestoring.contains(ObjectIdentifier(entry.screen)) { restoreWarm(entry.screen) }
         return entry.screen
     }
 
     /// A warm screen closed: kept ready for next time, back at its URL if
     /// it went elsewhere while shown; stopped if no page asks for it now.
+    /// Restored after the dismissal has finished, off screen: done at
+    /// once, the switcher went back to its own page while it was still
+    /// shrinking away, and redrew as it went.
     private func warmReturned(_ screen: ShellScreen) {
-        guard let entry = warm.first(where: { $0.screen === screen }) else {
-            return
+        reconcileWarm()
+        guard warm.contains(where: { $0.screen === screen }) else { return }
+        let id = ObjectIdentifier(screen)
+        warmRestoring.insert(id)
+        Task { @MainActor [weak self, weak screen] in
+            try? await Task.sleep(for: Self.warmRestoreDelay)
+            guard let self, let screen, self.warmRestoring.contains(id), self.isIdleWarm(screen) else { return }
+            self.restoreWarm(screen)
         }
-        let at = screen.state.flatMap { URL(string: $0.url) } ?? screen.requestedURL
-        if at != entry.url { screen.load(entry.url) }
+    }
+
+    /// How long a presentation takes to go away, after which a warm screen
+    /// that closed is restored.
+    static var warmRestoreDelay: Duration = .milliseconds(600)
+    private var warmRestoring: Set<ObjectIdentifier> = []
+
+    /// Back at its own URL if it went elsewhere while shown, and attached
+    /// off screen again so it keeps painting.
+    private func restoreWarm(_ screen: ShellScreen) {
+        warmRestoring.remove(ObjectIdentifier(screen))
+        guard let entry = warm.first(where: { $0.screen === screen }) else { return }
+        if !Self.sameAddress(screen.address, entry.url) { screen.load(entry.url) }
         #if os(iOS)
         screen.warmAttach()
         #endif
-        reconcileWarm()
     }
     /// The screen the sheet was presented over: where its flow lands.
     /// A sheet over a pushed chat (its settings) lands on that chat, not

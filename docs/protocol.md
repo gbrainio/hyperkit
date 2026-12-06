@@ -194,7 +194,9 @@ shown). Tapping the link shows that screen at once instead of loading one.
 - At most two are kept, the top screen's first.
 - When no page on the stack asks for it any more, it is let go.
 - After it closes it is kept ready for next time, loaded back at its own URL
-  if the person went elsewhere inside it.
+  if the person went elsewhere inside it. That happens once it has finished
+  going away, off screen, so it does not redraw as it closes; opened again
+  before then, it goes back at once.
 - Until it is shown it is not the top screen: the bar, the theme colour and
   the tabs never read it, and a link or redirect inside it never opens a
   browser or a presentation.
