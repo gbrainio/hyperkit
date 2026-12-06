@@ -143,6 +143,14 @@ to a file (`download`), another window (`target`), another origin or a `#hash`
 never does. Say `data-shell="inline"` on a deeper link that should load in
 place.
 
+**A new window.** A same-origin link with `target="_blank"` (or any target
+that names a new window), and a same-origin `window.open`, open as a new
+screen pushed over this one, as a browser opens a new tab over the page you
+were on. Inside a sheet's flow it loads in the sheet, as a pushed link does
+there. Another origin goes outside, as every cross-origin link does. A build
+of 0.1.2 or earlier loaded it over the current screen instead. A browser opens
+a new tab, as always.
+
 ### The page's header
 
 The app draws the bar. The page says what goes in it.

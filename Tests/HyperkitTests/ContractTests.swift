@@ -1261,3 +1261,32 @@ final class BottomInsetTests: XCTestCase {
         XCTAssertEqual(model.root.chromeInset, 0, "a wide window draws no bar")
     }
 }
+
+/// A same-origin link that asks for a new window (`target="_blank"`) is
+/// pushed as a new screen; another origin still goes outside.
+@MainActor
+final class NewWindowLinkTests: XCTestCase {
+    func testASameOriginBlankTargetIsPushedAndAnotherOriginGoesOutside() {
+        var opened: [URL] = []
+        var configuration = ShellConfiguration()
+        configuration.externalLinks = .systemBrowser
+        configuration.openExternally = { opened.append($0) }
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: configuration)
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+
+        model.root.windowRequested(URL(string: "https://x.test/docs/7")!)
+        XCTAssertEqual(model.visible.path.count, 1, "pushed, not loaded over the screen")
+        XCTAssertEqual(model.visible.path.last?.requestedURL?.path, "/docs/7")
+        XCTAssertNil(model.root.requestedURL.flatMap { $0.path == "/docs/7" ? $0 : nil }, "the screen beneath keeps its page")
+
+        model.root.windowRequested(URL(string: "https://elsewhere.test/")!)
+        XCTAssertEqual(opened.map(\.host), ["elsewhere.test"])
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+
+    func testTheBridgeLeavesATargetedLinkToWebKit() {
+        // `deeper()` never claims a link that names a window, so WebKit
+        // asks the UI delegate, which is where the push is made.
+        XCTAssertTrue(ShellBridge.source(queries: [:]).contains(#"a.hasAttribute("target")"#))
+    }
+}

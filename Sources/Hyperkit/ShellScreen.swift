@@ -283,6 +283,18 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     }
     #endif
 
+    /// The page asked for a new window (`target="_blank"`, `window.open`):
+    /// it opens as a pushed screen, through the stack's one resolver, so
+    /// another origin still goes outside and a sheet's flow loads it in
+    /// place. A screen outside a stack loads it itself.
+    func windowRequested(_ url: URL) {
+        if let onEvent {
+            onEvent(self, .navigate(url, .push, nil))
+        } else {
+            load(url)
+        }
+    }
+
     /// Native tab tap → click the real anchor. Native never routes (design doc §2).
     public func activate(tab id: String) {
         webView.evaluateJavaScript("window.__lvShellActivate(\(jsString(id)))")
@@ -580,9 +592,8 @@ extension ShellScreen: WKNavigationDelegate {
 
 /// WKWebView silently IGNORES target="_blank" unless a UI delegate handles
 /// the popup request (caught via the dev mailbox's injected target=_blank
-/// claim links dead-tapping on the phone). Shells have no window-spawning:
-/// popups degrade to a same-view navigation, routed through the same
-/// policy as everything else via navigationPolicy on the subsequent load.
+/// claim links dead-tapping on the phone). A page that asks for a new
+/// window gets a new screen: `windowRequested`.
 private final class UISink: NSObject, WKUIDelegate {
     weak var owner: ShellScreen?
 
@@ -593,7 +604,7 @@ private final class UISink: NSObject, WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-            Task { @MainActor in owner?.load(url) }
+            Task { @MainActor in owner?.windowRequested(url) }
         }
         return nil
     }
