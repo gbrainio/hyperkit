@@ -277,6 +277,12 @@ If you sign in natively (Sign in with Apple, a system web auth session), end by
 loading a URL in the web view that sets the session cookie. Hyperkit has no
 opinion on what that URL is.
 
+A server behind HTTP Basic or Digest authentication (a staging site) gets an
+answer only if the app sets `configuration.authenticate`, which is asked for
+challenges from the app's own origin and nothing else. With none set, and in
+a build of 0.1.2 or earlier, WebKit's default handling stands: with no stored
+credential the page shows the server's 401. A browser shows its own prompt.
+
 A person with more than one account (switching is a link into the other
 account's pages) says whose pages these are:
 

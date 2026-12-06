@@ -948,6 +948,7 @@ public final class ShellStackModel: ObservableObject {
         // The screen is held weakly: this closure lives on the screen, and
         // holding it here kept every screen alive, with its web view and
         // the page's connection, after the stack let it go.
+        screen.authenticate = configuration.authenticate
         screen.presentFromResponse = { [weak self, weak screen] present, url in
             guard let self, let screen else { return false }
             return self.presentFromResponse(screen, present, url)

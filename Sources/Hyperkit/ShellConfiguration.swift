@@ -81,6 +81,13 @@ public struct ShellConfiguration {
     /// cannot work. Zero is a build that says nothing (a local Debug run).
     public var build: Int = 0
 
+    /// How the app answers an HTTP authentication challenge (Basic or
+    /// Digest, a staging site behind a password) from its own origin: with
+    /// a credential it keeps (`URLCredentialStorage`) or one it asked the
+    /// person for. Nil, the default, is WebKit's default handling, as
+    /// before. Challenges from any other host never reach it.
+    public var authenticate: (@MainActor (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?))?
+
     /// Where the update card sends a person: TestFlight for a staging app,
     /// the store for the shipped one. Nil shows the card with no button.
     public var updateURL: URL?

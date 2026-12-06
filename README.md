@@ -79,6 +79,20 @@ the first screen is made there, and a web view's user agent is fixed when it is 
 One model drives one window. A second window on the same model takes the web views
 from the first.
 
+A server behind HTTP Basic authentication is answered by
+`configuration.authenticate`, asked only for challenges from the origin. Nil keeps
+WebKit's default handling:
+
+```swift
+configuration.authenticate = { challenge in
+    if let saved = URLCredentialStorage.shared.defaultCredential(for: challenge.protectionSpace),
+       challenge.previousFailureCount == 0 {
+        return (.useCredential, saved)
+    }
+    return (.performDefaultHandling, nil) // or ask the person, then store it
+}
+```
+
 `stop()` is the mirror of `start()`: the network monitor stops, every screen stops
 loading and lets go of its connection, and any sheet or popover closes. A stopped
 model is done. To point the app at another origin, stop the model and make a new

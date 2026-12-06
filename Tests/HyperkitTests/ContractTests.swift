@@ -1382,3 +1382,46 @@ final class StopTests: XCTestCase {
         XCTAssertEqual(model.root.requestedURL?.path, nil, "a stopped model does not start again")
     }
 }
+
+/// An HTTP authentication challenge from the origin goes to the app's
+/// hook when it sets one; with none, and for any other host or method,
+/// WebKit's default handling stands, as before.
+@MainActor
+final class AuthenticationChallengeTests: XCTestCase {
+    final class Sender: NSObject, URLAuthenticationChallengeSender {
+        func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+        func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+        func cancel(_ challenge: URLAuthenticationChallenge) {}
+    }
+
+    private func challenge(host: String = "x.test", port: Int = 443, method: String = NSURLAuthenticationMethodHTTPBasic) -> URLAuthenticationChallenge {
+        let space = URLProtectionSpace(host: host, port: port, protocol: "https", realm: "staging", authenticationMethod: method)
+        return URLAuthenticationChallenge(protectionSpace: space, proposedCredential: nil, previousFailureCount: 0,
+                                          failureResponse: nil, error: nil, sender: Sender())
+    }
+
+    func testWithNoHookTheDefaultHandlingStands() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let (disposition, credential) = await model.root.answer(challenge())
+        XCTAssertEqual(disposition, .performDefaultHandling)
+        XCTAssertNil(credential)
+    }
+
+    func testTheHookAnswersTheOriginsBasicChallengeOnly() async {
+        var configuration = ShellConfiguration()
+        configuration.authenticate = { _ in (.useCredential, URLCredential(user: "a", password: "b", persistence: .forSession)) }
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: configuration)
+        let ours = await model.root.answer(challenge())
+        XCTAssertEqual(ours.0, .useCredential)
+        XCTAssertEqual(ours.1?.user, "a")
+        let elsewhere = await model.root.answer(challenge(host: "evil.test"))
+        XCTAssertEqual(elsewhere.0, .performDefaultHandling, "another host never sees the app's credential")
+        let otherPort = await model.root.answer(challenge(port: 8443))
+        XCTAssertEqual(otherPort.0, .performDefaultHandling)
+        let trust = await model.root.answer(challenge(method: NSURLAuthenticationMethodServerTrust))
+        XCTAssertEqual(trust.0, .performDefaultHandling, "server trust is WebKit's")
+        model.present(URL(string: "https://x.test/settings")!, as: .sheet)
+        let sheet = await model.sheet!.answer(challenge())
+        XCTAssertEqual(sheet.0, .useCredential, "every screen the stack makes carries the hook")
+    }
+}

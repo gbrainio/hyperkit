@@ -131,6 +131,25 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// window before it became a sheet.
     public var presentFromResponse: ((ShellPresentation, URL) -> Bool)?
 
+    /// The app's answer to an HTTP authentication challenge from this
+    /// screen's origin (`ShellConfiguration.authenticate`). Nil is
+    /// WebKit's default handling.
+    public var authenticate: (@MainActor (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?))?
+
+    /// Asks `authenticate` only for HTTP Basic or Digest on this screen's
+    /// own origin (scheme, host and port); anything else, and everything
+    /// when no hook is set, is WebKit's default handling.
+    func answer(_ challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        guard let authenticate, let origin,
+              [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest].contains(space.authenticationMethod),
+              let scheme = origin.scheme?.lowercased(), space.protocol?.lowercased() == scheme,
+              space.host.lowercased() == origin.host?.lowercased(),
+              space.port == (origin.port ?? (scheme == "https" ? 443 : 80))
+        else { return (.performDefaultHandling, nil) }
+        return await authenticate(challenge)
+    }
+
     private let uiSink = UISink()
 
     /// The origin this screen trusts bridge messages from (S1: the script-
@@ -519,6 +538,12 @@ extension ShellScreen: WKNavigationDelegate {
         // A new document's page is not mid-round-trip; the old one's
         // events do not carry over.
         pageLoading = false
+    }
+
+    public func webView(
+        _ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await answer(challenge)
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
