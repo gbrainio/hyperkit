@@ -279,6 +279,26 @@ final class SheetCompletionTests: XCTestCase {
         XCTAssertNil(model.sheet)
     }
 
+    /// A landing that declares `push` is pushed over the screen beneath,
+    /// which keeps its page; a landing that declares nothing still loads
+    /// in place (old servers depend on it, the test above).
+    func testALandingThatDeclaresPushIsPushedOverTheScreenBeneath() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.present(URL(string: "https://x.test/agents/new")!, as: .sheet)
+        let sheet = model.sheet!
+        sheet.receive(["kind": "state", "url": "https://x.test/agents/new", "values": ["present": "sheet"], "tabs": [], "header": NSNull()])
+        sheet.receive(["kind": "state", "url": "https://x.test/agents/9", "values": ["present": "push"], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertTrue(model.sheetConcealed, "the landing stays behind the wash while it loads")
+        let pushed = await eventually { model.visible.path.last?.requestedURL?.path == "/agents/9" }
+        XCTAssertTrue(pushed)
+        XCTAssertEqual(model.root.state?.url, "https://x.test/agents", "the screen beneath keeps its page; ‹ goes back to it")
+        XCTAssertNotNil(model.sheet, "the sheet waits for the landing to report")
+        model.visible.path.last!.receive(["kind": "state", "url": "https://x.test/agents/9", "values": ["present": "push"], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertNil(model.sheet)
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+
     /// How a page opens is the link's word, never the page's: a document
     /// that declares sheet, loaded in an ordinary screen (Browse all in the
     /// Mac rail opens the store in place), stays where it was loaded.

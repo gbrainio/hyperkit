@@ -1040,10 +1040,30 @@ public final class ShellStackModel: ObservableObject {
                     // that screen reports its document; dismissing first
                     // showed the stale page beneath, then a blank, while it
                     // fetched.
-                    self.landingPresenter = presenter
-                    Task { @MainActor in
-                        await settle()
-                        presenter.load(url)
+                    // A landing that declares `push` is pushed over the
+                    // screen beneath, not loaded in its place, so ‹ goes
+                    // back to the page the flow was opened from.
+                    if state.present == ShellPresentation.push.rawValue,
+                       let i = self.lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
+                        let laneID = self.lanes[i].id
+                        let landing = self.makeScreen()
+                        self.landingPresenter = landing
+                        Task { @MainActor in
+                            await settle()
+                            landing.load(url)
+                            #if os(iOS)
+                            landing.warmAttach()
+                            #endif
+                            guard let j = self.laneIndex(laneID) else { return }
+                            (self.lanes[j].path.last ?? self.lanes[j].root).setSuspended(true)
+                            self.lanes[j].path.append(landing)
+                        }
+                    } else {
+                        self.landingPresenter = presenter
+                        Task { @MainActor in
+                            await settle()
+                            presenter.load(url)
+                        }
                     }
                 } else if s === self.landingPresenter {
                     self.landingPresenter = nil

@@ -137,6 +137,16 @@ from.
 Every page of a flow shown in a sheet declares `sheet`. A page that does not is
 taken as the flow's landing: the sheet closes and the screen beneath loads it.
 
+A landing that declares `push` (`<meta name="shell:present" content="push">`,
+or `data-shell-present="push"` for a page reached without an HTTP response)
+is pushed over the screen beneath instead, which keeps its page, so back from
+the new record goes to the list the flow was opened from. The landing is read
+the way every page of the flow is, from the page's own declaration. A link
+inside the sheet cannot say it, because `data-shell="push"` there already means
+the flow's next page, and an `X-Shell-Present` header on the landing's response
+is not read for it. A build of 0.1.2 or earlier loads a `push` landing in
+place, as it loads every landing. A browser ignores the declaration.
+
 **Links with no word.** On a phone, a same-origin link that goes deeper than
 the current path (`/threads` to `/threads/7`) pushes without being told. A link
 to a file (`download`), another window (`target`), another origin or a `#hash`
