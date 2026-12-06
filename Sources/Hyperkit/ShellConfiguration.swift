@@ -41,6 +41,12 @@ public struct ShellConfiguration {
     /// the macOS build). Default set by the app (UIApplication.shared.open).
     public var openExternally: (URL) -> Void = { _ in }
 
+    /// How a same-origin link asked for in a new window (Command-click, a
+    /// middle click) opens one: the app makes a window with its own
+    /// `ShellStackModel` at that URL. Nil, the default, opens no window:
+    /// the link opens as it would with no modifier.
+    public var openWindow: ((URL) -> Void)?
+
     /// Ordered interceptor chain — the app's programmatic override point
     /// (auth flows, deep-link rewriting). First non-nil answer wins;
     /// all-nil falls through to same-origin/cross-origin defaults.
@@ -80,6 +86,13 @@ public struct ShellConfiguration {
     /// Below that line a screen shows the update card instead of a page it
     /// cannot work. Zero is a build that says nothing (a local Debug run).
     public var build: Int = 0
+
+    /// How the app answers an HTTP authentication challenge (Basic or
+    /// Digest, a staging site behind a password) from its own origin: with
+    /// a credential it keeps (`URLCredentialStorage`) or one it asked the
+    /// person for. Nil, the default, is WebKit's default handling, as
+    /// before. Challenges from any other host never reach it.
+    public var authenticate: (@MainActor (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?))?
 
     /// Where the update card sends a person: TestFlight for a staging app,
     /// the store for the shipped one. Nil shows the card with no button.
@@ -201,6 +214,17 @@ public struct ShellQuery: Codable, Equatable {
         // A page's own markup first: a live navigation replaces the
         // body but never <head>, so a meta there speaks only for the
         // document as served (the bridge drops it on a live redirect).
+        // The page's accent (CSS accent-color on the root element), the
+        // web's own word for the colour of its controls: the native
+        // chrome's tint. `auto` is no colour and reads as nothing.
+        "accentColor": ShellQuery([
+            .init("html", computedStyle: "accent-color", kind: "color"),
+        ]),
+        // Whose pages these are: an account switch parks one account's
+        // tabs and brings back the other's.
+        "account": ShellQuery([
+            .init(#"meta[name="shell:account"]"#, attribute: "content"),
+        ]),
         "present": ShellQuery([
             .init("[data-shell-present]", attribute: "data-shell-present"),
             .init(#"meta[name="shell:present"]"#, attribute: "content"),

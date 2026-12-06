@@ -55,13 +55,17 @@ The app marks the document so CSS can tell where it is:
 | `shell-toolbar` class | every window the app opens | hide web chrome the native toolbar replaces |
 | `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width | hide your web header and tab bar |
 | `shell-drawer` class | a phone screen whose list is shown as a drawer | lay the list out for the drawer |
-| `--shell-inset-bottom` | set to the height the tab bar covers | pad the bottom of the page |
+| `--shell-inset-bottom` | set to the height the tab bar covers, and to `0px` when no bar covers the screen (a page that declares no tabs, a sheet or popover, a wide window, the keyboard up) | pad the bottom of the page |
 
 ```css
 .shell-native .site-header,
 .shell-native nav[data-shell-tabs] { display: none; }
 body { padding-bottom: var(--shell-inset-bottom, 0px); }
 ```
+
+A build of 0.1.2 or earlier kept the last bar's height after the bar went
+away, on a page with no tabs and in a sheet. A browser never sets the
+variable, so the fallback in `var()` applies there.
 
 ## 3. Declarations
 
@@ -84,6 +88,7 @@ Your own navigation, marked up:
 | `aria-current="page"` or `aria-selected="true"` | one link | the selected tab |
 | `data-shell-root` | a tab link | the page that is the tab's root |
 | `data-shell-section`, `data-shell-section-icon`, `data-shell-place`, `data-shell-label` | a tab link | how a wide window and a phone word the tab |
+| `data-shell-account` | a tab link | this tab is the person, not a section: a wide window draws it apart, at the toolbar's trailing edge, worded by its `data-shell-label` |
 
 An icon name is looked up in the app's map first (`bubble`, `gear`, `grid`
 and the rest in `ShellIconMap`), so the names that worked before keep their
@@ -133,11 +138,35 @@ from.
 Every page of a flow shown in a sheet declares `sheet`. A page that does not is
 taken as the flow's landing: the sheet closes and the screen beneath loads it.
 
+A landing that declares `push` (`<meta name="shell:present" content="push">`,
+or `data-shell-present="push"` for a page reached without an HTTP response)
+is pushed over the screen beneath instead, which keeps its page, so back from
+the new record goes to the list the flow was opened from. The landing is read
+the way every page of the flow is, from the page's own declaration. A link
+inside the sheet cannot say it, because `data-shell="push"` there already means
+the flow's next page, and an `X-Shell-Present` header on the landing's response
+is not read for it. A build of 0.1.2 or earlier loads a `push` landing in
+place, as it loads every landing. A browser ignores the declaration.
+
 **Links with no word.** On a phone, a same-origin link that goes deeper than
 the current path (`/threads` to `/threads/7`) pushes without being told. A link
 to a file (`download`), another window (`target`), another origin or a `#hash`
 never does. Say `data-shell="inline"` on a deeper link that should load in
 place.
+
+**A new window.** A same-origin link with `target="_blank"` (or any target
+that names a new window), and a same-origin `window.open`, open as a new
+screen pushed over this one, as a browser opens a new tab over the page you
+were on. Inside a sheet's flow it loads in the sheet, as a pushed link does
+there. Another origin goes outside, as every cross-origin link does. A build
+of 0.1.2 or earlier loaded it over the current screen instead. A browser opens
+a new tab, as always.
+
+A same-origin link clicked with Command held (or the middle button) opens in a
+new window of the app, when the app opens windows
+(`configuration.openWindow`). That is the web's own convention, so there is
+no attribute for it. With no such hook, and in a build of 0.1.2 or earlier,
+it opens as a plain click would. A browser opens a new tab or window.
 
 ### The page's header
 
@@ -149,12 +178,70 @@ The app draws the bar. The page says what goes in it.
 | `data-shell-heading` | the page's large heading. The bar's title stays blank while it is on screen and fills in as it scrolls away. |
 | `data-shell-mark` | a picture beside the bar's title |
 | `data-shell-chrome="header"` | your own header, which the app hides once its bar is drawn |
-| `data-shell-title` | inside that header: the title element |
+| `data-shell-title` | inside that header: the title element. Its text is the bar's title. A value on the header element itself (`<header data-shell-chrome="header" data-shell-title="Harbor">`) wins over it. |
+| `data-shell-subtitle` | inside that header: the line under the title, drawn under it on a phone |
 | `data-shell-item="<role>"`, `data-shell-label` | inside that header: a control the app draws as a toolbar button. A tap clicks your control. |
 | `data-shell-chrome="<part>"` | any other web chrome the app replaces (`masthead`, `sidebar-toggle`) |
 
 A tap on a native toolbar button clicks the real element in the page. The
 server decides what a button does by what that element is.
+
+### Where the title leads
+
+The bar's title can lead somewhere, two ways.
+
+A title that is a link, or holds one, makes the bar's title a button. A tap
+clicks your link, so the link's own `data-shell` says how it opens:
+
+```html
+<header data-shell-chrome="header">
+  <a href="/agents" data-shell="sheet" data-shell-title>Ada</a>
+</header>
+```
+
+A `<nav data-shell-menu>` anywhere in the page makes the bar's title open a
+native pull-down menu built from it. The menu is read with every state the
+page reports, so it is in memory before the tap and opens with no load, and
+it follows the page as LiveView patches the nav.
+
+```html
+<nav data-shell-menu>
+  <a href="/agents/new" data-shell="sheet" data-shell-icon="plus">New agent</a>
+  <div role="group" aria-label="Agents">
+    <a href="/agents/1" data-shell="inline" aria-current="page">
+      <span data-shell-title>Ada</span> <span data-shell-subtitle>Working</span>
+    </a>
+    <a href="/agents/2" data-shell="inline">
+      <span data-shell-title>Grace</span> <span data-shell-subtitle>Idle</span>
+    </a>
+  </div>
+</nav>
+```
+
+| In the nav | Says |
+|---|---|
+| `a[href]` | an item. Its words are its text, or its `data-shell-title` element's, or `data-shell-label`. |
+| `role="group"` with `aria-label` | a section of the menu, headed by the label. Links outside any group come first. |
+| `data-shell-subtitle` inside a link | the item's second line |
+| `data-shell-icon` on a link | the item's icon, by the same rule as a tab's |
+| `aria-current` on a link (any value but `false`) | the page in view, drawn with a checkmark |
+
+Choosing an item clicks your link. `data-shell="inline"` replaces the
+current screen's page in place, so the stack does not grow: back from it
+still goes to the screen beneath, not through every item visited. With the
+menu and a title link both present, the menu wins.
+
+A browser shows the nav as the links it is. A build of 0.1.2 or earlier draws
+the title as words and ignores the nav, which stays whatever the page makes
+it; give the same links a place in the page (a sidebar, a list) so an old app
+can reach them.
+
+A build of 0.1.2 or earlier reads the title only from a value on the header
+element, and the title and line only from the legacy `data-scope-name` and
+`data-scope-sub` elements. A header that marks its title and line only with
+`data-shell-title` and `data-shell-subtitle` elements has an empty title and
+no line in such an app's bar on a phone; say the title as a value on the
+header too if old builds matter. A browser ignores all of these.
 
 ### The page's sidebar
 
@@ -178,6 +265,21 @@ is the name GBrain's pages used before the attribute existed. A build of
 the attribute pushes its links on a wide window. A browser ignores the
 attribute.
 
+### The chrome's colour
+
+The native chrome (the tab bar's lit tab, toolbar buttons, a menu's
+checkmark) is tinted with the page's CSS `accent-color`, read as computed on
+the root element, so it follows the page's own light and dark rules:
+
+```css
+:root { accent-color: #0a7d55; }
+@media (prefers-color-scheme: dark) { :root { accent-color: #4cc38a; } }
+```
+
+There is no attribute: a browser already tints its own form controls with
+`accent-color`. A page that sets none, or says `auto`, leaves the app's own
+accent colour. A build of 0.1.2 or earlier ignores it and keeps the app's.
+
 ### The oldest app you still serve
 
 ```
@@ -195,6 +297,25 @@ changes. Sign-in pages are web pages.
 If you sign in natively (Sign in with Apple, a system web auth session), end by
 loading a URL in the web view that sets the session cookie. Hyperkit has no
 opinion on what that URL is.
+
+A server behind HTTP Basic or Digest authentication (a staging site) gets an
+answer only if the app sets `configuration.authenticate`, which is asked for
+challenges from the app's own origin and nothing else. With none set, and in
+a build of 0.1.2 or earlier, WebKit's default handling stands: with no stored
+credential the page shows the server's 401. A browser shows its own prompt.
+
+A person with more than one account (switching is a link into the other
+account's pages) says whose pages these are:
+
+```html
+<meta name="shell:account" content="team-7">
+```
+
+The value is opaque. When a document says a different account from the last
+one, the app parks the tabs of the account left, whole, and brings back the
+ones of the account switched to. With no meta, the app falls back to the
+legacy rule (section 8). A build of 0.1.2 or earlier reads only that rule. A
+browser ignores the meta.
 
 ## 5. Pages that change without a page load
 
@@ -338,6 +459,15 @@ These are in the code today and are honest limits, not design:
 - A link with `data-phx-link="patch"` or `data-phx-link-state="replace"` is
   never pushed. Those are LiveView's attributes; other frameworks have no way
   to say the same thing yet except `data-shell="inline"`.
+- The header's title and line are still read from elements marked
+  `data-scope-name` and `data-scope-sub`, GBrain's names. They are legacy:
+  mark them with `data-shell-title` and `data-shell-subtitle` instead.
+- A tab with the id `account` is still taken as the person, as
+  `data-shell-account` says; `data-shell-account="false"` opts out. A build
+  of 0.1.2 or earlier reads only the id.
+- With no `<meta name="shell:account">`, the account a page belongs to is
+  read from a `/users/<number>` segment in the first tab's href or the page's
+  URL. That is GBrain's URL shape, and legacy.
 - The id `facet-rail` is still read as the page's sidebar. It is GBrain's,
   and legacy: declare a sidebar with `data-shell-sidebar` instead.
 - The short icon names (`bubble`, `gear`) are a map in the app

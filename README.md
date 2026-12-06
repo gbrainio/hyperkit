@@ -79,6 +79,65 @@ the first screen is made there, and a web view's user agent is fixed when it is 
 One model drives one window. A second window on the same model takes the web views
 from the first.
 
+For several windows (Command-N on a Mac), give each window its own model, made in
+the window's content, and pass `start(at:)` the URL a window was opened for.
+Cookies are shared by every web view, so every window is signed in; web views are
+not. With `configuration.openWindow` set, Command-click (or a middle click) on a
+same-origin link opens that page in a new window, as a browser does:
+
+```swift
+@main
+struct MyApp: App {
+    var body: some Scene {
+        WindowGroup(for: URL.self) { $url in AppWindow(url: url) }
+    }
+}
+
+struct AppWindow: View {
+    let url: URL?
+    @Environment(\.openWindow) private var openWindow
+    @State private var stack: ShellStackModel?
+
+    var body: some View {
+        Group { if let stack { ShellStack(model: stack) } }
+            .onAppear {
+                guard stack == nil else { return }
+                var configuration = ShellConfiguration()
+                configuration.userAgentProduct = "MyAppShell"
+                configuration.openExternally = { NSWorkspace.shared.open($0) }
+                configuration.openWindow = { openWindow(value: $0) }
+                let model = ShellStackModel(origin: URL(string: "https://example.com")!,
+                                            configuration: configuration)
+                if let url { model.start(at: url) } else { model.start() }
+                stack = model
+            }
+    }
+}
+```
+
+Every window remembers its place under the same key, so a cold start opens at the
+place the last window remembered. Give a window's model its own `defaults` to keep
+them apart.
+
+A server behind HTTP Basic authentication is answered by
+`configuration.authenticate`, asked only for challenges from the origin. Nil keeps
+WebKit's default handling:
+
+```swift
+configuration.authenticate = { challenge in
+    if let saved = URLCredentialStorage.shared.defaultCredential(for: challenge.protectionSpace),
+       challenge.previousFailureCount == 0 {
+        return (.useCredential, saved)
+    }
+    return (.performDefaultHandling, nil) // or ask the person, then store it
+}
+```
+
+`stop()` is the mirror of `start()`: the network monitor stops, every screen stops
+loading and lets go of its connection, and any sheet or popover closes. A stopped
+model is done. To point the app at another origin, stop the model and make a new
+one for that origin; the shared cookie store is kept.
+
 ## The server
 
 Every declaration is an attribute, a meta tag or a response header that a browser
@@ -119,6 +178,7 @@ Link beats header beats meta.
 
 Every page of a flow shown in a sheet declares `sheet`. A page that does not is taken
 as the flow's landing: the sheet closes and the screen beneath loads it.
+A landing that declares `push` is pushed over the screen beneath instead.
 
 ### Vocabulary
 
@@ -127,19 +187,25 @@ as the flow's landing: the sheet closes and the screen beneath loads it.
 | `data-shell-tabs`, `data-shell-tab`, `data-shell-icon` | a `<nav>` and its links | the tab bar |
 | `data-shell-icon="<name>"` | a tab link | a name from the app's map (`bubble`, `gear`), or else an SF Symbol's own name (`folder`); anything else is a circle |
 | `data-shell-root`, `data-shell-section`, `data-shell-place`, `data-shell-section-icon` | a tab link | the tab's root page, and how a wide window and a phone word it |
+| `data-shell-account` | a tab link | the tab is the person, drawn apart from the sections |
+| `<meta name="shell:account">` | the page | whose pages these are, so an account switch keeps each account's tabs |
 | `data-shell="push \| sheet \| popover \| dismiss \| external \| root \| inline"` | a link | how the navigation is presented |
 | `data-shell-under` | a `push` link | the screen that belongs beneath a deep link |
 | `X-Shell-Present` | response header | presentation, decided before the page renders |
 | `data-shell-present`, `<meta name="shell:present">` | the page | presentation, for navigation with no HTTP response |
 | `<meta name="shell:title">` | the page | the bar's title (falls back to `<title>`) |
-| `data-shell-chrome="header"`, `data-shell-title`, `data-shell-item`, `data-shell-label` | the page's own header | toolbar items the app draws in its place |
+| `data-shell-chrome="header"`, `data-shell-title`, `data-shell-subtitle`, `data-shell-item`, `data-shell-label` | the page's own header | toolbar items the app draws in its place |
+| `data-shell-menu` | a `<nav>` of links (optionally `role="group"` sections) | a native menu under the bar's title; a title that is a link is a button that clicks it |
 | `data-shell-heading`, `data-shell-mark` | the page | the large title, and the picture beside the bar's title |
 | `data-shell-sidebar` | the page's own sidebar | on a wide window its links switch the detail in place instead of pushing (the id `facet-rail` is read the same way, as legacy) |
 | `X-Shell-Minimum-Build` | response header | the oldest app build the server still serves |
 
+The native chrome is tinted with the page's CSS `accent-color` on `:root`, when it
+sets one.
+
 In a phone-width window (under 768px) the app adds a `shell-native` class to `<html>`
 as each document starts, and sets `--shell-inset-bottom` to the height the tab bar
-covers. Every window the app opens gets `shell-toolbar`. Hide your web chrome under
+covers (`0px` where no bar covers the screen, as in a sheet). Every window the app opens gets `shell-toolbar`. Hide your web chrome under
 those classes. A wide window keeps the page's own masthead and rails.
 
 A screen that is covered or in a hidden tab is disconnected from LiveView and

@@ -131,6 +131,25 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// window before it became a sheet.
     public var presentFromResponse: ((ShellPresentation, URL) -> Bool)?
 
+    /// The app's answer to an HTTP authentication challenge from this
+    /// screen's origin (`ShellConfiguration.authenticate`). Nil is
+    /// WebKit's default handling.
+    public var authenticate: (@MainActor (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?))?
+
+    /// Asks `authenticate` only for HTTP Basic or Digest on this screen's
+    /// own origin (scheme, host and port); anything else, and everything
+    /// when no hook is set, is WebKit's default handling.
+    func answer(_ challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        guard let authenticate, let origin,
+              [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest].contains(space.authenticationMethod),
+              let scheme = origin.scheme?.lowercased(), space.protocol?.lowercased() == scheme,
+              space.host.lowercased() == origin.host?.lowercased(),
+              space.port == (origin.port ?? (scheme == "https" ? 443 : 80))
+        else { return (.performDefaultHandling, nil) }
+        return await authenticate(challenge)
+    }
+
     private let uiSink = UISink()
 
     /// The origin this screen trusts bridge messages from (S1: the script-
@@ -283,6 +302,46 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     }
     #endif
 
+    /// The page asked for a new window (`target="_blank"`, `window.open`):
+    /// it opens as a pushed screen, through the stack's one resolver, so
+    /// another origin still goes outside and a sheet's flow loads it in
+    /// place. A screen outside a stack loads it itself.
+    func windowRequested(_ url: URL, newWindow: Bool = false) {
+        if newWindow, openWindow?(url) == true { return }
+        if let onEvent {
+            onEvent(self, .navigate(url, .push, nil))
+        } else {
+            load(url)
+        }
+    }
+
+    /// The screen is done (`ShellStackModel.stop()`): nothing more loads,
+    /// the page lets go of its connection, and no event leaves it.
+    public func stop() {
+        loadWatchdog?.cancel()
+        webView.stopLoading()
+        setSuspended(true)
+        onEvent = nil
+        navigationPolicy = { _ in false }
+        presentFromResponse = nil
+    }
+
+    /// Opens a same-origin URL in a new window of the app's
+    /// (`ShellConfiguration.openWindow`); false when the app opens none or
+    /// the URL is not one to load here.
+    public var openWindow: ((URL) -> Bool)?
+
+    /// Whether a navigation asks for a new window: Command held, or the
+    /// middle button, as a browser reads a link click.
+    static func asksForNewWindow(_ action: WKNavigationAction) -> Bool {
+        guard action.navigationType == .linkActivated else { return false }
+        #if os(macOS)
+        return action.modifierFlags.contains(.command) || action.buttonNumber == 2
+        #else
+        return action.modifierFlags.contains(.command)
+        #endif
+    }
+
     /// Native tab tap → click the real anchor. Native never routes (design doc §2).
     public func activate(tab id: String) {
         webView.evaluateJavaScript("window.__lvShellActivate(\(jsString(id)))")
@@ -292,6 +351,18 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// §5). Same rule as the tabs: the page decides where it goes.
     public func activate(item id: String) {
         webView.evaluateJavaScript("window.__lvShellItem(\(jsString(id)))")
+    }
+
+    /// The bar's title tapped: click the title's own link. The link's own
+    /// `data-shell` says how it opens.
+    public func activateTitle() {
+        webView.evaluateJavaScript("window.__lvShellTitle()")
+    }
+
+    /// An item chosen from the title's menu: click the menu's link with
+    /// that href. Native never routes.
+    public func activate(menuItem href: String) {
+        webView.evaluateJavaScript("window.__lvShellMenu(\(jsString(href)))")
     }
 
     /// What marks a document as the shell's at its first byte. The CSS
@@ -486,6 +557,12 @@ extension ShellScreen: WKNavigationDelegate {
         pageLoading = false
     }
 
+    public func webView(
+        _ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await answer(challenge)
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         documentLoading = false
     }
@@ -529,6 +606,10 @@ extension ShellScreen: WKNavigationDelegate {
         guard let url = navigationAction.request.url,
               navigationAction.targetFrame?.isMainFrame != false
         else { return decisionHandler(.allow) }
+        // Command-click: the app's new window, when it opens one.
+        if Self.asksForNewWindow(navigationAction), openWindow?(url) == true {
+            return decisionHandler(.cancel)
+        }
         // No policy set (a screen used outside a ShellStack): only our own
         // origin loads, never "anything, since nobody said no".
         let allowed = navigationPolicy?(url) ?? (origin.map { url.isSameOrigin(as: $0) } ?? false)
@@ -568,9 +649,8 @@ extension ShellScreen: WKNavigationDelegate {
 
 /// WKWebView silently IGNORES target="_blank" unless a UI delegate handles
 /// the popup request (caught via the dev mailbox's injected target=_blank
-/// claim links dead-tapping on the phone). Shells have no window-spawning:
-/// popups degrade to a same-view navigation, routed through the same
-/// policy as everything else via navigationPolicy on the subsequent load.
+/// claim links dead-tapping on the phone). A page that asks for a new
+/// window gets a new screen: `windowRequested`.
 private final class UISink: NSObject, WKUIDelegate {
     weak var owner: ShellScreen?
 
@@ -581,7 +661,8 @@ private final class UISink: NSObject, WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-            Task { @MainActor in owner?.load(url) }
+            let newWindow = ShellScreen.asksForNewWindow(navigationAction)
+            Task { @MainActor in owner?.windowRequested(url, newWindow: newWindow) }
         }
         return nil
     }

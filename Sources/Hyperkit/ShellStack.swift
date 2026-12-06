@@ -127,21 +127,31 @@ public final class ShellStackModel: ObservableObject {
         broadcastChromeInset()
     }
 
-    /// What every page should currently pad by: the bar's reach, or nothing
-    /// while the keyboard stands in its place.
-    private var chromeInset: CGFloat { keyboardVisible ? 0 : barInset }
+    /// Whether the glass bar is drawn: a phone-shaped window whose
+    /// lineage declares tabs, with no keyboard in its place. The view
+    /// draws the bar by this, and the inset follows it.
+    public var tabBarShown: Bool { !wideLayout && !lineageTabs.isEmpty && !keyboardVisible }
 
+    /// What every page should currently pad by: the bar's reach while the
+    /// bar is drawn, else nothing (no tabs, a wide window, the keyboard in
+    /// its place). The last measured reach is kept for when it returns.
+    var chromeInset: CGFloat { tabBarShown ? barInset : 0 }
+
+    /// The inset the lanes' pages were last told, so a state that changes
+    /// nothing sends nothing.
+    private var broadcastInset: CGFloat = 0
+
+    /// Lane screens pad by the bar; a sheet or popover covers it and pads
+    /// by nothing.
     private func broadcastChromeInset() {
         let inset = chromeInset
+        guard inset != broadcastInset else { return }
+        broadcastInset = inset
         for lane in lanes {
             ([lane.root] + lane.path).forEach { screen in
                 screen.chromeInset = inset
                 screen.setChromeInset(inset)
             }
-        }
-        if let sheet {
-            sheet.chromeInset = inset
-            sheet.setChromeInset(inset)
         }
     }
 
@@ -178,14 +188,14 @@ public final class ShellStackModel: ObservableObject {
     /// when the network path becomes satisfied, every screen stuck on a
     /// connectivity failure retries itself. Nobody should have to know
     /// which of their screens died while the elevator had no signal.
-    private var pathMonitor: NWPathMonitor?
+    private(set) var pathMonitor: NWPathMonitor?
 
     private func watchReachability() {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, !self.stopped else { return }
                 for lane in self.lanes {
                     ([lane.root] + lane.path)
                         .filter { $0.loadFailure != nil && $0.loadFailure != .hijacked && $0.loadFailure != .outdated }
@@ -204,6 +214,7 @@ public final class ShellStackModel: ObservableObject {
     /// session, and an account switch, which is a link into the other
     /// account's pages and never a session change, was forgotten the moment the app was quit.
     public func start() {
+        guard !stopped else { return }
         root.load(launchURL)
         if let pushed = launchPushURL {
             let screen = makeScreen()
@@ -211,6 +222,36 @@ public final class ShellStackModel: ObservableObject {
             if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
         }
     }
+
+    /// Starts at a URL the app was handed (a new window opened by
+    /// `ShellConfiguration.openWindow`), not at the remembered place. A URL
+    /// of another origin starts at the origin.
+    public func start(at url: URL) {
+        guard !stopped else { return }
+        root.load(url.isSameOrigin(as: origin) ? url : origin)
+    }
+
+    /// The mirror of `start()`: the network monitor stops, every screen
+    /// stops loading and lets go of its page's connection, and the sheet,
+    /// popover and in-app browser close. A stopped model is done; to show
+    /// another origin, make a new `ShellStackModel` for it and drop this
+    /// one. Cookies are the shared store's and stay.
+    public func stop() {
+        guard !stopped else { return }
+        stopped = true
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        let screens = allScreens + lanes.compactMap(\.drawer) + [prewarmed?.screen].compactMap { $0 }
+        prewarmed = nil
+        sheet = nil
+        popover = nil
+        externalURL = nil
+        drawerLaneID = nil
+        for screen in screens { screen.stop() }
+    }
+
+    /// Whether `stop()` has run.
+    public private(set) var stopped = false
 
     /// Whether the bar has folded to its pill: scrolling down folds it,
     /// scrolling up or a tap unfolds it (the platform's own habit for a
@@ -233,14 +274,16 @@ public final class ShellStackModel: ObservableObject {
         #else
         false
         #endif
-    }()
+    }() {
+        didSet { broadcastChromeInset() }
+    }
 
     /// Whether the page's own account item is redundant: a phone's bar has
     /// an Account tab; a wide window keeps the web's masthead, with you
     /// top right.
     public var barPresent: Bool {
         if wideLayout { return true }
-        return lineageTabs.contains(where: { $0.id == "account" })
+        return accountTab != nil
     }
 
     /// Whether a root's declared ‹ (the phone header's way back out) is
@@ -276,19 +319,23 @@ public final class ShellStackModel: ObservableObject {
     /// tabs without Account, which stands apart as you, top right, the
     /// way the web's masthead has Workspaces | Tools in the middle and
     /// you at its edge.
-    public var sectionTabs: [ShellTab] { lineageTabs.filter { $0.id != "account" } }
+    public var sectionTabs: [ShellTab] { lineageTabs.filter { !$0.isAccount } }
+
+    /// The tab that is you (`data-shell-account`, or the legacy id
+    /// `account`), which stands apart from the sections.
+    public var accountTab: ShellTab? { lineageTabs.first(where: \.isAccount) }
 
     /// You, for a wide window's toolbar: the Account tab's own word (the
     /// email, on every signed-in page), else the last root header's.
     public var accountDetail: String {
-        if let detail = lineageTabs.first(where: { $0.id == "account" })?.detail, !detail.isEmpty { return detail }
+        if let detail = accountTab?.detail, !detail.isEmpty { return detail }
         return accountLabel
     }
 
     /// The lit section: the visible lane's tab when it has one, else
     /// whichever tab the page lights.
     public var activeSection: String? {
-        if let bound = visible.boundTab, bound != "account" { return bound }
+        if let bound = visible.boundTab, !(lineageTabs.first(where: { $0.id == bound })?.isAccount ?? (bound == "account")) { return bound }
         return sectionTabs.first(where: \.active)?.id
     }
 
@@ -471,6 +518,14 @@ public final class ShellStackModel: ObservableObject {
             .flatMap(Color.cssHex)
     }
 
+    /// The chrome's tint: the page's CSS `accent-color`, from the top
+    /// screen as the theme colour is. Nil (a page that sets none) leaves
+    /// the app's own accent colour.
+    public var accentColor: Color? {
+        (top.state?.accentColor ?? visible.root.state?.accentColor ?? root.state?.accentColor)
+            .flatMap(Color.cssHex)
+    }
+
     /// The tab bar the STACK shows — chrome belongs to the container, not
     /// the screen, so the glass bar stays stationary while pushes slide
     /// beneath it (the native tab-bar contract; its per-screen ancestor
@@ -577,6 +632,7 @@ public final class ShellStackModel: ObservableObject {
         visibleLaneID = id
         (visible.path.last ?? visible.root).setSuspended(false)
         unfoldBar() // the fold belonged to the lane just left
+        broadcastChromeInset()
     }
 
     /// Lane ↔ tab binding: when a lane ROOT's document declares tabs and its
@@ -671,9 +727,11 @@ public final class ShellStackModel: ObservableObject {
         unfoldBar()
     }
 
-    /// The account a document's bar belongs to: the first tab href under a
-    /// person, else the document's own URL.
+    /// The account a document belongs to: what the page says
+    /// (`<meta name="shell:account">`), else, as legacy, the first tab
+    /// href under a person, else the document's own URL.
     func account(of state: ShellState) -> String? {
+        if let said = state.values["account"] ?? nil, !said.isEmpty { return said }
         for tab in state.tabs {
             if let href = tab.href, let url = URL(string: href, relativeTo: origin)?.absoluteURL,
                let id = Self.accountID(in: url) { return id }
@@ -785,6 +843,7 @@ public final class ShellStackModel: ObservableObject {
             if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
         case .sheet:
             let screen = makeScreen()
+            screen.chromeInset = 0 // over the bar, not under it
             screen.load(url)
             #if os(iOS)
             screen.warmAttach() // sheets paint during their slide-up too
@@ -796,6 +855,7 @@ public final class ShellStackModel: ObservableObject {
             sheetPending = screen.$documentPending.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         case .popover:
             let screen = makeScreen()
+            screen.chromeInset = 0
             screen.load(url)
             popover = screen
         case .dismiss:
@@ -904,6 +964,14 @@ public final class ShellStackModel: ObservableObject {
         // The screen is held weakly: this closure lives on the screen, and
         // holding it here kept every screen alive, with its web view and
         // the page's connection, after the stack let it go.
+        screen.authenticate = configuration.authenticate
+        // A link asked for in a new window: the app's window, when it
+        // opens one and the resolver would simply load the URL here.
+        screen.openWindow = { [weak self] url in
+            guard let self, let open = self.configuration.openWindow, case .allow = self.decide(url) else { return false }
+            open(url)
+            return true
+        }
         screen.presentFromResponse = { [weak self, weak screen] present, url in
             guard let self, let screen else { return false }
             return self.presentFromResponse(screen, present, url)
@@ -982,6 +1050,9 @@ public final class ShellStackModel: ObservableObject {
                    s === self.visible.root || self.visible.path.contains(where: { $0 === s }) {
                     self.fallbackTabs = state.tabs
                 }
+                // The bar comes and goes with the tabs the lineage
+                // declares; the inset goes with it.
+                self.broadcastChromeInset()
                 // Who is acting, from any header that says (the roots'): a
                 // Mac's toolbar keeps identity top right on every screen,
                 // pushed ones included.
@@ -1022,10 +1093,30 @@ public final class ShellStackModel: ObservableObject {
                     // that screen reports its document; dismissing first
                     // showed the stale page beneath, then a blank, while it
                     // fetched.
-                    self.landingPresenter = presenter
-                    Task { @MainActor in
-                        await settle()
-                        presenter.load(url)
+                    // A landing that declares `push` is pushed over the
+                    // screen beneath, not loaded in its place, so ‹ goes
+                    // back to the page the flow was opened from.
+                    if state.present == ShellPresentation.push.rawValue,
+                       let i = self.lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
+                        let laneID = self.lanes[i].id
+                        let landing = self.makeScreen()
+                        self.landingPresenter = landing
+                        Task { @MainActor in
+                            await settle()
+                            landing.load(url)
+                            #if os(iOS)
+                            landing.warmAttach()
+                            #endif
+                            guard let j = self.laneIndex(laneID) else { return }
+                            (self.lanes[j].path.last ?? self.lanes[j].root).setSuspended(true)
+                            self.lanes[j].path.append(landing)
+                        }
+                    } else {
+                        self.landingPresenter = presenter
+                        Task { @MainActor in
+                            await settle()
+                            presenter.load(url)
+                        }
                     }
                 } else if s === self.landingPresenter {
                     self.landingPresenter = nil
@@ -1087,7 +1178,7 @@ public struct ShellStack: View {
             // A phone's bar. A Mac has no floating bar:
             // there the toolbar carries the sections as a segmented
             // control and the account as a button (ScreenChrome).
-            if !model.wideLayout, !model.lineageTabs.isEmpty, !model.keyboardVisible {
+            if model.tabBarShown {
                 GlassTabBar(
                     tabs: model.lineageTabs, minimized: model.barMinimized,
                     available: container.size.width - 32 // the 16pt gutters below
@@ -1135,6 +1226,9 @@ public struct ShellStack: View {
         // every view that draws a word reads `\.shellConfiguration`, and
         // a text that names no style of its own gets the face at body.
         .environment(\.shellConfiguration, model.configuration)
+        // The page's accent tints the chrome (the bar, toolbar items,
+        // menu ticks); nil keeps the app's AccentColor.
+        .tint(model.accentColor)
         .environment(\.font, model.configuration.font(.body))
         // Sleep and wake (see ShellStackModel.setSuspended).
         .onChange(of: scenePhase) { _, phase in
@@ -1416,6 +1510,71 @@ struct ScreenChrome: ViewModifier {
 
     private var titleAlignment: HorizontalAlignment { model.wideLayout ? .leading : .center }
 
+    /// The title's menu, as the page declares it (`data-shell-menu`).
+    private var menu: [ShellMenuGroup] { (screen.state?.menu ?? []).filter { !$0.items.isEmpty } }
+
+    /// The bar's title: a native menu when the page declares one, which
+    /// is in memory and opens with no load; a button when the title is a
+    /// link; else words. Either way a choice clicks the page's own link.
+    @ViewBuilder private var titleControl: some View {
+        if !menu.isEmpty {
+            Menu {
+                TitleMenu(groups: menu, screen: screen)
+            } label: {
+                titleLabel(chevron: true)
+            }
+            .buttonStyle(.plain)
+        } else if header?.titleHref != nil {
+            Button {
+                screen.activateTitle()
+            } label: {
+                titleLabel(chevron: false)
+            }
+            .buttonStyle(.plain)
+        } else {
+            titleLabel(chevron: false)
+        }
+    }
+
+    private func titleLabel(chevron: Bool) -> some View {
+        HStack(spacing: 7) {
+            // The place's mark beside its name, as the page draws
+            // it (a logo, an avatar, a lettered badge), floated up
+            // with the title as the App Store floats an app's icon.
+            if let mark = screen.mark, !headingShown {
+                MarkView(mark: mark)
+            }
+            VStack(alignment: titleAlignment, spacing: 1) {
+                // The title, and only ever the title: no spinner, no
+                // "Reconnecting…" (a word that came and went was
+                // "jank"). Blank while the page's
+                // own heading is on screen: the heading is the
+                // large title, and the bar says it only once it
+                // has scrolled away.
+                HStack(spacing: 3) {
+                    Text(title)
+                        .font(titleFont)
+                        .modifier(WideTitleWidth(wide: model.wideLayout))
+                    // A title that opens a menu says so, as the
+                    // platform's own title menus do.
+                    if chevron {
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .opacity(headingShown ? 0 : 1)
+                // One line on a wide window, as Finder names a
+                // window beside its toolbar's controls: a second
+                // line under the title is a phone's.
+                if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
+                    Text(sub).font(type.font(.caption)).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: headingShown)
+    }
+
     func body(content: Content) -> some View {
         content
             // Nothing in the bar for a load or a dropped socket, ever: no
@@ -1519,33 +1678,7 @@ struct ScreenChrome: ViewModifier {
                 // no items is not made, and then a window with its title
                 // bar hidden has nothing to drag by.
                 ToolbarItem(placement: titlePlacement) {
-                    HStack(spacing: 7) {
-                        // The place's mark beside its name, as the page draws
-                        // it (a logo, an avatar, a lettered badge), floated up
-                        // with the title as the App Store floats an app's icon.
-                        if let mark = screen.mark, !headingShown {
-                            MarkView(mark: mark)
-                        }
-                        VStack(alignment: titleAlignment, spacing: 1) {
-                            // The title, and only ever the title: no spinner, no
-                            // "Reconnecting…" (a word that came and went was
-                            // "jank"). Blank while the page's
-                            // own heading is on screen: the heading is the
-                            // large title, and the bar says it only once it
-                            // has scrolled away.
-                            Text(title)
-                                .font(titleFont)
-                                .opacity(headingShown ? 0 : 1)
-                                .modifier(WideTitleWidth(wide: model.wideLayout))
-                            // One line on a wide window, as Finder names a
-                            // window beside its toolbar's controls: a second
-                            // line under the title is a phone's.
-                            if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
-                                Text(sub).font(type.font(.caption)).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .animation(.easeInOut(duration: 0.18), value: headingShown)
+                    titleControl
                 }
                 // A Mac's toolbar wraps each item in a glass capsule; a title
                 // is not a button and wears none (2026-10-22).
@@ -1594,10 +1727,10 @@ struct ScreenChrome: ViewModifier {
                 // window: the email, opening the switcher as the web's
                 // corner does.
                 if model.wideLayout, !presented, !model.accountDetail.isEmpty,
-                   model.lineageTabs.contains(where: { $0.id == "account" }) {
+                   let you = model.accountTab {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
-                            model.activateTab("account", page: true)
+                            model.activateTab(you.id, page: true)
                         } label: {
                             Label(model.accountDetail, systemImage: ShellIconMap.symbol(for: "account"))
                                 .labelStyle(.titleAndIcon)
@@ -1661,6 +1794,36 @@ struct ScreenChrome: ViewModifier {
                         }
                     }
                 }
+    }
+}
+
+/// The title's menu: one section per group, a checkmark on the page in
+/// view, each item its picture, its words and its line. A choice clicks
+/// the page's own link, so the link's `data-shell` says how it opens.
+struct TitleMenu: View {
+    let groups: [ShellMenuGroup]
+    let screen: ShellScreen
+
+    var body: some View {
+        ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+            Section {
+                ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
+                    Toggle(isOn: Binding(
+                        get: { item.current },
+                        set: { _ in if !item.current { screen.activate(menuItem: item.href) } }
+                    )) {
+                        Label {
+                            Text(item.label)
+                            if let detail = item.detail, !detail.isEmpty { Text(detail) }
+                        } icon: {
+                            if let icon = item.icon { Image(systemName: ShellIconMap.symbol(for: icon)) }
+                        }
+                    }
+                }
+            } header: {
+                if let label = group.label, !label.isEmpty { Text(label) }
+            }
+        }
     }
 }
 

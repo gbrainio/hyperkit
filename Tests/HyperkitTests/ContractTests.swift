@@ -279,6 +279,26 @@ final class SheetCompletionTests: XCTestCase {
         XCTAssertNil(model.sheet)
     }
 
+    /// A landing that declares `push` is pushed over the screen beneath,
+    /// which keeps its page; a landing that declares nothing still loads
+    /// in place (old servers depend on it, the test above).
+    func testALandingThatDeclaresPushIsPushedOverTheScreenBeneath() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.present(URL(string: "https://x.test/agents/new")!, as: .sheet)
+        let sheet = model.sheet!
+        sheet.receive(["kind": "state", "url": "https://x.test/agents/new", "values": ["present": "sheet"], "tabs": [], "header": NSNull()])
+        sheet.receive(["kind": "state", "url": "https://x.test/agents/9", "values": ["present": "push"], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertTrue(model.sheetConcealed, "the landing stays behind the wash while it loads")
+        let pushed = await eventually { model.visible.path.last?.requestedURL?.path == "/agents/9" }
+        XCTAssertTrue(pushed)
+        XCTAssertEqual(model.root.state?.url, "https://x.test/agents", "the screen beneath keeps its page; ‹ goes back to it")
+        XCTAssertNotNil(model.sheet, "the sheet waits for the landing to report")
+        model.visible.path.last!.receive(["kind": "state", "url": "https://x.test/agents/9", "values": ["present": "push"], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertNil(model.sheet)
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+
     /// How a page opens is the link's word, never the page's: a document
     /// that declares sheet, loaded in an ordinary screen (Browse all in the
     /// Mac rail opens the store in place), stays where it was loaded.
@@ -1106,5 +1126,373 @@ final class ScreenLifetimeTests: XCTestCase {
         _ = model.dismissTop()
         let freed = await eventually { sheet == nil }
         XCTAssertTrue(freed, "nothing holds a sheet that closed")
+    }
+}
+
+/// The bridge itself, run: a document loaded into a real web view at the
+/// test origin, and the first state it reports.
+@MainActor
+func bridgeState(_ body: String, url: String = "https://x.test/a") async throws -> ShellState? {
+    let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+    var got: ShellState?
+    screen.onEvent = { _, event in if case .state(let s) = event { got = s } }
+    screen.webView.loadHTMLString("<!doctype html><html><head><title>Doc</title></head><body>\(body)</body></html>",
+                                  baseURL: URL(string: url)!)
+    for _ in 0..<200 where got == nil { try await Task.sleep(for: .milliseconds(25)) }
+    return got
+}
+
+/// The header's title and its line: a value on the header wins, else the
+/// element marked `data-shell-title` / `data-shell-subtitle`, else
+/// GBrain's legacy `data-scope-name` / `data-scope-sub`.
+@MainActor
+final class HeaderTitleTests: XCTestCase {
+    func testTheMarkedTitleAndSubtitleElementsAreRead() async throws {
+        let s = try await bridgeState("""
+        <header data-shell-chrome="header"><h1 data-shell-title> Morning
+          brief </h1><p data-shell-subtitle>Ada's agent</p></header>
+        """)
+        XCTAssertEqual(s?.header?.title, "Morning brief")
+        XCTAssertEqual(s?.header?.subtitle, "Ada's agent")
+    }
+
+    func testAValueOnTheHeaderStillWins() async throws {
+        let s = try await bridgeState("""
+        <header data-shell-chrome="header" data-shell-title="Said"><h1 data-shell-title>Drawn</h1></header>
+        """)
+        XCTAssertEqual(s?.header?.title, "Said")
+    }
+
+    func testTheLegacyScopeSelectorsAreStillRead() async throws {
+        let s = try await bridgeState("""
+        <header data-shell-chrome="header"><h1 data-scope-name>Harbor</h1><p data-scope-sub>Not set up</p></header>
+        """)
+        XCTAssertEqual(s?.header?.title, "Harbor")
+        XCTAssertEqual(s?.header?.subtitle, "Not set up")
+    }
+}
+
+/// The bar's title leads somewhere: a title that is a link is a button
+/// that clicks it, and a `<nav data-shell-menu>` is a native menu under
+/// the title, read whole into every state so it opens with no load. A
+/// choice clicks the page's own link, which keeps its own `data-shell`.
+@MainActor
+final class TitleMenuTests: XCTestCase {
+    private func load(_ body: String) async throws -> (ShellScreen, () -> [ShellScreenEvent]) {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        var events: [ShellScreenEvent] = []
+        screen.onEvent = { _, e in events.append(e) }
+        screen.webView.loadHTMLString("<!doctype html><html><body>\(body)</body></html>", baseURL: URL(string: "https://x.test/agents/1")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        return (screen, { events })
+    }
+
+    private func navigation(_ events: () -> [ShellScreenEvent]) async throws -> (URL?, ShellPresentation)? {
+        for _ in 0..<100 {
+            for e in events() { if case .navigate(let url, let present, _) = e { return (url, present) } }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    func testATitleThatIsALinkIsReportedAndClicked() async throws {
+        let (screen, events) = try await load("""
+        <header data-shell-chrome="header"><a href="/agents" data-shell="sheet" data-shell-title>Ada</a></header>
+        """)
+        XCTAssertEqual(screen.state?.header?.title, "Ada")
+        XCTAssertEqual(screen.state?.header?.titleHref, "/agents")
+        screen.activateTitle()
+        let nav = try await navigation(events)
+        XCTAssertEqual(nav?.0?.absoluteString, "https://x.test/agents")
+        XCTAssertEqual(nav?.1, .sheet, "the link's own data-shell")
+    }
+
+    func testATitleWithNoLinkHasNoHref() async throws {
+        let (screen, _) = try await load(#"<header data-shell-chrome="header"><h1 data-shell-title>Ada</h1></header>"#)
+        XCTAssertNil(screen.state?.header?.titleHref)
+        XCTAssertEqual(screen.state?.menu, [])
+    }
+
+    func testTheMenuIsReadInItsGroupsAndAChoiceClicksTheLink() async throws {
+        let (screen, events) = try await load("""
+        <nav data-shell-menu>
+          <a href="/agents/new" data-shell="push" data-shell-icon="plus">New agent</a>
+          <div role="group" aria-label="Agents">
+            <a href="/agents/1" aria-current="page" data-shell="inline"><span data-shell-title>Ada</span>
+              <span data-shell-subtitle>Working</span></a>
+            <a href="/agents/2" data-shell="inline">Grace <span data-shell-subtitle>Idle</span></a>
+          </div>
+        </nav>
+        """)
+        let menu = screen.state?.menu ?? []
+        XCTAssertEqual(menu.count, 2)
+        XCTAssertNil(menu[0].label)
+        XCTAssertEqual(menu[0].items, [ShellMenuItem(label: "New agent", icon: "plus", href: "/agents/new")])
+        XCTAssertEqual(menu[1].label, "Agents")
+        XCTAssertEqual(menu[1].items, [
+            ShellMenuItem(label: "Ada", detail: "Working", href: "/agents/1", current: true),
+            ShellMenuItem(label: "Grace", detail: "Idle", href: "/agents/2")
+        ])
+        screen.activate(menuItem: "/agents/new")
+        let nav = try await navigation(events)
+        XCTAssertEqual(nav?.0?.absoluteString, "https://x.test/agents/new")
+        XCTAssertEqual(nav?.1, .push)
+    }
+
+    func testAMenuInsideTheHeaderDoesNotLendTheTitleItsWords() async throws {
+        let (screen, _) = try await load("""
+        <header data-shell-chrome="header"><nav data-shell-menu><a href="/agents/2"><span data-shell-title>Grace</span></a></nav>
+          <h1 data-shell-title>Ada</h1></header>
+        """)
+        XCTAssertEqual(screen.state?.header?.title, "Ada")
+        XCTAssertEqual(screen.state?.menu.first?.items.first?.label, "Grace")
+    }
+
+    func testAStateWithNoMenuKeyDecodes() throws {
+        let json = #"{"url":"https://x.test/","values":{},"tabs":[],"header":{"title":"A","items":[]}}"#
+        let state = try JSONDecoder().decode(ShellState.self, from: Data(json.utf8))
+        XCTAssertEqual(state.menu, [])
+        XCTAssertNil(state.header?.titleHref)
+    }
+}
+
+/// `--shell-inset-bottom` is the reach of a bar that is drawn: 0 when no
+/// bar covers the screen (a page with no tabs, a wide window, a sheet).
+@MainActor
+final class BottomInsetTests: XCTestCase {
+    func testTheInsetIsZeroWhenNoBarCoversTheScreen() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.barMeasured(inset: 90)
+        XCTAssertEqual(model.root.chromeInset, 90, "the bar is drawn: pad by its reach")
+
+        model.present(URL(string: "https://x.test/settings")!, as: .sheet)
+        XCTAssertEqual(model.sheet?.chromeInset, 0, "a sheet stands over the bar")
+
+        model.root.receive(["kind": "state", "url": "https://x.test/hub", "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertFalse(model.tabBarShown)
+        XCTAssertEqual(model.root.chromeInset, 0, "a page that declares no tabs has no bar under it")
+
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertEqual(model.root.chromeInset, 90, "the bar is back, and its last reach with it")
+
+        model.wideLayout = true
+        XCTAssertEqual(model.root.chromeInset, 0, "a wide window draws no bar")
+    }
+}
+
+/// A same-origin link that asks for a new window (`target="_blank"`) is
+/// pushed as a new screen; another origin still goes outside.
+@MainActor
+final class NewWindowLinkTests: XCTestCase {
+    func testASameOriginBlankTargetIsPushedAndAnotherOriginGoesOutside() {
+        var opened: [URL] = []
+        var configuration = ShellConfiguration()
+        configuration.externalLinks = .systemBrowser
+        configuration.openExternally = { opened.append($0) }
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: configuration)
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+
+        model.root.windowRequested(URL(string: "https://x.test/docs/7")!)
+        XCTAssertEqual(model.visible.path.count, 1, "pushed, not loaded over the screen")
+        XCTAssertEqual(model.visible.path.last?.requestedURL?.path, "/docs/7")
+        XCTAssertNil(model.root.requestedURL.flatMap { $0.path == "/docs/7" ? $0 : nil }, "the screen beneath keeps its page")
+
+        model.root.windowRequested(URL(string: "https://elsewhere.test/")!)
+        XCTAssertEqual(opened.map(\.host), ["elsewhere.test"])
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+
+    func testTheBridgeLeavesATargetedLinkToWebKit() {
+        // `deeper()` never claims a link that names a window, so WebKit
+        // asks the UI delegate, which is where the push is made.
+        XCTAssertTrue(ShellBridge.source(queries: [:]).contains(#"a.hasAttribute("target")"#))
+    }
+}
+
+/// GBrain's special names, each also said generically: the tab that is
+/// you (`data-shell-account`, legacy id `account`) and whose pages these
+/// are (`<meta name="shell:account">`, legacy `/users/:id`).
+@MainActor
+final class GenericDeclarationTests: XCTestCase {
+    func testATabDeclaredAsTheAccountStandsApartWhateverItsId() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = true
+        let tabs: [[String: Any]] = [
+            ["id": "agents", "label": "Agents", "href": "https://x.test/agents", "active": true],
+            ["id": "files", "label": "Files", "href": "https://x.test/files", "active": false],
+            ["id": "me", "label": "Me", "href": "https://x.test/me", "detail": "ada@x.test", "account": true, "active": false]
+        ]
+        model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": tabs, "header": NSNull()])
+        XCTAssertEqual(model.sectionTabs.map(\.id), ["agents", "files"])
+        XCTAssertEqual(model.accountTab?.id, "me")
+        XCTAssertEqual(model.accountDetail, "ada@x.test")
+        model.activateTab("me", page: true)
+        XCTAssertNil(model.activeSection, "no section is lit on you")
+    }
+
+    func testTheLegacyAccountIdStillCountsAndFalseOptsOut() {
+        XCTAssertTrue(ShellTab(id: "account", label: "A", active: false).isAccount)
+        var tab = ShellTab(id: "account", label: "A", active: false)
+        tab.account = false
+        XCTAssertFalse(tab.isAccount)
+    }
+
+    func testThePagesOwnAccountWinsOverTheUsersPath() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let said = ShellState(url: "https://x.test/users/1/agents", values: ["account": "team-7"], tabs: [])
+        XCTAssertEqual(model.account(of: said), "team-7")
+        let legacy = ShellState(url: "https://x.test/users/1/agents", tabs: [])
+        XCTAssertEqual(model.account(of: legacy), "1")
+        XCTAssertNil(model.account(of: ShellState(url: "https://x.test/agents", tabs: [])))
+    }
+
+    func testTheBridgeReadsBothDeclarations() async throws {
+        let s = try await bridgeState("""
+        <meta name="shell:account" content="team-7">
+        <nav data-shell-tabs><a href="/agents" data-shell-tab="agents">Agents</a>
+          <a href="/me" data-shell-tab="me" data-shell-account>Me</a></nav>
+        """)
+        XCTAssertEqual(s?.values["account"] ?? nil, "team-7")
+        XCTAssertEqual(s?.tabs.map(\.isAccount), [false, true])
+    }
+}
+
+/// `stop()` is the mirror of `start()`: an app that changes origin stops
+/// the old model and makes a new one.
+@MainActor
+final class StopTests: XCTestCase {
+    func testStopEndsTheMonitorClosesPresentationsAndSilencesEveryScreen() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.present(URL(string: "https://x.test/settings")!, as: .sheet)
+        let sheet = model.sheet!
+        XCTAssertNotNil(model.pathMonitor)
+
+        model.stop()
+        XCTAssertTrue(model.stopped)
+        XCTAssertNil(model.pathMonitor, "no monitor left running")
+        XCTAssertNil(model.sheet)
+        XCTAssertNil(model.root.onEvent, "a stopped screen reports to no one")
+        XCTAssertNil(sheet.onEvent)
+        XCTAssertEqual(model.root.navigationPolicy?(URL(string: "https://x.test/")!), false, "nothing more loads")
+
+        model.start()
+        XCTAssertEqual(model.root.requestedURL?.path, nil, "a stopped model does not start again")
+    }
+}
+
+/// An HTTP authentication challenge from the origin goes to the app's
+/// hook when it sets one; with none, and for any other host or method,
+/// WebKit's default handling stands, as before.
+@MainActor
+final class AuthenticationChallengeTests: XCTestCase {
+    final class Sender: NSObject, URLAuthenticationChallengeSender {
+        func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+        func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+        func cancel(_ challenge: URLAuthenticationChallenge) {}
+    }
+
+    private func challenge(host: String = "x.test", port: Int = 443, method: String = NSURLAuthenticationMethodHTTPBasic) -> URLAuthenticationChallenge {
+        let space = URLProtectionSpace(host: host, port: port, protocol: "https", realm: "staging", authenticationMethod: method)
+        return URLAuthenticationChallenge(protectionSpace: space, proposedCredential: nil, previousFailureCount: 0,
+                                          failureResponse: nil, error: nil, sender: Sender())
+    }
+
+    func testWithNoHookTheDefaultHandlingStands() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let (disposition, credential) = await model.root.answer(challenge())
+        XCTAssertEqual(disposition, .performDefaultHandling)
+        XCTAssertNil(credential)
+    }
+
+    func testTheHookAnswersTheOriginsBasicChallengeOnly() async {
+        var configuration = ShellConfiguration()
+        configuration.authenticate = { _ in (.useCredential, URLCredential(user: "a", password: "b", persistence: .forSession)) }
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: configuration)
+        let ours = await model.root.answer(challenge())
+        XCTAssertEqual(ours.0, .useCredential)
+        XCTAssertEqual(ours.1?.user, "a")
+        let elsewhere = await model.root.answer(challenge(host: "evil.test"))
+        XCTAssertEqual(elsewhere.0, .performDefaultHandling, "another host never sees the app's credential")
+        let otherPort = await model.root.answer(challenge(port: 8443))
+        XCTAssertEqual(otherPort.0, .performDefaultHandling)
+        let trust = await model.root.answer(challenge(method: NSURLAuthenticationMethodServerTrust))
+        XCTAssertEqual(trust.0, .performDefaultHandling, "server trust is WebKit's")
+        model.present(URL(string: "https://x.test/settings")!, as: .sheet)
+        let sheet = await model.sheet!.answer(challenge())
+        XCTAssertEqual(sheet.0, .useCredential, "every screen the stack makes carries the hook")
+    }
+}
+
+/// The chrome's tint is the page's CSS `accent-color`, read off the root
+/// element as computed (so it follows the page's own media queries); a
+/// page that sets none, or says `auto`, leaves the app's accent.
+@MainActor
+final class AccentColorTests: XCTestCase {
+    func testTheRootsAccentColorIsReportedAsAColour() async throws {
+        let s = try await bridgeState("<style>:root { accent-color: #0a7d55 }</style><p>x</p>")
+        XCTAssertEqual(s?.accentColor, "rgb(10, 125, 85)")
+    }
+
+    func testAutoOrNothingIsNoColour() async throws {
+        let none = try await bridgeState("<p>x</p>")
+        XCTAssertNil(none?.accentColor)
+        let auto = try await bridgeState("<style>:root { accent-color: auto }</style><p>x</p>")
+        XCTAssertNil(auto?.accentColor)
+    }
+
+    func testTheModelTintsFromTheTopScreen() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        XCTAssertNil(model.accentColor, "no page accent: the app's own")
+        model.root.receive(["kind": "state", "url": "https://x.test/", "values": ["accentColor": "rgb(10, 125, 85)"], "tabs": [], "header": NSNull()])
+        XCTAssertEqual(model.accentColor, Color.cssHex("rgb(10, 125, 85)"))
+    }
+}
+
+/// Several windows: a same-origin link asked for in a new window
+/// (Command-click) goes to the app's `openWindow`, which makes a window
+/// with its own model. With no hook, nothing opens a window.
+@MainActor
+final class OpenWindowTests: XCTestCase {
+    func testANewWindowRequestGoesToTheAppsHookAndOnlyForThisOrigin() {
+        var windows: [URL] = []
+        var outside: [URL] = []
+        var configuration = ShellConfiguration()
+        configuration.externalLinks = .systemBrowser
+        configuration.openExternally = { outside.append($0) }
+        configuration.openWindow = { windows.append($0) }
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: configuration)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": hubTabs, "header": NSNull()])
+
+        model.root.windowRequested(URL(string: "https://x.test/agents/2")!, newWindow: true)
+        XCTAssertEqual(windows.map(\.path), ["/agents/2"])
+        XCTAssertTrue(model.visible.path.isEmpty, "a new window, not a push")
+
+        model.root.windowRequested(URL(string: "https://elsewhere.test/")!, newWindow: true)
+        XCTAssertEqual(windows.count, 1, "another origin never opens an app window")
+        XCTAssertEqual(outside.map(\.host), ["elsewhere.test"])
+
+        model.root.windowRequested(URL(string: "https://x.test/agents/3")!)
+        XCTAssertEqual(windows.count, 1, "target=_blank with no modifier still pushes")
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+
+    func testANewWindowsModelStartsAtTheURLItWasHanded() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.start(at: URL(string: "https://x.test/agents/2")!)
+        XCTAssertEqual(model.root.requestedURL?.path, "/agents/2")
+        let other = ShellStackModel(origin: URL(string: "https://x.test")!)
+        other.start(at: URL(string: "https://elsewhere.test/agents/2")!)
+        XCTAssertEqual(other.root.requestedURL?.absoluteString, "https://x.test")
+    }
+
+    func testWithNoHookACommandClickOpensAsAPlainOne() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertEqual(model.root.openWindow?(URL(string: "https://x.test/agents/2")!), false, "nothing opens a window until the app sets one")
+        model.root.windowRequested(URL(string: "https://x.test/agents/2")!, newWindow: true)
+        XCTAssertEqual(model.visible.path.count, 1)
     }
 }
