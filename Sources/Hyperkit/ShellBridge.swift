@@ -133,8 +133,11 @@ public enum ShellBridge {
       function readHeader() {
         var h = document.querySelector('[data-shell-chrome="header"]');
         if (!h) { return null; }
-        var name = h.querySelector("[data-scope-name]");
-        var sub = h.querySelector("[data-scope-sub]");
+        // The title element (data-shell-title) and its line
+        // (data-shell-subtitle); GBrain's [data-scope-name] and
+        // [data-scope-sub] are read the same way, as legacy.
+        var name = h.querySelector("[data-shell-title]") || h.querySelector("[data-scope-name]");
+        var sub = h.querySelector("[data-shell-subtitle]") || h.querySelector("[data-scope-sub]");
         var items = Array.prototype.map.call(
           h.querySelectorAll("[data-shell-item]"),
           function(a) {
@@ -153,8 +156,10 @@ public enum ShellBridge {
           items.push({ id: "sidebar", label: fold.getAttribute("aria-label") || "Sidebar", icon: "sidebar", href: null });
         }
         return {
-          title: h.getAttribute("data-shell-title") || (name ? (name.textContent || "").trim() : null) || null,
-          subtitle: sub ? ((sub.textContent || "").trim() || null) : null,
+          // A value on the header element itself wins; else the
+          // marked element's words.
+          title: h.getAttribute("data-shell-title") || (name ? (name.textContent || "").replace(/\\s+/g, " ").trim() : null) || null,
+          subtitle: sub ? ((sub.textContent || "").replace(/\\s+/g, " ").trim() || null) : null,
           items: items
         };
       }

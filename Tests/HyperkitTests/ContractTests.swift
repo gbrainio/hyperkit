@@ -1108,3 +1108,46 @@ final class ScreenLifetimeTests: XCTestCase {
         XCTAssertTrue(freed, "nothing holds a sheet that closed")
     }
 }
+
+/// The bridge itself, run: a document loaded into a real web view at the
+/// test origin, and the first state it reports.
+@MainActor
+func bridgeState(_ body: String, url: String = "https://x.test/a") async throws -> ShellState? {
+    let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+    var got: ShellState?
+    screen.onEvent = { _, event in if case .state(let s) = event { got = s } }
+    screen.webView.loadHTMLString("<!doctype html><html><head><title>Doc</title></head><body>\(body)</body></html>",
+                                  baseURL: URL(string: url)!)
+    for _ in 0..<200 where got == nil { try await Task.sleep(for: .milliseconds(25)) }
+    return got
+}
+
+/// The header's title and its line: a value on the header wins, else the
+/// element marked `data-shell-title` / `data-shell-subtitle`, else
+/// GBrain's legacy `data-scope-name` / `data-scope-sub`.
+@MainActor
+final class HeaderTitleTests: XCTestCase {
+    func testTheMarkedTitleAndSubtitleElementsAreRead() async throws {
+        let s = try await bridgeState("""
+        <header data-shell-chrome="header"><h1 data-shell-title> Morning
+          brief </h1><p data-shell-subtitle>Ada's agent</p></header>
+        """)
+        XCTAssertEqual(s?.header?.title, "Morning brief")
+        XCTAssertEqual(s?.header?.subtitle, "Ada's agent")
+    }
+
+    func testAValueOnTheHeaderStillWins() async throws {
+        let s = try await bridgeState("""
+        <header data-shell-chrome="header" data-shell-title="Said"><h1 data-shell-title>Drawn</h1></header>
+        """)
+        XCTAssertEqual(s?.header?.title, "Said")
+    }
+
+    func testTheLegacyScopeSelectorsAreStillRead() async throws {
+        let s = try await bridgeState("""
+        <header data-shell-chrome="header"><h1 data-scope-name>Harbor</h1><p data-scope-sub>Not set up</p></header>
+        """)
+        XCTAssertEqual(s?.header?.title, "Harbor")
+        XCTAssertEqual(s?.header?.subtitle, "Not set up")
+    }
+}

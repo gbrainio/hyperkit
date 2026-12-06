@@ -149,12 +149,20 @@ The app draws the bar. The page says what goes in it.
 | `data-shell-heading` | the page's large heading. The bar's title stays blank while it is on screen and fills in as it scrolls away. |
 | `data-shell-mark` | a picture beside the bar's title |
 | `data-shell-chrome="header"` | your own header, which the app hides once its bar is drawn |
-| `data-shell-title` | inside that header: the title element |
+| `data-shell-title` | inside that header: the title element. Its text is the bar's title. A value on the header element itself (`<header data-shell-chrome="header" data-shell-title="Harbor">`) wins over it. |
+| `data-shell-subtitle` | inside that header: the line under the title, drawn under it on a phone |
 | `data-shell-item="<role>"`, `data-shell-label` | inside that header: a control the app draws as a toolbar button. A tap clicks your control. |
 | `data-shell-chrome="<part>"` | any other web chrome the app replaces (`masthead`, `sidebar-toggle`) |
 
 A tap on a native toolbar button clicks the real element in the page. The
 server decides what a button does by what that element is.
+
+A build of 0.1.2 or earlier reads the title only from a value on the header
+element, and the title and line only from the legacy `data-scope-name` and
+`data-scope-sub` elements. A header that marks its title and line only with
+`data-shell-title` and `data-shell-subtitle` elements has an empty title and
+no line in such an app's bar on a phone; say the title as a value on the
+header too if old builds matter. A browser ignores all of these.
 
 ### The page's sidebar
 
@@ -338,6 +346,9 @@ These are in the code today and are honest limits, not design:
 - A link with `data-phx-link="patch"` or `data-phx-link-state="replace"` is
   never pushed. Those are LiveView's attributes; other frameworks have no way
   to say the same thing yet except `data-shell="inline"`.
+- The header's title and line are still read from elements marked
+  `data-scope-name` and `data-scope-sub`, GBrain's names. They are legacy:
+  mark them with `data-shell-title` and `data-shell-subtitle` instead.
 - The id `facet-rail` is still read as the page's sidebar. It is GBrain's,
   and legacy: declare a sidebar with `data-shell-sidebar` instead.
 - The short icon names (`bubble`, `gear`) are a map in the app
