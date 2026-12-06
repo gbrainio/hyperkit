@@ -192,7 +192,7 @@ it instead. A popover whose pages declare `popover` lands the same way.
 | `<meta name="shell:account">` | the page | whose pages these are, so an account switch keeps each account's tabs |
 | `data-shell="push \| sheet \| popover \| dismiss \| external \| root \| inline"` | a link | how the navigation is presented |
 | `data-shell-under` | a `push` link | the screen that belongs beneath a deep link |
-| `data-shell-warm` | a `popover` or `sheet` link | keep its page loaded and connected, so it shows at once |
+| `data-shell-warm` | a `popover` or `sheet` link | keep its page loaded and connected, so it shows at once ([warm screens](#warm-screens)) |
 | `X-Shell-Present` | response header | presentation, decided before the page renders |
 | `data-shell-present`, `<meta name="shell:present">` | the page | presentation, for navigation with no HTTP response |
 | `<meta name="shell:title">` | the page | the bar's title (falls back to `<title>`) |
@@ -216,6 +216,61 @@ LiveView socket there, as a generated Phoenix app does.
 
 Unknown values degrade to an ordinary page load. An old app against a new server is
 a working browser.
+
+## Warm screens
+
+A warm screen is one of your own pages, kept loaded and connected before anyone
+asks for it, so that when it is asked for it opens at once.
+
+It is for the popover, menu or sheet that should be your web UI and not a native
+copy of it: the switcher, the account menu, the composer. Because it is your page,
+it looks and behaves exactly as it does on the web, with its own icons, groups and
+animation, and there is no second implementation in Swift to keep in step. Because
+the app has already loaded it, it opens with no load and no spinner, and because
+its LiveView socket is up, it is current when it shows.
+
+The switcher under the bar's title is the worked example. The title is a link to
+the switcher's page, presented as a popover and kept warm:
+
+```html
+<header data-shell-chrome="header">
+  <a href="/agents" data-shell="popover" data-shell-warm data-shell-title>Ada</a>
+</header>
+```
+
+The switcher's page says it is a popover, and its links are ordinary links:
+
+```html
+<meta name="shell:present" content="popover">
+<a href="/agents/1">Ada</a>
+<a href="/agents/2">Grace</a>
+```
+
+A tap on the title shows the popover under it at once, a popover on a phone too,
+sized to the page. Choosing an agent closes it, and the screen beneath shows that
+agent in place, so the stack does not grow.
+
+The rules:
+
+- One warm screen per address, shared by every page that asks for it.
+- At most two are kept, the top screen's first.
+- Same origin only.
+- Dropped when no page on the stack asks for it any more; kept ready after it
+  closes, and loaded back at its own address if the person went elsewhere in it.
+- Not a screen of the stack until it is shown: it is never the top screen, the bar
+  never reads it, and nothing inside it can open a browser or a presentation.
+
+The cost is a web view and a live connection kept open for each one, which is why
+the number is capped and why one goes when nothing asks for it.
+
+A browser ignores `data-shell-warm`: the link is a link to `/agents`. An app on
+0.2.0 or earlier ignores it too and loads the popover when the title is tapped.
+
+Not there yet: on a wide window (a Mac, an iPad in landscape) the same warm screen
+as the window's leading column, beside the page, with the platform's sidebar
+toggle. Today a wide window shows the popover under the title, like a phone, and
+the page keeps its own sidebar. The full rules are in
+[docs/protocol.md](docs/protocol.md), under "Keeping a destination ready".
 
 ## Docs
 
