@@ -208,6 +208,12 @@ public struct ShellQuery: Codable, Equatable {
         // A page's own markup first: a live navigation replaces the
         // body but never <head>, so a meta there speaks only for the
         // document as served (the bridge drops it on a live redirect).
+        // The page's accent (CSS accent-color on the root element), the
+        // web's own word for the colour of its controls: the native
+        // chrome's tint. `auto` is no colour and reads as nothing.
+        "accentColor": ShellQuery([
+            .init("html", computedStyle: "accent-color", kind: "color"),
+        ]),
         // Whose pages these are: an account switch parks one account's
         // tabs and brings back the other's.
         "account": ShellQuery([

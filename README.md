@@ -160,6 +160,9 @@ A landing that declares `push` is pushed over the screen beneath instead.
 | `data-shell-sidebar` | the page's own sidebar | on a wide window its links switch the detail in place instead of pushing (the id `facet-rail` is read the same way, as legacy) |
 | `X-Shell-Minimum-Build` | response header | the oldest app build the server still serves |
 
+The native chrome is tinted with the page's CSS `accent-color` on `:root`, when it
+sets one.
+
 In a phone-width window (under 768px) the app adds a `shell-native` class to `<html>`
 as each document starts, and sets `--shell-inset-bottom` to the height the tab bar
 covers (`0px` where no bar covers the screen, as in a sheet). Every window the app opens gets `shell-toolbar`. Hide your web chrome under

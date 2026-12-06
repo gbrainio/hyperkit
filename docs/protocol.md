@@ -259,6 +259,21 @@ is the name GBrain's pages used before the attribute existed. A build of
 the attribute pushes its links on a wide window. A browser ignores the
 attribute.
 
+### The chrome's colour
+
+The native chrome (the tab bar's lit tab, toolbar buttons, a menu's
+checkmark) is tinted with the page's CSS `accent-color`, read as computed on
+the root element, so it follows the page's own light and dark rules:
+
+```css
+:root { accent-color: #0a7d55; }
+@media (prefers-color-scheme: dark) { :root { accent-color: #4cc38a; } }
+```
+
+There is no attribute: a browser already tints its own form controls with
+`accent-color`. A page that sets none, or says `auto`, leaves the app's own
+accent colour. A build of 0.1.2 or earlier ignores it and keeps the app's.
+
 ### The oldest app you still serve
 
 ```

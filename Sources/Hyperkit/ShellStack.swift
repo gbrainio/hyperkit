@@ -510,6 +510,14 @@ public final class ShellStackModel: ObservableObject {
             .flatMap(Color.cssHex)
     }
 
+    /// The chrome's tint: the page's CSS `accent-color`, from the top
+    /// screen as the theme colour is. Nil (a page that sets none) leaves
+    /// the app's own accent colour.
+    public var accentColor: Color? {
+        (top.state?.accentColor ?? visible.root.state?.accentColor ?? root.state?.accentColor)
+            .flatMap(Color.cssHex)
+    }
+
     /// The tab bar the STACK shows — chrome belongs to the container, not
     /// the screen, so the glass bar stays stationary while pushes slide
     /// beneath it (the native tab-bar contract; its per-screen ancestor
@@ -1203,6 +1211,9 @@ public struct ShellStack: View {
         // every view that draws a word reads `\.shellConfiguration`, and
         // a text that names no style of its own gets the face at body.
         .environment(\.shellConfiguration, model.configuration)
+        // The page's accent tints the chrome (the bar, toolbar items,
+        // menu ticks); nil keeps the app's AccentColor.
+        .tint(model.accentColor)
         .environment(\.font, model.configuration.font(.body))
         // Sleep and wake (see ShellStackModel.setSuspended).
         .onChange(of: scenePhase) { _, phase in

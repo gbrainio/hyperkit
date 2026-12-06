@@ -29,6 +29,9 @@ public struct ShellState: Codable, Equatable {
     /// From the "themeColor" query — native paints its container with it,
     /// the way Safari tints chrome from the same meta (interfaces §5).
     public var themeColor: String? { values["themeColor"] ?? nil }
+    /// From the "accentColor" query: the root element's computed CSS
+    /// `accent-color`, when it is a colour.
+    public var accentColor: String? { values["accentColor"] ?? nil }
     /// From the "present" query: `meta[name="shell:present"]`.
     public var present: String? { values["present"] ?? nil }
 

@@ -1425,3 +1425,28 @@ final class AuthenticationChallengeTests: XCTestCase {
         XCTAssertEqual(sheet.0, .useCredential, "every screen the stack makes carries the hook")
     }
 }
+
+/// The chrome's tint is the page's CSS `accent-color`, read off the root
+/// element as computed (so it follows the page's own media queries); a
+/// page that sets none, or says `auto`, leaves the app's accent.
+@MainActor
+final class AccentColorTests: XCTestCase {
+    func testTheRootsAccentColorIsReportedAsAColour() async throws {
+        let s = try await bridgeState("<style>:root { accent-color: #0a7d55 }</style><p>x</p>")
+        XCTAssertEqual(s?.accentColor, "rgb(10, 125, 85)")
+    }
+
+    func testAutoOrNothingIsNoColour() async throws {
+        let none = try await bridgeState("<p>x</p>")
+        XCTAssertNil(none?.accentColor)
+        let auto = try await bridgeState("<style>:root { accent-color: auto }</style><p>x</p>")
+        XCTAssertNil(auto?.accentColor)
+    }
+
+    func testTheModelTintsFromTheTopScreen() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        XCTAssertNil(model.accentColor, "no page accent: the app's own")
+        model.root.receive(["kind": "state", "url": "https://x.test/", "values": ["accentColor": "rgb(10, 125, 85)"], "tabs": [], "header": NSNull()])
+        XCTAssertEqual(model.accentColor, Color.cssHex("rgb(10, 125, 85)"))
+    }
+}
