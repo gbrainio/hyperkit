@@ -130,14 +130,24 @@ public enum ShellBridge {
       // name and its line from the header's own title stack, and every
       // control that names itself an item. Native draws the nav bar from
       // this and the web header hides under shell-native.
+      // The header's own title or line: not one of a menu's items, which
+      // mark their words the same way.
+      function ownMark(h, selector) {
+        var all = h.querySelectorAll(selector);
+        for (var i = 0; i < all.length; i++) {
+          if (!all[i].closest("[data-shell-menu]")) { return all[i]; }
+        }
+        return null;
+      }
+
       function readHeader() {
         var h = document.querySelector('[data-shell-chrome="header"]');
         if (!h) { return null; }
         // The title element (data-shell-title) and its line
         // (data-shell-subtitle); GBrain's [data-scope-name] and
         // [data-scope-sub] are read the same way, as legacy.
-        var name = h.querySelector("[data-shell-title]") || h.querySelector("[data-scope-name]");
-        var sub = h.querySelector("[data-shell-subtitle]") || h.querySelector("[data-scope-sub]");
+        var name = ownMark(h, "[data-shell-title]") || h.querySelector("[data-scope-name]");
+        var sub = ownMark(h, "[data-shell-subtitle]") || h.querySelector("[data-scope-sub]");
         var items = Array.prototype.map.call(
           h.querySelectorAll("[data-shell-item]"),
           function(a) {
@@ -155,13 +165,54 @@ public enum ShellBridge {
         if (fold) {
           items.push({ id: "sidebar", label: fold.getAttribute("aria-label") || "Sidebar", icon: "sidebar", href: null });
         }
+        // A title that is (or holds) a link leads somewhere: the bar's
+        // title becomes a button that clicks it.
+        var titleLink = name && name.matches("[data-shell-title]")
+          ? (name.closest("a[href]") || name.querySelector("a[href]")) : null;
         return {
+          titleHref: titleLink ? titleLink.getAttribute("href") : null,
           // A value on the header element itself wins; else the
           // marked element's words.
           title: h.getAttribute("data-shell-title") || (name ? (name.textContent || "").replace(/\\s+/g, " ").trim() : null) || null,
           subtitle: sub ? ((sub.textContent || "").replace(/\\s+/g, " ").trim() || null) : null,
           items: items
         };
+      }
+
+      // The title's menu ([data-shell-menu]): a nav of ordinary links,
+      // grouped by any [role="group"] with an aria-label, the present one
+      // aria-current. The bar's title opens it as a native menu, so it
+      // is in memory before anyone taps.
+      function linkWords(a) {
+        var c = a.cloneNode(true);
+        Array.prototype.forEach.call(c.querySelectorAll("[data-shell-subtitle]"), function(x) { x.remove(); });
+        var t = c.querySelector("[data-shell-title]");
+        return ((t || c).textContent || "").replace(/\\s+/g, " ").trim();
+      }
+      function readMenu() {
+        var nav = document.querySelector("[data-shell-menu]");
+        if (!nav) { return []; }
+        var groups = [], byEl = [];
+        Array.prototype.forEach.call(nav.querySelectorAll("a[href]"), function(a) {
+          var g = a.closest('[role="group"]');
+          if (g && !nav.contains(g)) { g = null; }
+          var i = byEl.indexOf(g);
+          if (i === -1) {
+            byEl.push(g);
+            groups.push({ label: g ? g.getAttribute("aria-label") : null, items: [] });
+            i = groups.length - 1;
+          }
+          var sub = a.querySelector("[data-shell-subtitle]");
+          var current = a.getAttribute("aria-current");
+          groups[i].items.push({
+            label: a.getAttribute("data-shell-label") || linkWords(a),
+            detail: sub ? ((sub.textContent || "").replace(/\\s+/g, " ").trim() || null) : null,
+            icon: a.getAttribute("data-shell-icon"),
+            href: a.getAttribute("href"),
+            current: !!current && current !== "false"
+          });
+        });
+        return groups;
       }
 
       // The page's own heading is the large title:
@@ -268,6 +319,7 @@ public enum ShellBridge {
           values: readValues(),
           tabs: readTabs(),
           header: readHeader(),
+          menu: readMenu(),
           nav: nav || null
         });
       }
@@ -414,6 +466,24 @@ public enum ShellBridge {
         var h = document.querySelector('[data-shell-chrome="header"]');
         var a = (h && h.querySelector('[data-shell-item="' + id + '"]')) || document.querySelector('[data-shell-item="' + id + '"]');
         if (a) { a.click(); }
+      };
+
+      // The bar's title tapped: click the title's own link.
+      window.__lvShellTitle = function() {
+        var h = document.querySelector('[data-shell-chrome="header"]');
+        var t = h && ownMark(h, "[data-shell-title]");
+        var a = t && (t.closest("a[href]") || t.querySelector("a[href]"));
+        if (a) { a.click(); }
+      };
+
+      // An item chosen from the title's menu: click the menu's own link
+      // with that href, which resolves as a finger's click would.
+      window.__lvShellMenu = function(href) {
+        var nav = document.querySelector("[data-shell-menu]");
+        var links = nav ? nav.querySelectorAll("a[href]") : [];
+        for (var i = 0; i < links.length; i++) {
+          if (links[i].getAttribute("href") === href) { links[i].click(); return; }
+        }
       };
 
       // Handshake ack: only called by native AFTER its chrome is rendered.

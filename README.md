@@ -133,6 +133,7 @@ as the flow's landing: the sheet closes and the screen beneath loads it.
 | `data-shell-present`, `<meta name="shell:present">` | the page | presentation, for navigation with no HTTP response |
 | `<meta name="shell:title">` | the page | the bar's title (falls back to `<title>`) |
 | `data-shell-chrome="header"`, `data-shell-title`, `data-shell-subtitle`, `data-shell-item`, `data-shell-label` | the page's own header | toolbar items the app draws in its place |
+| `data-shell-menu` | a `<nav>` of links (optionally `role="group"` sections) | a native menu under the bar's title; a title that is a link is a button that clicks it |
 | `data-shell-heading`, `data-shell-mark` | the page | the large title, and the picture beside the bar's title |
 | `data-shell-sidebar` | the page's own sidebar | on a wide window its links switch the detail in place instead of pushing (the id `facet-rail` is read the same way, as legacy) |
 | `X-Shell-Minimum-Build` | response header | the oldest app build the server still serves |

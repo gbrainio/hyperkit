@@ -1416,6 +1416,71 @@ struct ScreenChrome: ViewModifier {
 
     private var titleAlignment: HorizontalAlignment { model.wideLayout ? .leading : .center }
 
+    /// The title's menu, as the page declares it (`data-shell-menu`).
+    private var menu: [ShellMenuGroup] { (screen.state?.menu ?? []).filter { !$0.items.isEmpty } }
+
+    /// The bar's title: a native menu when the page declares one, which
+    /// is in memory and opens with no load; a button when the title is a
+    /// link; else words. Either way a choice clicks the page's own link.
+    @ViewBuilder private var titleControl: some View {
+        if !menu.isEmpty {
+            Menu {
+                TitleMenu(groups: menu, screen: screen)
+            } label: {
+                titleLabel(chevron: true)
+            }
+            .buttonStyle(.plain)
+        } else if header?.titleHref != nil {
+            Button {
+                screen.activateTitle()
+            } label: {
+                titleLabel(chevron: false)
+            }
+            .buttonStyle(.plain)
+        } else {
+            titleLabel(chevron: false)
+        }
+    }
+
+    private func titleLabel(chevron: Bool) -> some View {
+        HStack(spacing: 7) {
+            // The place's mark beside its name, as the page draws
+            // it (a logo, an avatar, a lettered badge), floated up
+            // with the title as the App Store floats an app's icon.
+            if let mark = screen.mark, !headingShown {
+                MarkView(mark: mark)
+            }
+            VStack(alignment: titleAlignment, spacing: 1) {
+                // The title, and only ever the title: no spinner, no
+                // "Reconnecting…" (a word that came and went was
+                // "jank"). Blank while the page's
+                // own heading is on screen: the heading is the
+                // large title, and the bar says it only once it
+                // has scrolled away.
+                HStack(spacing: 3) {
+                    Text(title)
+                        .font(titleFont)
+                        .modifier(WideTitleWidth(wide: model.wideLayout))
+                    // A title that opens a menu says so, as the
+                    // platform's own title menus do.
+                    if chevron {
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .opacity(headingShown ? 0 : 1)
+                // One line on a wide window, as Finder names a
+                // window beside its toolbar's controls: a second
+                // line under the title is a phone's.
+                if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
+                    Text(sub).font(type.font(.caption)).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: headingShown)
+    }
+
     func body(content: Content) -> some View {
         content
             // Nothing in the bar for a load or a dropped socket, ever: no
@@ -1519,33 +1584,7 @@ struct ScreenChrome: ViewModifier {
                 // no items is not made, and then a window with its title
                 // bar hidden has nothing to drag by.
                 ToolbarItem(placement: titlePlacement) {
-                    HStack(spacing: 7) {
-                        // The place's mark beside its name, as the page draws
-                        // it (a logo, an avatar, a lettered badge), floated up
-                        // with the title as the App Store floats an app's icon.
-                        if let mark = screen.mark, !headingShown {
-                            MarkView(mark: mark)
-                        }
-                        VStack(alignment: titleAlignment, spacing: 1) {
-                            // The title, and only ever the title: no spinner, no
-                            // "Reconnecting…" (a word that came and went was
-                            // "jank"). Blank while the page's
-                            // own heading is on screen: the heading is the
-                            // large title, and the bar says it only once it
-                            // has scrolled away.
-                            Text(title)
-                                .font(titleFont)
-                                .opacity(headingShown ? 0 : 1)
-                                .modifier(WideTitleWidth(wide: model.wideLayout))
-                            // One line on a wide window, as Finder names a
-                            // window beside its toolbar's controls: a second
-                            // line under the title is a phone's.
-                            if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
-                                Text(sub).font(type.font(.caption)).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .animation(.easeInOut(duration: 0.18), value: headingShown)
+                    titleControl
                 }
                 // A Mac's toolbar wraps each item in a glass capsule; a title
                 // is not a button and wears none (2026-10-22).
@@ -1661,6 +1700,36 @@ struct ScreenChrome: ViewModifier {
                         }
                     }
                 }
+    }
+}
+
+/// The title's menu: one section per group, a checkmark on the page in
+/// view, each item its picture, its words and its line. A choice clicks
+/// the page's own link, so the link's `data-shell` says how it opens.
+struct TitleMenu: View {
+    let groups: [ShellMenuGroup]
+    let screen: ShellScreen
+
+    var body: some View {
+        ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+            Section {
+                ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
+                    Toggle(isOn: Binding(
+                        get: { item.current },
+                        set: { _ in if !item.current { screen.activate(menuItem: item.href) } }
+                    )) {
+                        Label {
+                            Text(item.label)
+                            if let detail = item.detail, !detail.isEmpty { Text(detail) }
+                        } icon: {
+                            if let icon = item.icon { Image(systemName: ShellIconMap.symbol(for: icon)) }
+                        }
+                    }
+                }
+            } header: {
+                if let label = group.label, !label.isEmpty { Text(label) }
+            }
+        }
     }
 }
 

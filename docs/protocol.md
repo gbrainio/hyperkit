@@ -157,6 +157,56 @@ The app draws the bar. The page says what goes in it.
 A tap on a native toolbar button clicks the real element in the page. The
 server decides what a button does by what that element is.
 
+### Where the title leads
+
+The bar's title can lead somewhere, two ways.
+
+A title that is a link, or holds one, makes the bar's title a button. A tap
+clicks your link, so the link's own `data-shell` says how it opens:
+
+```html
+<header data-shell-chrome="header">
+  <a href="/agents" data-shell="sheet" data-shell-title>Ada</a>
+</header>
+```
+
+A `<nav data-shell-menu>` anywhere in the page makes the bar's title open a
+native pull-down menu built from it. The menu is read with every state the
+page reports, so it is in memory before the tap and opens with no load, and
+it follows the page as LiveView patches the nav.
+
+```html
+<nav data-shell-menu>
+  <a href="/agents/new" data-shell="sheet" data-shell-icon="plus">New agent</a>
+  <div role="group" aria-label="Agents">
+    <a href="/agents/1" data-shell="inline" aria-current="page">
+      <span data-shell-title>Ada</span> <span data-shell-subtitle>Working</span>
+    </a>
+    <a href="/agents/2" data-shell="inline">
+      <span data-shell-title>Grace</span> <span data-shell-subtitle>Idle</span>
+    </a>
+  </div>
+</nav>
+```
+
+| In the nav | Says |
+|---|---|
+| `a[href]` | an item. Its words are its text, or its `data-shell-title` element's, or `data-shell-label`. |
+| `role="group"` with `aria-label` | a section of the menu, headed by the label. Links outside any group come first. |
+| `data-shell-subtitle` inside a link | the item's second line |
+| `data-shell-icon` on a link | the item's icon, by the same rule as a tab's |
+| `aria-current` on a link (any value but `false`) | the page in view, drawn with a checkmark |
+
+Choosing an item clicks your link. `data-shell="inline"` replaces the
+current screen's page in place, so the stack does not grow: back from it
+still goes to the screen beneath, not through every item visited. With the
+menu and a title link both present, the menu wins.
+
+A browser shows the nav as the links it is. A build of 0.1.2 or earlier draws
+the title as words and ignores the nav, which stays whatever the page makes
+it; give the same links a place in the page (a sidebar, a list) so an old app
+can reach them.
+
 A build of 0.1.2 or earlier reads the title only from a value on the header
 element, and the title and line only from the legacy `data-scope-name` and
 `data-scope-sub` elements. A header that marks its title and line only with

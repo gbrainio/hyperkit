@@ -1151,3 +1151,87 @@ final class HeaderTitleTests: XCTestCase {
         XCTAssertEqual(s?.header?.subtitle, "Not set up")
     }
 }
+
+/// The bar's title leads somewhere: a title that is a link is a button
+/// that clicks it, and a `<nav data-shell-menu>` is a native menu under
+/// the title, read whole into every state so it opens with no load. A
+/// choice clicks the page's own link, which keeps its own `data-shell`.
+@MainActor
+final class TitleMenuTests: XCTestCase {
+    private func load(_ body: String) async throws -> (ShellScreen, () -> [ShellScreenEvent]) {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        var events: [ShellScreenEvent] = []
+        screen.onEvent = { _, e in events.append(e) }
+        screen.webView.loadHTMLString("<!doctype html><html><body>\(body)</body></html>", baseURL: URL(string: "https://x.test/agents/1")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        return (screen, { events })
+    }
+
+    private func navigation(_ events: () -> [ShellScreenEvent]) async throws -> (URL?, ShellPresentation)? {
+        for _ in 0..<100 {
+            for e in events() { if case .navigate(let url, let present, _) = e { return (url, present) } }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    func testATitleThatIsALinkIsReportedAndClicked() async throws {
+        let (screen, events) = try await load("""
+        <header data-shell-chrome="header"><a href="/agents" data-shell="sheet" data-shell-title>Ada</a></header>
+        """)
+        XCTAssertEqual(screen.state?.header?.title, "Ada")
+        XCTAssertEqual(screen.state?.header?.titleHref, "/agents")
+        screen.activateTitle()
+        let nav = try await navigation(events)
+        XCTAssertEqual(nav?.0?.absoluteString, "https://x.test/agents")
+        XCTAssertEqual(nav?.1, .sheet, "the link's own data-shell")
+    }
+
+    func testATitleWithNoLinkHasNoHref() async throws {
+        let (screen, _) = try await load(#"<header data-shell-chrome="header"><h1 data-shell-title>Ada</h1></header>"#)
+        XCTAssertNil(screen.state?.header?.titleHref)
+        XCTAssertEqual(screen.state?.menu, [])
+    }
+
+    func testTheMenuIsReadInItsGroupsAndAChoiceClicksTheLink() async throws {
+        let (screen, events) = try await load("""
+        <nav data-shell-menu>
+          <a href="/agents/new" data-shell="push" data-shell-icon="plus">New agent</a>
+          <div role="group" aria-label="Agents">
+            <a href="/agents/1" aria-current="page" data-shell="inline"><span data-shell-title>Ada</span>
+              <span data-shell-subtitle>Working</span></a>
+            <a href="/agents/2" data-shell="inline">Grace <span data-shell-subtitle>Idle</span></a>
+          </div>
+        </nav>
+        """)
+        let menu = screen.state?.menu ?? []
+        XCTAssertEqual(menu.count, 2)
+        XCTAssertNil(menu[0].label)
+        XCTAssertEqual(menu[0].items, [ShellMenuItem(label: "New agent", icon: "plus", href: "/agents/new")])
+        XCTAssertEqual(menu[1].label, "Agents")
+        XCTAssertEqual(menu[1].items, [
+            ShellMenuItem(label: "Ada", detail: "Working", href: "/agents/1", current: true),
+            ShellMenuItem(label: "Grace", detail: "Idle", href: "/agents/2")
+        ])
+        screen.activate(menuItem: "/agents/new")
+        let nav = try await navigation(events)
+        XCTAssertEqual(nav?.0?.absoluteString, "https://x.test/agents/new")
+        XCTAssertEqual(nav?.1, .push)
+    }
+
+    func testAMenuInsideTheHeaderDoesNotLendTheTitleItsWords() async throws {
+        let (screen, _) = try await load("""
+        <header data-shell-chrome="header"><nav data-shell-menu><a href="/agents/2"><span data-shell-title>Grace</span></a></nav>
+          <h1 data-shell-title>Ada</h1></header>
+        """)
+        XCTAssertEqual(screen.state?.header?.title, "Ada")
+        XCTAssertEqual(screen.state?.menu.first?.items.first?.label, "Grace")
+    }
+
+    func testAStateWithNoMenuKeyDecodes() throws {
+        let json = #"{"url":"https://x.test/","values":{},"tabs":[],"header":{"title":"A","items":[]}}"#
+        let state = try JSONDecoder().decode(ShellState.self, from: Data(json.utf8))
+        XCTAssertEqual(state.menu, [])
+        XCTAssertNil(state.header?.titleHref)
+    }
+}

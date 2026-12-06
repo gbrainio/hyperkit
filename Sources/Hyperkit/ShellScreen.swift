@@ -294,6 +294,18 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         webView.evaluateJavaScript("window.__lvShellItem(\(jsString(id)))")
     }
 
+    /// The bar's title tapped: click the title's own link. The link's own
+    /// `data-shell` says how it opens.
+    public func activateTitle() {
+        webView.evaluateJavaScript("window.__lvShellTitle()")
+    }
+
+    /// An item chosen from the title's menu: click the menu's link with
+    /// that href. Native never routes.
+    public func activate(menuItem href: String) {
+        webView.evaluateJavaScript("window.__lvShellMenu(\(jsString(href)))")
+    }
+
     /// What marks a document as the shell's at its first byte. The CSS
     /// under `.shell-native` hides the page's own chrome and listens for
     /// the chrome inset.

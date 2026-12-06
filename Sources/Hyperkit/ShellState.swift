@@ -20,6 +20,9 @@ public struct ShellState: Codable, Equatable {
     /// bar from it and the web one hides. Nil when the document has no
     /// such header (a marketing page, the sign-in sheet).
     public var header: ShellHeader?
+    /// The title's menu (`<nav data-shell-menu>`), in its groups: empty
+    /// when the page has none.
+    public var menu: [ShellMenuGroup]
 
     /// From the "title" query: `meta[name="shell:title"]`, else `<title>`.
     public var title: String? { values["title"] ?? nil }
@@ -30,17 +33,19 @@ public struct ShellState: Codable, Equatable {
     public var present: String? { values["present"] ?? nil }
 
     public init(
-        url: String, values: [String: String?] = [:], tabs: [ShellTab] = [], header: ShellHeader? = nil
+        url: String, values: [String: String?] = [:], tabs: [ShellTab] = [], header: ShellHeader? = nil,
+        menu: [ShellMenuGroup] = []
     ) {
         self.url = url
         self.values = values
         self.tabs = tabs
         self.header = header
+        self.menu = menu
     }
 
     // Keys a snapshot may lack (an older bridge, a test fixture) decode to
     // nothing rather than failing (design doc §9).
-    enum CodingKeys: String, CodingKey { case url, values, tabs, header }
+    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -48,6 +53,7 @@ public struct ShellState: Codable, Equatable {
         values = try c.decodeIfPresent([String: String?].self, forKey: .values) ?? [:]
         tabs = try c.decodeIfPresent([ShellTab].self, forKey: .tabs) ?? []
         header = try c.decodeIfPresent(ShellHeader.self, forKey: .header)
+        menu = (try? c.decodeIfPresent([ShellMenuGroup].self, forKey: .menu)) ?? []
     }
 }
 
@@ -61,11 +67,15 @@ public struct ShellHeader: Codable, Equatable {
     public var title: String?
     public var subtitle: String?
     public var items: [ShellHeaderItem]
+    /// The title's own link (`data-shell-title` on an `<a href>`, or on an
+    /// element holding one): the bar's title is a button that clicks it.
+    public var titleHref: String?
 
-    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = []) {
+    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = [], titleHref: String? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.items = items
+        self.titleHref = titleHref
     }
 
     public var back: ShellHeaderItem? { items.first(where: { $0.id == "back" }) }
@@ -89,6 +99,37 @@ public struct ShellHeaderItem: Codable, Equatable, Identifiable {
         self.label = label
         self.icon = icon
         self.href = href
+    }
+}
+
+/// One group of the title's menu: a `[role="group"]` in the nav and its
+/// `aria-label`, or the nav's ungrouped links, with no label.
+public struct ShellMenuGroup: Codable, Equatable {
+    public var label: String?
+    public var items: [ShellMenuItem]
+
+    public init(label: String? = nil, items: [ShellMenuItem]) {
+        self.label = label
+        self.items = items
+    }
+}
+
+/// One link in the title's menu: its words, a second line
+/// (`data-shell-subtitle` inside the link), an icon, and whether it is the
+/// page in view (`aria-current`). A choice clicks the page's own link.
+public struct ShellMenuItem: Codable, Equatable {
+    public var label: String
+    public var detail: String?
+    public var icon: String?
+    public var href: String
+    public var current: Bool
+
+    public init(label: String, detail: String? = nil, icon: String? = nil, href: String, current: Bool = false) {
+        self.label = label
+        self.detail = detail
+        self.icon = icon
+        self.href = href
+        self.current = current
     }
 }
 
