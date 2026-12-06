@@ -148,6 +148,37 @@ the flow's next page, and an `X-Shell-Present` header on the landing's response
 is not read for it. A build of 0.1.2 or earlier loads a `push` landing in
 place, as it loads every landing. A browser ignores the declaration.
 
+**Keeping a destination ready.** `data-shell-warm` on a link that says
+`popover` or `sheet` asks the app to have that page ready before the tap:
+
+```html
+<a href="/agents" data-shell="popover" data-shell-warm>Switch agent</a>
+```
+
+While a page on the stack carries such a link, the app keeps a screen for its
+URL loaded and connected (its LiveView socket stays up, so it is current when
+shown). Tapping the link shows that screen at once instead of loading one.
+
+- One screen per URL, shared by every page that asks for it.
+- At most two are kept, the top screen's first.
+- When no page on the stack asks for it any more, it is let go.
+- After it closes it is kept ready for next time, loaded back at its own URL
+  if the person went elsewhere inside it.
+- Until it is shown it is not the top screen: the bar, the theme colour and
+  the tabs never read it, and a link or redirect inside it never opens a
+  browser or a presentation.
+- Same origin only.
+
+The page in the warm screen should declare its own presentation
+(`<meta name="shell:present" content="popover">`), as every page of a sheet
+flow does, so that a link inside it to a page that does not is that flow's
+landing.
+
+A build of 0.2.0 or earlier ignores the attribute and loads the page when the
+link is tapped. A browser ignores it too. A page that also wants a browser to
+fetch ahead can add the web's own `<link rel="prefetch" href="/agents">`, which
+the app does not read: a prefetch hint is a fetch, and this is a live screen.
+
 **Links with no word.** On a phone, a same-origin link that goes deeper than
 the current path (`/threads` to `/threads/7`) pushes without being told. A link
 to a file (`download`), another window (`target`), another origin or a `#hash`

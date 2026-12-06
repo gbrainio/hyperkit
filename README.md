@@ -191,6 +191,7 @@ A landing that declares `push` is pushed over the screen beneath instead.
 | `<meta name="shell:account">` | the page | whose pages these are, so an account switch keeps each account's tabs |
 | `data-shell="push \| sheet \| popover \| dismiss \| external \| root \| inline"` | a link | how the navigation is presented |
 | `data-shell-under` | a `push` link | the screen that belongs beneath a deep link |
+| `data-shell-warm` | a `popover` or `sheet` link | keep its page loaded and connected, so it shows at once |
 | `X-Shell-Present` | response header | presentation, decided before the page renders |
 | `data-shell-present`, `<meta name="shell:present">` | the page | presentation, for navigation with no HTTP response |
 | `<meta name="shell:title">` | the page | the bar's title (falls back to `<title>`) |

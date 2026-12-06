@@ -1496,3 +1496,79 @@ final class OpenWindowTests: XCTestCase {
         XCTAssertEqual(model.visible.path.count, 1)
     }
 }
+
+/// Warm presentations: a link that says `data-shell-warm` on a popover or
+/// sheet has its destination made ahead of time, loaded and connected, and
+/// presenting it takes that screen. One per URL, at most two, dropped when
+/// no page on the stack asks, kept for next time after it closes.
+@MainActor
+final class WarmPresentationTests: XCTestCase {
+    private func state(_ url: String, warm: [(String, String)]) -> [String: Any] {
+        ["kind": "state", "url": url, "values": [:], "tabs": hubTabs, "header": NSNull(),
+         "warm": warm.map { ["href": $0.0, "present": $0.1] }]
+    }
+
+    func testTheBridgeReportsWarmPopoverAndSheetLinksOnly() async throws {
+        let s = try await bridgeState("""
+        <a href="/agents" data-shell="popover" data-shell-warm>Agents</a>
+        <a href="/new" data-shell="sheet" data-shell-warm>New</a>
+        <a href="/x" data-shell="push" data-shell-warm>Pushed</a>
+        <a href="/y" data-shell="popover">Cold</a>
+        """)
+        XCTAssertEqual(s?.warm, [ShellWarmLink(href: "https://x.test/agents", present: "popover"),
+                                 ShellWarmLink(href: "https://x.test/new", present: "sheet")])
+    }
+
+    func testAWarmScreenIsMadeAheadSharedAndTakenWhenPresented() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(state("https://x.test/agents/1", warm: [("https://x.test/agents", "popover")]))
+        XCTAssertEqual(model.warm.count, 1)
+        let ready = model.warm[0].screen
+        XCTAssertEqual(ready.requestedURL?.path, "/agents", "loading now, before any tap")
+        XCTAssertFalse(model.allScreens.contains(where: { $0 === ready }), "not a screen of the stack until shown")
+        XCTAssertTrue(model.top === model.root, "never the top screen")
+
+        // A pushed page asking for the same URL shares it.
+        model.present(URL(string: "https://x.test/agents/1/files")!, as: .push)
+        model.visible.path[0].receive(state("https://x.test/agents/1/files", warm: [("https://x.test/agents", "popover")]))
+        XCTAssertEqual(model.warm.count, 1)
+        XCTAssertTrue(model.warm[0].screen === ready)
+
+        model.present(URL(string: "https://x.test/agents")!, as: .popover)
+        XCTAssertTrue(model.popover === ready, "presenting takes the ready screen")
+
+        // While idle it says nothing to the stack: a state from it changes no lane.
+        model.popover = nil
+        XCTAssertTrue(model.isIdleWarm(ready), "kept for next time")
+        ready.receive(state("https://x.test/agents", warm: []))
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+
+    func testAWarmScreenThatWentElsewhereIsBroughtBackWhenItCloses() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(state("https://x.test/agents/1", warm: [("https://x.test/agents", "popover")]))
+        let ready = model.warm[0].screen
+        model.present(URL(string: "https://x.test/agents")!, as: .popover)
+        ready.receive(["kind": "state", "url": "https://x.test/agents/archive", "values": ["present": "popover"], "tabs": [], "header": NSNull()])
+        ready.load(URL(string: "https://x.test/agents/archive")!)
+        model.popover = nil
+        XCTAssertEqual(ready.requestedURL?.path, "/agents", "loaded back at its own URL, ready again")
+    }
+
+    func testWarmScreensAreCappedAndDroppedWhenNoPageAsks() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(state("https://x.test/a", warm: [
+            ("https://x.test/one", "popover"), ("https://x.test/two", "sheet"), ("https://x.test/three", "sheet"),
+            ("https://elsewhere.test/four", "popover")]))
+        XCTAssertEqual(model.warm.map(\.url.path), ["/one", "/two"], "at most two, and only this origin")
+        let dropped = model.warm[0].screen
+        model.root.receive(state("https://x.test/b", warm: []))
+        XCTAssertTrue(model.warm.isEmpty)
+        XCTAssertNil(dropped.onEvent, "stopped when no page asks")
+    }
+
+    func testAnOldStateWithNoWarmKeyDecodes() throws {
+        let json = #"{"url":"https://x.test/","warm":[{"href":"https://x.test/a","present":"drawer"}]}"#
+        XCTAssertEqual(try JSONDecoder().decode(ShellState.self, from: Data(json.utf8)).warm, [], "an unknown presentation is dropped")
+    }
+}

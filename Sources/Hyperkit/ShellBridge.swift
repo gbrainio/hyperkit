@@ -190,6 +190,20 @@ public enum ShellBridge {
         var t = c.querySelector("[data-shell-title]");
         return ((t || c).textContent || "").replace(/\\s+/g, " ").trim();
       }
+      // Links that ask for their destination to be kept ready
+      // (data-shell-warm on a popover or sheet link): the shell makes
+      // that screen ahead of time, loaded and connected.
+      function readWarm() {
+        var out = [];
+        Array.prototype.forEach.call(document.querySelectorAll("a[data-shell-warm][href]"), function(a) {
+          var present = a.getAttribute("data-shell");
+          if ((present === "popover" || present === "sheet") && a.href) {
+            out.push({ href: a.href, present: present });
+          }
+        });
+        return out;
+      }
+
       function readMenu() {
         var nav = document.querySelector("[data-shell-menu]");
         if (!nav) { return []; }
@@ -321,6 +335,7 @@ public enum ShellBridge {
           tabs: readTabs(),
           header: readHeader(),
           menu: readMenu(),
+          warm: readWarm(),
           nav: nav || null
         });
       }

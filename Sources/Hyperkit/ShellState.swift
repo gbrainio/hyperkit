@@ -23,6 +23,9 @@ public struct ShellState: Codable, Equatable {
     /// The title's menu (`<nav data-shell-menu>`), in its groups: empty
     /// when the page has none.
     public var menu: [ShellMenuGroup]
+    /// Destinations the page asks to keep ready (`data-shell-warm` on a
+    /// `popover` or `sheet` link), as absolute URLs.
+    public var warm: [ShellWarmLink]
 
     /// From the "title" query: `meta[name="shell:title"]`, else `<title>`.
     public var title: String? { values["title"] ?? nil }
@@ -37,8 +40,9 @@ public struct ShellState: Codable, Equatable {
 
     public init(
         url: String, values: [String: String?] = [:], tabs: [ShellTab] = [], header: ShellHeader? = nil,
-        menu: [ShellMenuGroup] = []
+        menu: [ShellMenuGroup] = [], warm: [ShellWarmLink] = []
     ) {
+        self.warm = warm
         self.url = url
         self.values = values
         self.tabs = tabs
@@ -48,7 +52,7 @@ public struct ShellState: Codable, Equatable {
 
     // Keys a snapshot may lack (an older bridge, a test fixture) decode to
     // nothing rather than failing (design doc §9).
-    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu }
+    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu, warm }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -57,6 +61,10 @@ public struct ShellState: Codable, Equatable {
         tabs = try c.decodeIfPresent([ShellTab].self, forKey: .tabs) ?? []
         header = try c.decodeIfPresent(ShellHeader.self, forKey: .header)
         menu = (try? c.decodeIfPresent([ShellMenuGroup].self, forKey: .menu)) ?? []
+        // An entry with a presentation this build does not know is dropped.
+        warm = ((try? c.decodeIfPresent([ShellWarmLink].self, forKey: .warm)) ?? []).filter {
+            $0.presentation == .popover || $0.presentation == .sheet
+        }
     }
 }
 
@@ -102,6 +110,19 @@ public struct ShellHeaderItem: Codable, Equatable, Identifiable {
         self.label = label
         self.icon = icon
         self.href = href
+    }
+}
+
+/// A destination kept ready: the link's absolute URL and how it opens.
+public struct ShellWarmLink: Codable, Equatable {
+    public var href: String
+    public var present: String
+    public var presentation: ShellPresentation? { ShellPresentation(rawValue: present) }
+    public var url: URL? { URL(string: href) }
+
+    public init(href: String, present: String) {
+        self.href = href
+        self.present = present
     }
 }
 

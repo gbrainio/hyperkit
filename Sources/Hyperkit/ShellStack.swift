@@ -47,8 +47,91 @@ public final class ShellStackModel: ObservableObject {
     }
     private func laneIndex(_ id: UUID) -> Int? { lanes.firstIndex(where: { $0.id == id }) }
 
-    @Published public var sheet: ShellScreen?
-    @Published public var popover: ShellScreen?
+    @Published public var sheet: ShellScreen? {
+        didSet { if oldValue !== sheet, let old = oldValue { warmReturned(old) } }
+    }
+    @Published public var popover: ShellScreen? {
+        didSet { if oldValue !== popover, let old = oldValue { warmReturned(old) } }
+    }
+
+    // MARK: - Warm screens
+
+    /// Destinations kept ready (`data-shell-warm`): a screen made ahead of
+    /// time, loaded and connected, that presenting the URL takes instead
+    /// of making one. One per URL, shared by every page that asks for it.
+    struct Warm {
+        let url: URL
+        let present: ShellPresentation
+        let screen: ShellScreen
+    }
+    private(set) var warm: [Warm] = []
+    /// The most kept at once: each is a live web view and a connection.
+    public static let warmLimit = 2
+
+    /// Whether a screen is a warm one that is not on screen: it reports
+    /// to no one and never counts as the top screen.
+    func isIdleWarm(_ screen: ShellScreen) -> Bool {
+        screen !== sheet && screen !== popover && warm.contains(where: { $0.screen === screen })
+    }
+
+    /// What the stack's pages ask to keep ready, the top screen's first:
+    /// the visible lane's screens and the sheet.
+    private var warmWanted: [(URL, ShellPresentation)] {
+        var out: [(URL, ShellPresentation)] = []
+        let screens = ([visible.root] + visible.path + [sheet].compactMap { $0 }).reversed()
+        for screen in screens {
+            for link in screen.state?.warm ?? [] {
+                guard let url = link.url, let present = link.presentation,
+                      url.isSameOrigin(as: origin), case .allow = decide(url),
+                      !out.contains(where: { $0.0 == url })
+                else { continue }
+                out.append((url, present))
+            }
+        }
+        return Array(out.prefix(Self.warmLimit))
+    }
+
+    /// Makes what is asked for and not kept, and lets go of what no page
+    /// asks for any more (a warm screen on screen goes when it closes).
+    func reconcileWarm() {
+        guard !stopped else { return }
+        let wanted = warmWanted
+        for entry in warm where !wanted.contains(where: { $0.0 == entry.url && $0.1 == entry.present }) {
+            if entry.screen !== sheet, entry.screen !== popover { entry.screen.stop() }
+        }
+        warm.removeAll { entry in !wanted.contains(where: { $0.0 == entry.url && $0.1 == entry.present }) }
+        for (url, present) in wanted where !warm.contains(where: { $0.url == url && $0.present == present }) {
+            let screen = makeScreen()
+            screen.chromeInset = 0
+            screen.load(url)
+            #if os(iOS)
+            screen.warmAttach()
+            #endif
+            warm.append(Warm(url: url, present: present, screen: screen))
+        }
+    }
+
+    /// The warm screen for a presentation, when one is kept and free.
+    private func takeWarm(_ url: URL, _ present: ShellPresentation) -> ShellScreen? {
+        guard let entry = warm.first(where: { $0.url == url && $0.present == present }),
+              entry.screen !== sheet, entry.screen !== popover
+        else { return nil }
+        return entry.screen
+    }
+
+    /// A warm screen closed: kept ready for next time, back at its URL if
+    /// it went elsewhere while shown; stopped if no page asks for it now.
+    private func warmReturned(_ screen: ShellScreen) {
+        guard let entry = warm.first(where: { $0.screen === screen }) else {
+            return
+        }
+        let at = screen.state.flatMap { URL(string: $0.url) } ?? screen.requestedURL
+        if at != entry.url { screen.load(entry.url) }
+        #if os(iOS)
+        screen.warmAttach()
+        #endif
+        reconcileWarm()
+    }
     /// The screen the sheet was presented over: where its flow lands.
     /// A sheet over a pushed chat (its settings) lands on that chat, not
     /// on the main root beneath the whole stack (caught in the simulator,
@@ -241,7 +324,8 @@ public final class ShellStackModel: ObservableObject {
         stopped = true
         pathMonitor?.cancel()
         pathMonitor = nil
-        let screens = allScreens + lanes.compactMap(\.drawer) + [prewarmed?.screen].compactMap { $0 }
+        let screens = allScreens + lanes.compactMap(\.drawer) + [prewarmed?.screen].compactMap { $0 } + warm.map(\.screen)
+        warm = []
         prewarmed = nil
         sheet = nil
         popover = nil
@@ -633,6 +717,7 @@ public final class ShellStackModel: ObservableObject {
         (visible.path.last ?? visible.root).setSuspended(false)
         unfoldBar() // the fold belonged to the lane just left
         broadcastChromeInset()
+        reconcileWarm()
     }
 
     /// Lane ↔ tab binding: when a lane ROOT's document declares tabs and its
@@ -842,21 +927,31 @@ public final class ShellStackModel: ObservableObject {
             (visible.path.last ?? visible.root).setSuspended(true)
             if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
         case .sheet:
-            let screen = makeScreen()
-            screen.chromeInset = 0 // over the bar, not under it
-            screen.load(url)
-            #if os(iOS)
-            screen.warmAttach() // sheets paint during their slide-up too
-            #endif
+            let screen: ShellScreen
+            if let ready = takeWarm(url, .sheet) {
+                screen = ready // loaded and connected ahead of time
+            } else {
+                screen = makeScreen()
+                screen.chromeInset = 0 // over the bar, not under it
+                screen.load(url)
+                #if os(iOS)
+                screen.warmAttach() // sheets paint during their slide-up too
+                #endif
+            }
             sheetPresenter = visible.path.last ?? visible.root
             sheet = screen
             // The stack redraws when the sheet's document comes and goes
             // (`sheetConcealed` reads the screen's own flag).
             sheetPending = screen.$documentPending.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         case .popover:
-            let screen = makeScreen()
-            screen.chromeInset = 0
-            screen.load(url)
+            let screen: ShellScreen
+            if let ready = takeWarm(url, .popover) {
+                screen = ready
+            } else {
+                screen = makeScreen()
+                screen.chromeInset = 0
+                screen.load(url)
+            }
             popover = screen
         case .dismiss:
             dismissTop()
@@ -890,6 +985,7 @@ public final class ShellStackModel: ObservableObject {
     public func pathDidChange(_ laneID: UUID) {
         guard laneID == visibleLaneID else { return }
         (visible.path.last ?? visible.root).setSuspended(false)
+        reconcileWarm() // the page popped asked for its own
     }
 
     private func makeScreen() -> ShellScreen {
@@ -948,7 +1044,8 @@ public final class ShellStackModel: ObservableObject {
     /// connects at once (`ShellScreen.setSuspended`), before a person has
     /// looked for it.
     public func setSuspended(_ suspended: Bool) {
-        for screen in allScreens { screen.setSuspended(suspended) }
+        // Warm screens too: they must be current when shown.
+        for screen in allScreens + warm.map(\.screen).filter(isIdleWarm) { screen.setSuspended(suspended) }
     }
 
     private func adopt(_ screen: ShellScreen) {
@@ -957,8 +1054,14 @@ public final class ShellStackModel: ObservableObject {
         screen.chromeInset = chromeInset
         // The WebKit delegate's policy question routes through the SAME
         // resolver as declarations — one path (design doc, layering law).
-        screen.navigationPolicy = { [weak self] url in
+        screen.navigationPolicy = { [weak self, weak screen] url in
             guard let self else { return true }
+            // A warm screen off screen has no say beyond loading its own
+            // origin: it never opens a browser or runs an interceptor.
+            if let screen, self.isIdleWarm(screen) {
+                if case .allow = self.decide(url) { return true }
+                return false
+            }
             return !self.perform(self.decide(url), url: url)
         }
         // The screen is held weakly: this closure lives on the screen, and
@@ -978,6 +1081,9 @@ public final class ShellStackModel: ObservableObject {
         }
         screen.onEvent = { [weak self] s, event in
             guard let self else { return }
+            // A warm screen off screen keeps its state for when it shows
+            // and says nothing to the stack.
+            if self.isIdleWarm(s) { return }
             switch event {
             case .prewarm(let url):
                 // A finger-down is not a tap: only a URL the resolver would
@@ -1025,6 +1131,7 @@ public final class ShellStackModel: ObservableObject {
                 if s === (self.visible.path.last ?? self.visible.root) { self.pageScrolled(down: down) }
             case .state(let state):
                 self.objectWillChange.send() // top/themeColor derive from screens
+                defer { self.reconcileWarm() }
                 // A fold belongs to the page that was scrolled: the screen
                 // in view got a new document, so the bar starts whole
                 // (after an account switch it sat folded on a page nobody
