@@ -5,6 +5,8 @@ Hyperkit (https://github.com/gbrainio/hyperkit) is a Swift package. The app is a
 - https://github.com/gbrainio/hyperkit/blob/main/README.md
 - https://github.com/gbrainio/hyperkit/blob/main/docs/protocol.md
 
+If the skills in https://github.com/gbrainio/hyperkit/tree/main/skills are installed, use them: hyperkit-adopt for this work, hyperkit-verify for step 4.
+
 Do the work in this order and stop after each step to show me what changed.
 
 1. Look at this project and tell me: the web framework and how pages navigate (full page loads, LiveView, Turbo, Livewire, Inertia), where the main navigation and the page header are rendered, and how people sign in. If the framework is not Phoenix LiveView, say so, and say which parts of docs/protocol.md section 7 apply and that they have not been run in an app yet.

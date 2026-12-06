@@ -272,6 +272,22 @@ toggle. Today a wide window shows the popover under the title, like a phone, and
 the page keeps its own sidebar. The full rules are in
 [docs/protocol.md](docs/protocol.md), under "Keeping a destination ready".
 
+## Agent skills
+
+[`skills/`](skills/) holds procedures for a coding agent, one folder each with a
+`SKILL.md`. They point at this guide and the protocol rather than repeat them:
+
+- `hyperkit-adopt`: the order of work for a new app, and the usual traps.
+- `hyperkit-warm-screens`: a switcher or menu that is a web page and opens at once.
+- `hyperkit-self-hosted`: an app whose server address the person types.
+- `hyperkit-mac-windows`: several windows, one model each.
+- `hyperkit-verify`: the check in a simulator and a browser before calling it done.
+- `hyperkit-ship`: TestFlight builds with Xcode Cloud.
+
+Copy or link the folders into your agent's skills folder (for Claude Code,
+`.claude/skills/` in your repository or `~/.claude/skills/`). [PROMPT.md](PROMPT.md)
+is still the one-paste start; it does not need them.
+
 ## Docs
 
 - The site: [gbrainio.github.io/hyperkit](https://gbrainio.github.io/hyperkit/), from `site/`.

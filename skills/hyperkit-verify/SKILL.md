@@ -1,0 +1,59 @@
+---
+name: hyperkit-verify
+description: Use after any change to a Hyperkit app or to the server pages it shows, before calling the work done. Walks protocol section 9 in a simulator and the same pages in a browser, says what to screenshot and what needs a real device.
+---
+
+# Verifying a Hyperkit app
+
+Tests prove the contract; this proves the app. Build and launch the current
+code first: an app already on the simulator may be older than the source.
+
+## In a simulator (phone, then iPad or Mac)
+
+Walk `docs/protocol.md` section 9, in order, and screenshot each:
+
+1. A page with no declarations loads, and its links work.
+2. The tab bar (if any) is native, and the web's own is hidden on a phone.
+3. Each tab keeps its place when you switch away and back.
+4. A sheet link opens a sheet; its last page closes it and the screen beneath
+   shows the landing.
+5. Back from a pushed screen returns to the one beneath, scrolled where it was.
+
+(Item 6, the same pages in a browser, is the next section.) Then the app's own parts:
+
+- The header: title and line in the bar, not over the back button when long;
+  page buttons drawn as toolbar buttons.
+- The title's switcher, if any: opens at once; choosing an item does not add
+  a back button.
+- Light and dark: the bar's colours, `accent-color` tint, the launch colour.
+- A wide window (iPad landscape or Mac): the page keeps its masthead and rails;
+  the toolbar has the title and sections.
+
+The simulator's appearance setting changes what the bar draws: a page that
+does not follow dark mode looks wrong in a dark simulator. Check the setting
+before calling a colour a bug.
+
+## In a browser
+
+Open the same pages at phone width (about 390px) and desktop width:
+
+- Nothing native-only shows: no hidden navs, no empty headers.
+- Every link works as a link; warm and menu links go to real pages.
+- Screenshot both widths next to the app's.
+
+If a change made the web differ, undo it.
+
+## What a simulator cannot show
+
+Say these were not checked unless a device was used:
+
+- Real network conditions: a slow or dropped connection, the reconnect.
+- Background suspension timing, push notifications, the badge.
+- Sign-in flows that hand off to the system (Sign in with Apple, passkeys).
+- Performance on an older phone, and memory with warm screens open.
+- App Store and TestFlight builds (see `hyperkit-ship`).
+
+## Report
+
+List what was walked, with the screenshots, what failed, and what was not
+verified and why.
