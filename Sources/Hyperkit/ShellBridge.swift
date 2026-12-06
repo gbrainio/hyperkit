@@ -336,6 +336,8 @@ public enum ShellBridge {
           header: readHeader(),
           menu: readMenu(),
           warm: readWarm(),
+          // The page's own height, for a popover sized to its content.
+          height: document.body ? Math.ceil(document.body.scrollHeight) : null,
           nav: nav || null
         });
       }
@@ -425,6 +427,10 @@ public enum ShellBridge {
         return false;
       }
 
+      // Set while the bar's title clicks its link, so a popover it opens
+      // can stand under the title.
+      var fromTitle = false;
+
       window.addEventListener("click", function(e) {
         var a = e.target && e.target.closest && e.target.closest("a[href]");
         if (!a) { return; }
@@ -441,7 +447,8 @@ public enum ShellBridge {
           kind: "navigate",
           href: a.href || null,
           present: present,
-          under: a.getAttribute("data-shell-under") || null
+          under: a.getAttribute("data-shell-under") || null,
+          anchor: fromTitle ? "title" : null
         });
       }, true);
 
@@ -489,7 +496,10 @@ public enum ShellBridge {
         var h = document.querySelector('[data-shell-chrome="header"]');
         var t = h && ownMark(h, "[data-shell-title]");
         var a = t && (t.closest("a[href]") || t.querySelector("a[href]"));
-        if (a) { a.click(); }
+        if (a) {
+          fromTitle = true;
+          try { a.click(); } finally { fromTitle = false; }
+        }
       };
 
       // An item chosen from the title's menu: click the menu's own link

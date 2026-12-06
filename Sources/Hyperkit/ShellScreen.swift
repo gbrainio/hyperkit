@@ -302,6 +302,12 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     }
     #endif
 
+    /// The popover this screen's bar's title opened, drawn under the title.
+    @Published public internal(set) var titlePopover: ShellScreen?
+
+    /// Whether the last link the page followed was the bar's title's.
+    public internal(set) var navigatedFromTitle = false
+
     /// The page asked for a new window (`target="_blank"`, `window.open`):
     /// it opens as a pushed screen, through the stack's one resolver, so
     /// another origin still goes outside and a sheet's flow loads it in
@@ -450,6 +456,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             let under = (dict["under"] as? String).flatMap {
                 URL(string: $0, relativeTo: origin)?.absoluteURL
             }
+            navigatedFromTitle = (dict["anchor"] as? String) == "title"
             onEvent?(self, .navigate(url, present, under))
             return
         }

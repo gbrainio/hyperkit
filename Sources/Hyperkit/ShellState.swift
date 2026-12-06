@@ -26,6 +26,9 @@ public struct ShellState: Codable, Equatable {
     /// Destinations the page asks to keep ready (`data-shell-warm` on a
     /// `popover` or `sheet` link), as absolute URLs.
     public var warm: [ShellWarmLink]
+    /// The page's content height (its body's), in CSS pixels: a popover
+    /// under the title is sized to it.
+    public var height: Double?
 
     /// From the "title" query: `meta[name="shell:title"]`, else `<title>`.
     public var title: String? { values["title"] ?? nil }
@@ -52,7 +55,7 @@ public struct ShellState: Codable, Equatable {
 
     // Keys a snapshot may lack (an older bridge, a test fixture) decode to
     // nothing rather than failing (design doc §9).
-    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu, warm }
+    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu, warm, height }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -61,6 +64,7 @@ public struct ShellState: Codable, Equatable {
         tabs = try c.decodeIfPresent([ShellTab].self, forKey: .tabs) ?? []
         header = try c.decodeIfPresent(ShellHeader.self, forKey: .header)
         menu = (try? c.decodeIfPresent([ShellMenuGroup].self, forKey: .menu)) ?? []
+        height = try? c.decodeIfPresent(Double.self, forKey: .height)
         // An entry with a presentation this build does not know is dropped.
         warm = ((try? c.decodeIfPresent([ShellWarmLink].self, forKey: .warm)) ?? []).filter {
             $0.presentation == .popover || $0.presentation == .sheet

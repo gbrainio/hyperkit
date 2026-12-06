@@ -123,7 +123,7 @@ Three places can say it. The first that speaks wins.
 |---|---|
 | `push` | pushes a new screen onto the tab's stack |
 | `sheet` | opens a sheet with a stack of its own |
-| `popover` | opens a popover over the screen |
+| `popover` | opens a popover over the screen. On a phone it is drawn as a sheet, except one the bar's title opened (below). |
 | `dismiss` | closes whatever is on top (a popover, a sheet, or the pushed screen). With nothing to close, the link loads as a plain link. |
 | `external` | hands the URL to the system (Safari, another app) |
 | `root` | reserved. Today it loads in place. |
@@ -256,6 +256,22 @@ it follows the page as LiveView patches the nav.
 | `data-shell-subtitle` inside a link | the item's second line |
 | `data-shell-icon` on a link | the item's icon, by the same rule as a tab's |
 | `aria-current` on a link (any value but `false`) | the page in view, drawn with a checkmark |
+
+A title link that says `data-shell="popover"` opens its popover under the
+title, and it stays a popover on a phone too rather than becoming a sheet.
+It has no bar of its own, it is up to 360 points wide, and it is as tall as
+its page's body, up to 60% of the window. With `data-shell-warm` it shows at
+once; that is the switcher:
+
+```html
+<header data-shell-chrome="header">
+  <a href="/agents" data-shell="popover" data-shell-warm data-shell-title>Ada</a>
+</header>
+```
+
+Any other popover keeps its form: a sheet on a phone, a popover over the
+window elsewhere. A build of 0.2.0 or earlier draws a title popover the same
+way as any other.
 
 Choosing an item clicks your link. `data-shell="inline"` replaces the
 current screen's page in place, so the stack does not grow: back from it

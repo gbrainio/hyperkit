@@ -1572,3 +1572,49 @@ final class WarmPresentationTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ShellState.self, from: Data(json.utf8)).warm, [], "an unknown presentation is dropped")
     }
 }
+
+/// A popover the bar's title opened stands under the title, a popover on
+/// a phone too, sized to its page; every other popover keeps today's form.
+@MainActor
+final class TitlePopoverTests: XCTestCase {
+    func testAPopoverFromTheTitleIsAnchoredToItAndOthersAreNot() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents/1", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.root.receive(["kind": "navigate", "href": "https://x.test/agents", "present": "popover", "anchor": "title"])
+        XCTAssertNotNil(model.popover)
+        XCTAssertTrue(model.popoverTitle === model.root)
+        XCTAssertTrue(model.root.titlePopover === model.popover, "the title draws it")
+        model.popover = nil
+        XCTAssertNil(model.root.titlePopover)
+        XCTAssertNil(model.popoverTitle)
+
+        model.root.receive(["kind": "navigate", "href": "https://x.test/help", "present": "popover"])
+        XCTAssertNotNil(model.popover)
+        XCTAssertNil(model.popoverTitle, "any other popover keeps today's form")
+    }
+
+    func testTheBridgeMarksTheTitlesOwnClickAndReportsTheHeight() async throws {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        var anchors: [Bool] = []
+        screen.onEvent = { s, e in if case .navigate = e { anchors.append(s.navigatedFromTitle) } }
+        screen.webView.loadHTMLString("""
+        <!doctype html><html><body style="margin:0"><header data-shell-chrome="header">
+        <a id="t" href="/agents" data-shell="popover" data-shell-title>Ada</a></header>
+        <div style="height:300px"></div></body></html>
+        """, baseURL: URL(string: "https://x.test/agents/1")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertGreaterThanOrEqual(screen.state?.height ?? 0, 300)
+        screen.activateTitle()
+        for _ in 0..<100 where anchors.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        _ = try await screen.webView.evaluateJavaScript("document.getElementById('t').click(); 1")
+        for _ in 0..<100 where anchors.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(anchors, [true, false], "the title's tap is marked; the same link clicked in the page is not")
+    }
+
+    func testThePopoverIsItsPagesHeightUpToMostOfTheWindow() {
+        let window = CGSize(width: 402, height: 874)
+        XCTAssertEqual(TitlePopover.size(content: 300, container: window), CGSize(width: 360, height: 300))
+        XCTAssertEqual(TitlePopover.size(content: 4000, container: window).height, 874 * 0.6, accuracy: 0.5)
+        XCTAssertEqual(TitlePopover.size(content: 20, container: window).height, 120)
+    }
+}

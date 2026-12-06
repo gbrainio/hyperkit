@@ -51,8 +51,18 @@ public final class ShellStackModel: ObservableObject {
         didSet { if oldValue !== sheet, let old = oldValue { warmReturned(old) } }
     }
     @Published public var popover: ShellScreen? {
-        didSet { if oldValue !== popover, let old = oldValue { warmReturned(old) } }
+        didSet {
+            if popover == nil {
+                popoverTitle?.titlePopover = nil
+                popoverTitle = nil
+            }
+            if oldValue !== popover, let old = oldValue { warmReturned(old) }
+        }
     }
+    /// The screen whose bar's title opened the popover: the popover stands
+    /// under that title, a popover on a phone too, sized to its page. Nil
+    /// for any other popover, which keeps today's form (a sheet on a phone).
+    @Published public internal(set) var popoverTitle: ShellScreen?
 
     // MARK: - Warm screens
 
@@ -1125,7 +1135,12 @@ public final class ShellStackModel: ObservableObject {
                     s.load(url)
                     return
                 }
+                let fromTitle = present == .popover && s.navigatedFromTitle
                 self.present(url, as: present, under: under)
+                if fromTitle, let shown = self.popover {
+                    self.popoverTitle = s
+                    s.titlePopover = shown
+                }
 
             case .scroll(let down):
                 if s === (self.visible.path.last ?? self.visible.root) { self.pageScrolled(down: down) }
@@ -1327,6 +1342,7 @@ public struct ShellStack: View {
             Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).allowsHitTesting(false)
         }
         #endif
+        .environment(\.shellContainerSize, container.size)
 
         }
         // The shell's one face, set once here for everything under it:
@@ -1378,7 +1394,12 @@ public struct ShellStack: View {
             }
             .sheetChrome()
         }
-        .popover(item: $model.popover) { screen in
+        // A popover the bar's title opened stands under that title
+        // (ScreenChrome); this one is every other.
+        .popover(item: Binding(
+            get: { model.popoverTitle == nil ? model.popover : nil },
+            set: { model.popover = $0 }
+        )) { screen in
             NavigationStack {
                 ShellScreenView(screen: screen, fallbackColor: model.themeColor)
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
@@ -1624,6 +1645,20 @@ struct ScreenChrome: ViewModifier {
     /// is in memory and opens with no load; a button when the title is a
     /// link; else words. Either way a choice clicks the page's own link.
     @ViewBuilder private var titleControl: some View {
+        titleButton
+            // The popover this title opened, under it: a popover on a
+            // phone too, not a sheet.
+            .popover(isPresented: Binding(
+                get: { screen.titlePopover != nil },
+                set: { if !$0 { model.popover = nil } }
+            )) {
+                if let shown = screen.titlePopover {
+                    TitlePopover(screen: shown, model: model)
+                }
+            }
+    }
+
+    @ViewBuilder private var titleButton: some View {
         if !menu.isEmpty {
             Menu {
                 TitleMenu(groups: menu, screen: screen)
@@ -1901,6 +1936,28 @@ struct ScreenChrome: ViewModifier {
                         }
                     }
                 }
+    }
+}
+
+/// A popover under the bar's title: the page alone, no bar of its own,
+/// as wide as a sidebar and as tall as its page, up to most of the window.
+struct TitlePopover: View {
+    @ObservedObject var screen: ShellScreen
+    let model: ShellStackModel
+    @Environment(\.shellContainerSize) private var container
+
+    static func size(content: Double?, container: CGSize) -> CGSize {
+        let width = min(360, max(container.width - 24, 240))
+        let cap = max(container.height * 0.6, 200)
+        let height = min(max(CGFloat(content ?? Double(cap)), 120), cap)
+        return CGSize(width: width, height: height)
+    }
+
+    var body: some View {
+        let size = Self.size(content: screen.state?.height, container: container)
+        ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+            .frame(width: size.width, height: size.height)
+            .presentationCompactAdaptation(.popover)
     }
 }
 
