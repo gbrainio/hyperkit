@@ -53,6 +53,7 @@ public final class ShellStackModel: ObservableObject {
     @Published public var popover: ShellScreen? {
         didSet {
             if popover == nil {
+                popoverPending = nil
                 popoverTitle?.titlePopover = nil
                 popoverTitle = nil
             }
@@ -155,6 +156,16 @@ public final class ShellStackModel: ObservableObject {
     /// Whether the sheet's web view is hidden behind its wash: while a new
     /// document is on its way (it may be the flow's landing, which must
     /// never paint inside the sheet), and while the landing loads beneath.
+    /// Whether the popover's page is hidden: its flow lands (a page of it
+    /// declared `popover`) and it has begun going to a page it has not
+    /// reported, which may be the landing. It is hidden until that page
+    /// says whether it stays, and a landing closes it unseen.
+    public var popoverConcealed: Bool {
+        guard let popover, popoverDeclared else { return false }
+        return popover.navigating && popover.state != nil
+    }
+    private var popoverPending: AnyCancellable?
+
     public var sheetConcealed: Bool {
         guard let sheet else { return false }
         return (sheet.documentPending && sheet.state != nil) || landingPresenter != nil
@@ -1004,6 +1015,7 @@ public final class ShellStackModel: ObservableObject {
             popover = screen
             popoverPresenter = sheet ?? visible.path.last ?? visible.root
             popoverDeclared = screen.state?.present == ShellPresentation.popover.rawValue
+            popoverPending = screen.$navigating.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         case .dismiss:
             dismissTop()
         case .inline, .external, .root:
@@ -1504,6 +1516,7 @@ public struct ShellStack: View {
         )) { screen in
             NavigationStack {
                 ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+                    .opacity(model.popoverConcealed ? 0 : 1)
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
             }
         }
@@ -2076,6 +2089,9 @@ struct TitlePopover: View {
     var body: some View {
         let size = Self.size(content: screen.state?.height, container: container)
         ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+            // Hidden while a page that may be the landing is on its way
+            // (`popoverConcealed`): the landing never paints in here.
+            .opacity(model.popoverConcealed ? 0 : 1)
             .frame(width: size.width, height: size.height)
             .presentationCompactAdaptation(.popover)
     }

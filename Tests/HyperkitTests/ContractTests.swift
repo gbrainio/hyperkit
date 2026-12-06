@@ -1669,6 +1669,34 @@ final class LandingTests: XCTestCase {
         XCTAssertEqual(model.visible.path.count, 1, "the stack keeps its depth")
     }
 
+    func testAPopoversPageIsHiddenFromTheMomentItNavigatesUntilItStaysOrLands() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents/1"))
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        let popover = model.popover!
+        popover.receive(st("https://x.test/switch", "popover"))
+        XCTAssertFalse(model.popoverConcealed)
+        popover.receive(["kind": "loading", "on": true, "reason": "patch"])
+        XCTAssertFalse(model.popoverConcealed, "a patch stays on the page")
+        popover.receive(["kind": "loading", "on": true, "reason": "redirect"])
+        XCTAssertTrue(model.popoverConcealed, "a LiveView navigation draws its page before it reports")
+        popover.receive(st("https://x.test/switch/archived", "popover"))
+        XCTAssertFalse(model.popoverConcealed, "a page that stays shows")
+        popover.webView(popover.webView, didStartProvisionalNavigation: nil)
+        XCTAssertTrue(model.popoverConcealed, "a new document too")
+        popover.receive(st("https://x.test/agents/2"))
+        XCTAssertNil(model.popover, "the landing closes it, never shown inside")
+    }
+
+    func testAPopoverWhoseFlowDoesNotLandIsNeverHidden() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents/1"))
+        model.present(URL(string: "https://x.test/help")!, as: .popover)
+        model.popover!.receive(st("https://x.test/help"))
+        model.popover!.receive(["kind": "loading", "on": true, "reason": "redirect"])
+        XCTAssertFalse(model.popoverConcealed)
+    }
+
     func testALandingAScreenLowerInTheStackShowsPopsBackToIt() {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)
         model.root.receive(st("https://x.test/"))

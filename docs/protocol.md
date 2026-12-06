@@ -160,6 +160,15 @@ popover closes at once while the screen beneath shows it, by the rules above.
 A popover whose pages never declare `popover` keeps loading its links inside,
 as before. A build of 0.2.0 or earlier keeps every popover's links inside.
 
+From the moment a popover whose flow lands starts going to another page (a new
+document, or a LiveView navigation, its `phx:page-loading-start` of kind
+`redirect`) until that page reports, the popover's page is hidden: the page
+could be the landing, and the landing never paints inside the popover. A page
+that stays shows; a landing closes the popover without having shown. The
+landing is loaded twice, once by the popover, which finds out what it is,
+and once by the screen beneath. A build of 0.2.0 or earlier shows the landing
+in the popover for a few frames before it closes.
+
 A landing that a screen lower in the same stack already shows is a way back
 to it: the app pops to that screen instead of loading the page over the top
 one. From an agent pushed over Home, the switcher's link to Home goes back to
