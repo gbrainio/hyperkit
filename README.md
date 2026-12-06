@@ -140,7 +140,7 @@ as the flow's landing: the sheet closes and the screen beneath loads it.
 
 In a phone-width window (under 768px) the app adds a `shell-native` class to `<html>`
 as each document starts, and sets `--shell-inset-bottom` to the height the tab bar
-covers. Every window the app opens gets `shell-toolbar`. Hide your web chrome under
+covers (`0px` where no bar covers the screen, as in a sheet). Every window the app opens gets `shell-toolbar`. Hide your web chrome under
 those classes. A wide window keeps the page's own masthead and rails.
 
 A screen that is covered or in a hidden tab is disconnected from LiveView and

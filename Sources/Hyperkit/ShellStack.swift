@@ -127,21 +127,31 @@ public final class ShellStackModel: ObservableObject {
         broadcastChromeInset()
     }
 
-    /// What every page should currently pad by: the bar's reach, or nothing
-    /// while the keyboard stands in its place.
-    private var chromeInset: CGFloat { keyboardVisible ? 0 : barInset }
+    /// Whether the glass bar is drawn: a phone-shaped window whose
+    /// lineage declares tabs, with no keyboard in its place. The view
+    /// draws the bar by this, and the inset follows it.
+    public var tabBarShown: Bool { !wideLayout && !lineageTabs.isEmpty && !keyboardVisible }
 
+    /// What every page should currently pad by: the bar's reach while the
+    /// bar is drawn, else nothing (no tabs, a wide window, the keyboard in
+    /// its place). The last measured reach is kept for when it returns.
+    var chromeInset: CGFloat { tabBarShown ? barInset : 0 }
+
+    /// The inset the lanes' pages were last told, so a state that changes
+    /// nothing sends nothing.
+    private var broadcastInset: CGFloat = 0
+
+    /// Lane screens pad by the bar; a sheet or popover covers it and pads
+    /// by nothing.
     private func broadcastChromeInset() {
         let inset = chromeInset
+        guard inset != broadcastInset else { return }
+        broadcastInset = inset
         for lane in lanes {
             ([lane.root] + lane.path).forEach { screen in
                 screen.chromeInset = inset
                 screen.setChromeInset(inset)
             }
-        }
-        if let sheet {
-            sheet.chromeInset = inset
-            sheet.setChromeInset(inset)
         }
     }
 
@@ -233,7 +243,9 @@ public final class ShellStackModel: ObservableObject {
         #else
         false
         #endif
-    }()
+    }() {
+        didSet { broadcastChromeInset() }
+    }
 
     /// Whether the page's own account item is redundant: a phone's bar has
     /// an Account tab; a wide window keeps the web's masthead, with you
@@ -577,6 +589,7 @@ public final class ShellStackModel: ObservableObject {
         visibleLaneID = id
         (visible.path.last ?? visible.root).setSuspended(false)
         unfoldBar() // the fold belonged to the lane just left
+        broadcastChromeInset()
     }
 
     /// Lane ↔ tab binding: when a lane ROOT's document declares tabs and its
@@ -785,6 +798,7 @@ public final class ShellStackModel: ObservableObject {
             if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
         case .sheet:
             let screen = makeScreen()
+            screen.chromeInset = 0 // over the bar, not under it
             screen.load(url)
             #if os(iOS)
             screen.warmAttach() // sheets paint during their slide-up too
@@ -796,6 +810,7 @@ public final class ShellStackModel: ObservableObject {
             sheetPending = screen.$documentPending.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         case .popover:
             let screen = makeScreen()
+            screen.chromeInset = 0
             screen.load(url)
             popover = screen
         case .dismiss:
@@ -982,6 +997,9 @@ public final class ShellStackModel: ObservableObject {
                    s === self.visible.root || self.visible.path.contains(where: { $0 === s }) {
                     self.fallbackTabs = state.tabs
                 }
+                // The bar comes and goes with the tabs the lineage
+                // declares; the inset goes with it.
+                self.broadcastChromeInset()
                 // Who is acting, from any header that says (the roots'): a
                 // Mac's toolbar keeps identity top right on every screen,
                 // pushed ones included.
@@ -1087,7 +1105,7 @@ public struct ShellStack: View {
             // A phone's bar. A Mac has no floating bar:
             // there the toolbar carries the sections as a segmented
             // control and the account as a button (ScreenChrome).
-            if !model.wideLayout, !model.lineageTabs.isEmpty, !model.keyboardVisible {
+            if model.tabBarShown {
                 GlassTabBar(
                     tabs: model.lineageTabs, minimized: model.barMinimized,
                     available: container.size.width - 32 // the 16pt gutters below

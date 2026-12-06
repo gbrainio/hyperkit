@@ -1235,3 +1235,29 @@ final class TitleMenuTests: XCTestCase {
         XCTAssertNil(state.header?.titleHref)
     }
 }
+
+/// `--shell-inset-bottom` is the reach of a bar that is drawn: 0 when no
+/// bar covers the screen (a page with no tabs, a wide window, a sheet).
+@MainActor
+final class BottomInsetTests: XCTestCase {
+    func testTheInsetIsZeroWhenNoBarCoversTheScreen() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.barMeasured(inset: 90)
+        XCTAssertEqual(model.root.chromeInset, 90, "the bar is drawn: pad by its reach")
+
+        model.present(URL(string: "https://x.test/settings")!, as: .sheet)
+        XCTAssertEqual(model.sheet?.chromeInset, 0, "a sheet stands over the bar")
+
+        model.root.receive(["kind": "state", "url": "https://x.test/hub", "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertFalse(model.tabBarShown)
+        XCTAssertEqual(model.root.chromeInset, 0, "a page that declares no tabs has no bar under it")
+
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        XCTAssertEqual(model.root.chromeInset, 90, "the bar is back, and its last reach with it")
+
+        model.wideLayout = true
+        XCTAssertEqual(model.root.chromeInset, 0, "a wide window draws no bar")
+    }
+}

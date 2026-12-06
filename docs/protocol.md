@@ -55,13 +55,17 @@ The app marks the document so CSS can tell where it is:
 | `shell-toolbar` class | every window the app opens | hide web chrome the native toolbar replaces |
 | `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width | hide your web header and tab bar |
 | `shell-drawer` class | a phone screen whose list is shown as a drawer | lay the list out for the drawer |
-| `--shell-inset-bottom` | set to the height the tab bar covers | pad the bottom of the page |
+| `--shell-inset-bottom` | set to the height the tab bar covers, and to `0px` when no bar covers the screen (a page that declares no tabs, a sheet or popover, a wide window, the keyboard up) | pad the bottom of the page |
 
 ```css
 .shell-native .site-header,
 .shell-native nav[data-shell-tabs] { display: none; }
 body { padding-bottom: var(--shell-inset-bottom, 0px); }
 ```
+
+A build of 0.1.2 or earlier kept the last bar's height after the bar went
+away, on a page with no tabs and in a sheet. A browser never sets the
+variable, so the fallback in `var()` applies there.
 
 ## 3. Declarations
 
