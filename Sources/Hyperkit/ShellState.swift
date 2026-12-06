@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// One `state` snapshot from the bridge — the whole content-side story of a
 /// screen at a moment in time (interfaces doc §5). Native diffs successive
@@ -145,10 +150,29 @@ public enum ShellScreenEvent {
     case action(String, [String: String])
 }
 
-/// Semantic icon → SF Symbol. The server never says "SF Symbol" — it says
-/// `bubble`, `brain`, `gear` (design doc §2), and each platform maps for itself.
+/// Semantic icon → SF Symbol. The server says `bubble`, `brain`, `gear`
+/// (design doc §2), and each platform maps for itself. A name the map does
+/// not know is used as an SF Symbol's own name when the system has one by
+/// that name (`folder`, `person.2`); anything else is a circle.
 public enum ShellIconMap {
     public static func symbol(for semantic: String?) -> String {
+        if let mapped = mapped(semantic) { return mapped }
+        if let name = semantic, isSystemSymbol(name) { return name }
+        return "circle"
+    }
+
+    static func isSystemSymbol(_ name: String) -> Bool {
+        guard !name.isEmpty else { return false }
+        #if canImport(UIKit)
+        return UIImage(systemName: name) != nil
+        #elseif canImport(AppKit)
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+        #else
+        return false
+        #endif
+    }
+
+    private static func mapped(_ semantic: String?) -> String? {
         switch semantic {
         case "bubble": return "bubble.left.and.bubble.right"
         case "brain": return "brain"
@@ -174,7 +198,7 @@ public enum ShellIconMap {
         // swap glyph, two panes trading places, which is neither a menu
         // nor a refresh. The tab beneath already says what.
         case "workspaces", "accounts": return "rectangle.2.swap"
-        default: return "circle"
+        default: return nil
         }
     }
 }

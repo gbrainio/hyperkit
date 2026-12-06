@@ -740,6 +740,21 @@ final class IconMapTests: XCTestCase {
         XCTAssertEqual(ShellIconMap.symbol(for: "hexagon-of-doom"), "circle")
         XCTAssertEqual(ShellIconMap.symbol(for: nil), "circle")
     }
+
+    /// A name the map does not know but the system has as an SF Symbol is
+    /// that symbol, so a server can ask for one by its real name.
+    func testAnUnmappedSystemSymbolNameIsThatSymbol() {
+        XCTAssertEqual(ShellIconMap.symbol(for: "folder"), "folder")
+        XCTAssertEqual(ShellIconMap.symbol(for: "person.2"), "person.2")
+        XCTAssertEqual(ShellIconMap.symbol(for: ""), "circle")
+    }
+
+    /// The map wins over a symbol of the same name: old names keep their glyph.
+    func testTheMapStillWinsOverASymbolOfTheSameName() {
+        XCTAssertEqual(ShellIconMap.symbol(for: "gear"), "gearshape")
+        XCTAssertEqual(ShellIconMap.symbol(for: "bubble"), "bubble.left.and.bubble.right")
+        XCTAssertEqual(ShellIconMap.symbol(for: "menu"), "ellipsis")
+    }
 }
 
 
@@ -817,6 +832,16 @@ final class ShellFontTests: XCTestCase {
         let c = ShellConfiguration()
         XCTAssertEqual(c.font(.headline, weight: .semibold), Font.system(.headline).weight(.semibold))
         XCTAssertEqual(c.font(.body, weight: .medium), Font.system(.body).weight(.medium))
+    }
+}
+
+/// On a wide window a link to a row of the page's own sidebar stays in
+/// place. The sidebar is declared with `data-shell-sidebar`; GBrain's
+/// `#facet-rail` id is read too, forever (a name on the wire is forever).
+final class SidebarDeclarationTests: XCTestCase {
+    func testTheBridgeReadsTheSidebarAttributeAndTheLegacyId() {
+        let source = ShellBridge.source(queries: [:])
+        XCTAssertTrue(source.contains(#"querySelectorAll("[data-shell-sidebar] a[href], #facet-rail a[href]")"#))
     }
 }
 

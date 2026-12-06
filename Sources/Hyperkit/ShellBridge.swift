@@ -334,14 +334,16 @@ public enum ShellBridge {
       // (selecting the item), and a patch (the page shows the destination
       // itself: another chat beside the same list, which a new screen
       // blanked and redrew: "this kind of gross flicker"). The breakpoint
-      // is the page's own, the one that marks `shell-native`.
+      // is the page's own, the one that marks `shell-native`. The sidebar
+      // is the element that says `data-shell-sidebar`, or (GBrain's, kept
+      // forever) the one with id `facet-rail`.
       var compact = window.matchMedia("(max-width: 767px)");
       function inPlaceOnWide(a) {
         if (compact.matches) { return false; }
         if (a.getAttribute("data-phx-link") === "patch") { return true; }
         var url;
         try { url = new URL(a.href, location.href); } catch (err) { return false; }
-        var rows = document.querySelectorAll("#facet-rail a[href]");
+        var rows = document.querySelectorAll("[data-shell-sidebar] a[href], #facet-rail a[href]");
         for (var i = 0; i < rows.length; i++) {
           var row;
           try { row = new URL(rows[i].href, location.href); } catch (err) { continue; }
