@@ -295,6 +295,17 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         }
     }
 
+    /// The screen is done (`ShellStackModel.stop()`): nothing more loads,
+    /// the page lets go of its connection, and no event leaves it.
+    public func stop() {
+        loadWatchdog?.cancel()
+        webView.stopLoading()
+        setSuspended(true)
+        onEvent = nil
+        navigationPolicy = { _ in false }
+        presentFromResponse = nil
+    }
+
     /// Native tab tap → click the real anchor. Native never routes (design doc §2).
     public func activate(tab id: String) {
         webView.evaluateJavaScript("window.__lvShellActivate(\(jsString(id)))")

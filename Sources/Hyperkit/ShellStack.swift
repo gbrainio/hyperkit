@@ -188,14 +188,14 @@ public final class ShellStackModel: ObservableObject {
     /// when the network path becomes satisfied, every screen stuck on a
     /// connectivity failure retries itself. Nobody should have to know
     /// which of their screens died while the elevator had no signal.
-    private var pathMonitor: NWPathMonitor?
+    private(set) var pathMonitor: NWPathMonitor?
 
     private func watchReachability() {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, !self.stopped else { return }
                 for lane in self.lanes {
                     ([lane.root] + lane.path)
                         .filter { $0.loadFailure != nil && $0.loadFailure != .hijacked && $0.loadFailure != .outdated }
@@ -214,6 +214,7 @@ public final class ShellStackModel: ObservableObject {
     /// session, and an account switch, which is a link into the other
     /// account's pages and never a session change, was forgotten the moment the app was quit.
     public func start() {
+        guard !stopped else { return }
         root.load(launchURL)
         if let pushed = launchPushURL {
             let screen = makeScreen()
@@ -221,6 +222,28 @@ public final class ShellStackModel: ObservableObject {
             if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
         }
     }
+
+    /// The mirror of `start()`: the network monitor stops, every screen
+    /// stops loading and lets go of its page's connection, and the sheet,
+    /// popover and in-app browser close. A stopped model is done; to show
+    /// another origin, make a new `ShellStackModel` for it and drop this
+    /// one. Cookies are the shared store's and stay.
+    public func stop() {
+        guard !stopped else { return }
+        stopped = true
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        let screens = allScreens + lanes.compactMap(\.drawer) + [prewarmed?.screen].compactMap { $0 }
+        prewarmed = nil
+        sheet = nil
+        popover = nil
+        externalURL = nil
+        drawerLaneID = nil
+        for screen in screens { screen.stop() }
+    }
+
+    /// Whether `stop()` has run.
+    public private(set) var stopped = false
 
     /// Whether the bar has folded to its pill: scrolling down folds it,
     /// scrolling up or a tap unfolds it (the platform's own habit for a

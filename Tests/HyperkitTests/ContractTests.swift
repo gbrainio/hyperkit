@@ -1358,3 +1358,27 @@ final class GenericDeclarationTests: XCTestCase {
         XCTAssertEqual(s?.tabs.map(\.isAccount), [false, true])
     }
 }
+
+/// `stop()` is the mirror of `start()`: an app that changes origin stops
+/// the old model and makes a new one.
+@MainActor
+final class StopTests: XCTestCase {
+    func testStopEndsTheMonitorClosesPresentationsAndSilencesEveryScreen() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.present(URL(string: "https://x.test/settings")!, as: .sheet)
+        let sheet = model.sheet!
+        XCTAssertNotNil(model.pathMonitor)
+
+        model.stop()
+        XCTAssertTrue(model.stopped)
+        XCTAssertNil(model.pathMonitor, "no monitor left running")
+        XCTAssertNil(model.sheet)
+        XCTAssertNil(model.root.onEvent, "a stopped screen reports to no one")
+        XCTAssertNil(sheet.onEvent)
+        XCTAssertEqual(model.root.navigationPolicy?(URL(string: "https://x.test/")!), false, "nothing more loads")
+
+        model.start()
+        XCTAssertEqual(model.root.requestedURL?.path, nil, "a stopped model does not start again")
+    }
+}

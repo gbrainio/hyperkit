@@ -79,6 +79,11 @@ the first screen is made there, and a web view's user agent is fixed when it is 
 One model drives one window. A second window on the same model takes the web views
 from the first.
 
+`stop()` is the mirror of `start()`: the network monitor stops, every screen stops
+loading and lets go of its connection, and any sheet or popover closes. A stopped
+model is done. To point the app at another origin, stop the model and make a new
+one for that origin; the shared cookie store is kept.
+
 ## The server
 
 Every declaration is an attribute, a meta tag or a response header that a browser
