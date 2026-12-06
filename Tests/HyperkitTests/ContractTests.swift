@@ -1618,3 +1618,62 @@ final class TitlePopoverTests: XCTestCase {
         XCTAssertEqual(TitlePopover.size(content: 20, container: window).height, 120)
     }
 }
+
+/// Leaving a popover or sheet: a page that does not declare the
+/// presentation is the landing, shown by the screen beneath in place; a
+/// `push` landing is pushed only when it is beneath that screen's page, so
+/// choosing another item never grows the stack.
+@MainActor
+final class LandingTests: XCTestCase {
+    private func st(_ url: String, _ present: String? = nil) -> [String: Any] {
+        ["kind": "state", "url": url, "values": present.map { ["present": $0] } ?? [:], "tabs": hubTabs, "header": NSNull()]
+    }
+
+    func testChoosingAnotherAgentFromTheSwitcherLoadsInPlaceAndClosesIt() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents"))
+        model.present(URL(string: "https://x.test/agents/1")!, as: .push)
+        let agent = model.visible.path[0]
+        agent.receive(st("https://x.test/agents/1", "push"))
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        let popover = model.popover!
+        popover.receive(st("https://x.test/switch", "popover"))
+        popover.receive(st("https://x.test/agents/2", "push"))
+        XCTAssertNil(model.popover, "the popover closes at once")
+        let landed = await eventually { agent.requestedURL?.path == "/agents/2" }
+        XCTAssertTrue(landed, "the screen beneath shows it in place")
+        XCTAssertEqual(model.visible.path.count, 1, "a push landing beside the page does not grow the stack")
+    }
+
+    func testAPopoverWhosePagesNeverDeclaredItKeepsItsLinksInside() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents"))
+        model.present(URL(string: "https://x.test/help")!, as: .popover)
+        model.popover!.receive(st("https://x.test/help"))
+        model.popover!.receive(st("https://x.test/help/2"))
+        XCTAssertNotNil(model.popover, "today's behaviour for a popover that never opted in")
+    }
+
+    func testAPushLandingFromAStepPageOfASheetDoesNotPushBesideTheScreenBeneath() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents"))
+        model.present(URL(string: "https://x.test/agents/9")!, as: .push)
+        let agent = model.visible.path[0]
+        agent.receive(st("https://x.test/agents/9", "push"))
+        model.present(URL(string: "https://x.test/agents/9/move")!, as: .sheet)
+        model.sheet!.receive(st("https://x.test/agents/9/move", "sheet"))
+        model.sheet!.receive(st("https://x.test/agents/9/move/step-2", "sheet"))
+        model.sheet!.receive(st("https://x.test/agents/2", "push"))
+        let landed = await eventually { agent.requestedURL?.path == "/agents/2" }
+        XCTAssertTrue(landed)
+        XCTAssertEqual(model.visible.path.count, 1, "the stack keeps its depth")
+    }
+
+    func testBeneathIsTheRuleALinkWithNoWordPushesBy() {
+        func u(_ p: String) -> URL { URL(string: "https://x.test" + p)! }
+        XCTAssertTrue(ShellStackModel.isBeneath(u("/agents/9"), u("/agents")))
+        XCTAssertTrue(ShellStackModel.isBeneath(u("/agents/9/files"), u("/agents/9")))
+        XCTAssertFalse(ShellStackModel.isBeneath(u("/agents/2"), u("/agents/9")))
+        XCTAssertFalse(ShellStackModel.isBeneath(u("/agents"), u("/agents/9")))
+    }
+}

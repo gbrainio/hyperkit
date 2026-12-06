@@ -178,7 +178,8 @@ Link beats header beats meta.
 
 Every page of a flow shown in a sheet declares `sheet`. A page that does not is taken
 as the flow's landing: the sheet closes and the screen beneath loads it.
-A landing that declares `push` is pushed over the screen beneath instead.
+A landing that declares `push` and lies beneath that screen's page is pushed over
+it instead. A popover whose pages declare `popover` lands the same way.
 
 ### Vocabulary
 

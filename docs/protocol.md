@@ -148,6 +148,18 @@ the flow's next page, and an `X-Shell-Present` header on the landing's response
 is not read for it. A build of 0.1.2 or earlier loads a `push` landing in
 place, as it loads every landing. A browser ignores the declaration.
 
+A `push` landing is pushed only when it lies beneath the page of the screen
+beneath, by the same rule as a link with no word (`/agents` to `/agents/9`).
+A landing beside that page (`/agents/9` to `/agents/2`) loads in its place,
+so choosing another record from a sheet or popover never grows the stack. A
+build of 0.2.0 pushes every `push` landing.
+
+A popover's flow lands the same way once one of its pages has declared
+`popover`: a link inside it to a page that does not is the landing, and the
+popover closes at once while the screen beneath shows it, by the rules above.
+A popover whose pages never declare `popover` keeps loading its links inside,
+as before. A build of 0.2.0 or earlier keeps every popover's links inside.
+
 **Keeping a destination ready.** `data-shell-warm` on a link that says
 `popover` or `sheet` asks the app to have that page ready before the tap:
 

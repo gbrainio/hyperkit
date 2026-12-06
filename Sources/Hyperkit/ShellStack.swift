@@ -963,11 +963,67 @@ public final class ShellStackModel: ObservableObject {
                 screen.load(url)
             }
             popover = screen
+            popoverPresenter = sheet ?? visible.path.last ?? visible.root
+            popoverDeclared = screen.state?.present == ShellPresentation.popover.rawValue
         case .dismiss:
             dismissTop()
         case .inline, .external, .root:
             break // inline: the web view's own business; root: reserved
         }
+    }
+
+    /// Where a popover was opened from: where its flow lands.
+    private weak var popoverPresenter: ShellScreen?
+    /// Whether one of the popover's pages has declared `popover`, which
+    /// makes its flow one that lands (see the state handler).
+    private var popoverDeclared = false
+
+    /// A sheet's or popover's flow reached its landing: the screen beneath
+    /// loads it in place, or, when the landing declares `push` and lies
+    /// beneath that screen's page (`/agents` to `/agents/9`), a new screen
+    /// is pushed over it. A landing beside it (`/agents/9` to `/agents/2`)
+    /// loads in place, so choosing another item never grows the stack.
+    /// `holdingUp` keeps the sheet up, behind its wash, until the landing
+    /// reports.
+    private func land(_ url: URL, declared: String?, beneath presenter: ShellScreen, holdingUp: Bool) {
+        // The landing was fetched by the presentation's web view, so the
+        // cookies it set (the session, a closed target's gate pass) are in
+        // the shared store but not yet in the root's process. A timer here
+        // raced that sync and lost: the root asked for the landing without
+        // the cookies, the gate answered, and the person sat on the gate
+        // until a restart. So the screen beneath waits for the store itself.
+        let settle = configuration.settleCookies
+        let here = presenter.state.flatMap { URL(string: $0.url) } ?? presenter.requestedURL
+        if declared == ShellPresentation.push.rawValue, let here, Self.isBeneath(url, here),
+           let i = lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
+            let laneID = lanes[i].id
+            let landing = makeScreen()
+            if holdingUp { landingPresenter = landing }
+            Task { @MainActor in
+                await settle()
+                landing.load(url)
+                #if os(iOS)
+                landing.warmAttach()
+                #endif
+                guard let j = self.laneIndex(laneID) else { return }
+                (self.lanes[j].path.last ?? self.lanes[j].root).setSuspended(true)
+                self.lanes[j].path.append(landing)
+            }
+        } else {
+            if holdingUp { landingPresenter = presenter }
+            Task { @MainActor in
+                await settle()
+                presenter.load(url)
+            }
+        }
+    }
+
+    /// Whether a URL is beneath a page, by the rule a link with no word
+    /// pushes by: more path segments, under the page or under its parent.
+    static func isBeneath(_ url: URL, _ base: URL) -> Bool {
+        let here = base.path.split(separator: "/"), there = url.path.split(separator: "/")
+        guard there.count > here.count else { return false }
+        return zip(here.prefix(max(here.count - 1, 1)), there).allSatisfy { $0 == $1 }
     }
 
     /// Returns whether anything was actually dismissed — callers use the
@@ -1196,18 +1252,25 @@ public final class ShellStackModel: ObservableObject {
                 // reports its landing as its first state, so "the first
                 // document is the link's" was tried and reverted
                 // (2026-10-22).
+                // A popover's flow lands the same way once one of its
+                // pages has declared `popover` (the switcher): a page that
+                // does not is the landing, and the popover closes at once
+                // while the screen beneath loads it. A popover whose pages
+                // never declared it keeps loading its links inside, as
+                // before.
+                if s === self.popover, let url = URL(string: state.url) {
+                    if state.present == ShellPresentation.popover.rawValue {
+                        self.popoverDeclared = true
+                    } else if self.popoverDeclared {
+                        let presenter = self.popoverPresenter ?? (self.visible.path.last ?? self.visible.root)
+                        self.popoverPresenter = nil
+                        self.popover = nil
+                        self.land(url, declared: state.present, beneath: presenter, holdingUp: false)
+                    }
+                }
                 if s === self.sheet,
                    state.present != ShellPresentation.sheet.rawValue,
                    let url = URL(string: state.url) {
-                    // The landing was fetched by the SHEET's web view, so
-                    // the cookies it set (the session, a closed target's
-                    // gate pass) are in the shared store but not yet in
-                    // the root's process. A timer here raced that sync
-                    // and lost: the root asked for the landing without
-                    // the cookies, the gate answered, and the person sat
-                    // on the gate until a restart. So
-                    // the root waits for the store itself.
-                    let settle = self.configuration.settleCookies
                     let presenter = self.sheetPresenter ?? self.root
                     self.sheetPresenter = nil
                     // The screen beneath loads the landing FIRST and the
@@ -1215,31 +1278,7 @@ public final class ShellStackModel: ObservableObject {
                     // that screen reports its document; dismissing first
                     // showed the stale page beneath, then a blank, while it
                     // fetched.
-                    // A landing that declares `push` is pushed over the
-                    // screen beneath, not loaded in its place, so ‹ goes
-                    // back to the page the flow was opened from.
-                    if state.present == ShellPresentation.push.rawValue,
-                       let i = self.lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
-                        let laneID = self.lanes[i].id
-                        let landing = self.makeScreen()
-                        self.landingPresenter = landing
-                        Task { @MainActor in
-                            await settle()
-                            landing.load(url)
-                            #if os(iOS)
-                            landing.warmAttach()
-                            #endif
-                            guard let j = self.laneIndex(laneID) else { return }
-                            (self.lanes[j].path.last ?? self.lanes[j].root).setSuspended(true)
-                            self.lanes[j].path.append(landing)
-                        }
-                    } else {
-                        self.landingPresenter = presenter
-                        Task { @MainActor in
-                            await settle()
-                            presenter.load(url)
-                        }
-                    }
+                    self.land(url, declared: state.present, beneath: presenter, holdingUp: true)
                 } else if s === self.landingPresenter {
                     self.landingPresenter = nil
                     self.sheet = nil
