@@ -160,6 +160,16 @@ popover closes at once while the screen beneath shows it, by the rules above.
 A popover whose pages never declare `popover` keeps loading its links inside,
 as before. A build of 0.2.0 or earlier keeps every popover's links inside.
 
+A landing that a screen lower in the same stack already shows is a way back
+to it: the app pops to that screen instead of loading the page over the top
+one. From an agent pushed over Home, the switcher's link to Home goes back to
+Home, not to Home with a back arrow to Home. One address is the same origin,
+path (a trailing slash aside) and query; the fragment does not count. The
+screen comes back as it does after a back tap: a LiveView page reconnects and
+renders afresh, and nothing reloads it. Whatever the landing declares, the
+pop wins. A build of 0.2.0 or earlier loads every landing by the rules above.
+A browser has no stack and follows the link.
+
 **Keeping a destination ready.** `data-shell-warm` on a link that says
 `popover` or `sheet` asks the app to have that page ready before the tap:
 

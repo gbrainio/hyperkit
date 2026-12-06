@@ -302,6 +302,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     }
     #endif
 
+    /// The page this screen shows: its document's URL once it has
+    /// reported, else the one it was asked to load.
+    var address: URL? { state.flatMap { URL(string: $0.url) } ?? requestedURL }
+
     /// The popover this screen's bar's title opened, drawn under the title.
     @Published public internal(set) var titlePopover: ShellScreen?
 

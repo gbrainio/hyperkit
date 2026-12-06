@@ -1669,6 +1669,41 @@ final class LandingTests: XCTestCase {
         XCTAssertEqual(model.visible.path.count, 1, "the stack keeps its depth")
     }
 
+    func testALandingAScreenLowerInTheStackShowsPopsBackToIt() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/"))
+        model.present(URL(string: "https://x.test/agents/1")!, as: .push)
+        let agent = model.visible.path[0]
+        agent.receive(st("https://x.test/agents/1", "push"))
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        model.popover!.receive(st("https://x.test/switch", "popover"))
+        model.popover!.receive(st("https://x.test/"))
+        XCTAssertNil(model.popover)
+        XCTAssertTrue(model.visible.path.isEmpty, "back on Home, not Home over the agent with a back arrow to Home")
+        XCTAssertNil(model.root.requestedURL, "Home resumes as a pop resumes it; it is not loaded again")
+        XCTAssertEqual(agent.requestedURL?.path, "/agents/1", "nothing loads in the agent's screen")
+    }
+
+    func testASheetsLandingOnALowerScreenPopsAndClosesTheSheetAtOnce() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents"))
+        model.present(URL(string: "https://x.test/agents/1")!, as: .push)
+        model.visible.path[0].receive(st("https://x.test/agents/1", "push"))
+        model.present(URL(string: "https://x.test/agents/1/delete")!, as: .sheet)
+        model.sheet!.receive(st("https://x.test/agents/1/delete", "sheet"))
+        model.sheet!.receive(st("https://x.test/agents/"))
+        XCTAssertNil(model.sheet, "the page beneath is already there, so nothing holds the sheet up")
+        XCTAssertTrue(model.visible.path.isEmpty)
+    }
+
+    func testOneAddressIsOriginPathAndQuery() {
+        func u(_ s: String) -> URL { URL(string: s)! }
+        XCTAssertTrue(ShellStackModel.sameAddress(u("https://x.test/a/"), u("https://x.test/a#top")))
+        XCTAssertTrue(ShellStackModel.sameAddress(u("https://x.test"), u("https://x.test/")))
+        XCTAssertFalse(ShellStackModel.sameAddress(u("https://x.test/a?tab=2"), u("https://x.test/a")))
+        XCTAssertFalse(ShellStackModel.sameAddress(u("https://y.test/a"), u("https://x.test/a")))
+    }
+
     func testBeneathIsTheRuleALinkWithNoWordPushesBy() {
         func u(_ p: String) -> URL { URL(string: "https://x.test" + p)! }
         XCTAssertTrue(ShellStackModel.isBeneath(u("/agents/9"), u("/agents")))

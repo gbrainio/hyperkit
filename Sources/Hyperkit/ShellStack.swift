@@ -1033,6 +1033,21 @@ public final class ShellStackModel: ObservableObject {
         // until a restart. So the screen beneath waits for the store itself.
         let settle = configuration.settleCookies
         let here = presenter.state.flatMap { URL(string: $0.url) } ?? presenter.requestedURL
+        // A landing that a screen lower in the presenter's lane already
+        // shows is a way back to it, not a page over the top one: the
+        // switcher's Home, from an agent pushed over Home, popped to Home
+        // rather than loading Home again with a back arrow to Home. The
+        // screen resumes as a pop resumes it (`pathDidChange`).
+        if let i = lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
+            let screens = [lanes[i].root] + lanes[i].path
+            let top = screens.firstIndex(where: { $0 === presenter }) ?? screens.count
+            if let k = screens.prefix(top).lastIndex(where: { Self.sameAddress($0.address, url) }) {
+                if holdingUp { sheet = nil }
+                lanes[i].path = Array(lanes[i].path.prefix(k))
+                pathDidChange(lanes[i].id)
+                return
+            }
+        }
         if declared == ShellPresentation.push.rawValue, let here, Self.isBeneath(url, here),
            let i = lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
             let laneID = lanes[i].id
@@ -1055,6 +1070,14 @@ public final class ShellStackModel: ObservableObject {
                 presenter.load(url)
             }
         }
+    }
+
+    /// Whether two URLs are one address: the same origin, path (a trailing
+    /// slash aside) and query. The fragment is a place on the page.
+    static func sameAddress(_ a: URL?, _ b: URL) -> Bool {
+        guard let a, a.isSameOrigin(as: b) else { return false }
+        func path(_ u: URL) -> String { u.path.hasSuffix("/") && u.path.count > 1 ? String(u.path.dropLast()) : (u.path.isEmpty ? "/" : u.path) }
+        return path(a) == path(b) && (a.query ?? "") == (b.query ?? "")
     }
 
     /// Whether a URL is beneath a page, by the rule a link with no word
