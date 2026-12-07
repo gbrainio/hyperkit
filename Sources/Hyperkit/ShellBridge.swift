@@ -395,6 +395,25 @@ public enum ShellBridge {
         post({ kind: "prewarm", href: a.href });
       }, true);
 
+      // Press and hold: a link that says how it opens (push, sheet,
+      // popover) may be held for the platform's preview of where it goes.
+      // The shell is told which link is under the finger and how it would
+      // open; every other link is not held at all (no callout), as before.
+      var held = 'a[data-shell="push"], a[data-shell="sheet"], a[data-shell="popover"]';
+      var callout = document.createElement("style");
+      callout.textContent = "a { -webkit-touch-callout: none; } " + held + " { -webkit-touch-callout: default; }";
+      (document.head || document.documentElement).appendChild(callout);
+      window.addEventListener("pointerdown", function(e) {
+        var a = e.target && e.target.closest && e.target.closest(held);
+        if (!a || !a.href) { return; }
+        post({
+          kind: "press",
+          href: a.href,
+          present: a.getAttribute("data-shell"),
+          under: a.getAttribute("data-shell-under") || null
+        });
+      }, true);
+
       // Link interception (interfaces doc §5, `navigate`): CAPTURE phase, so
       // this runs strictly before LiveView's bubble-phase click handlers.
       // Only anchors that explicitly declare a non-inline presentation are

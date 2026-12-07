@@ -194,6 +194,36 @@ final class PrewarmTests: XCTestCase {
         XCTAssertFalse(opened, "a touch-down must not open a browser")
     }
 
+    func testAHeldLinkIsPreviewedInTheScreenItThenOpensIn() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "press", "href": "https://x.test/turns/3", "present": "sheet"])
+        let link = model.root.pressed
+        XCTAssertEqual(link?.present, .sheet)
+
+        let seen = model.root.peek?(link!)
+        XCTAssertNotNil(seen)
+        XCTAssertNil(model.sheet, "a preview is not the sheet yet")
+
+        model.root.peekEnded?(seen!, link)
+        XCTAssertTrue(model.sheet === seen, "the preview becomes the sheet")
+        XCTAssertNil(model.peeked)
+    }
+
+    func testAHeldLinkLetGoOpensNothingAndOneToAnotherOriginIsNotPreviewed() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "press", "href": "https://x.test/agents/9", "present": "push"])
+        let seen = model.root.peek?(model.root.pressed!)
+        model.root.peekEnded?(seen!, nil)
+        XCTAssertNil(model.peeked)
+        XCTAssertTrue(model.visible.path.isEmpty)
+
+        model.root.receive(["kind": "press", "href": "https://elsewhere.test/x", "present": "push"])
+        XCTAssertNil(model.root.peek?(model.root.pressed!), "a hold opens no browser")
+
+        model.root.receive(["kind": "press", "href": "https://x.test/a", "present": "external"])
+        XCTAssertNil(model.root.pressed, "only a link that opens as a screen is held")
+    }
+
     func testPrewarmNeverRunsAnInterceptor() async {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)
         var ran = false

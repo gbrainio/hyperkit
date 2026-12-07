@@ -249,6 +249,77 @@ public final class ShellStackModel: ObservableObject {
     /// by the matching push, replaced by the next prewarm, dropped on use.
     private var prewarmed: (url: URL, screen: ShellScreen)?
 
+    /// The screen a held link is previewing (`ShellScreen.peek`): taken by
+    /// the presentation that opens it, stopped when the person lets go.
+    private(set) var peeked: (url: URL, screen: ShellScreen)?
+
+    /// A screen for where a held link goes, or nil for a URL the resolver
+    /// would not simply load: a hold, like a touch-down, opens no browser
+    /// and runs no interceptor.
+    func peek(_ link: ShellScreen.PressedLink) -> ShellScreen? {
+        guard !stopped, case .allow = decide(link.url) else { return nil }
+        peeked?.screen.stop()
+        let screen: ShellScreen
+        if link.present == .push, let pending = prewarmed, pending.url == link.url {
+            screen = pending.screen // loading since the finger came down
+            prewarmed = nil
+        } else {
+            screen = makeScreen()
+            if link.present != .push { screen.chromeInset = 0 } // over the bar, as it will open
+            screen.load(link.url)
+            #if os(iOS)
+            // Laid out at the window's size from its first frame, as a
+            // screen that is opened is: a page that scrolls to its place
+            // as it loads does so at the width it will be shown at.
+            screen.warmAttach()
+            #endif
+        }
+        peeked = (link.url, screen)
+        return screen
+    }
+
+    /// The preview went away. Tapped, the link opens as it says, in the
+    /// screen that was previewed; let go, that screen is done.
+    func peekEnded(_ screen: ShellScreen, opening link: ShellScreen.PressedLink?, from source: ShellScreen?) {
+        guard peeked?.screen === screen else { return }
+        if let link, let source { follow(link.url, as: link.present, under: link.under, from: source) }
+        // Not taken by what opened (or nothing did): that screen is done.
+        if peeked?.screen === screen {
+            peeked = nil
+            screen.stop()
+        }
+    }
+
+    /// Open a link the resolver allows, as the screen it was followed on
+    /// has it open: a tap and a preview that was tapped go the same way.
+    private func follow(_ url: URL, as present: ShellPresentation, under: URL?, from s: ShellScreen) {
+        // From the screen to the left, a link opens on the main one.
+        if let laneID = drawerLane(of: s) {
+            navigateFromDrawer(url, as: present, laneID: laneID)
+            return
+        }
+        // A sheet or a popover is a flow of its own: a page beneath
+        // one of its pages is its next page, loaded in place (the
+        // launch sheet's organizations, the store's listings).
+        if present == .push, s === sheet || s === popover {
+            s.load(url)
+            return
+        }
+        let fromTitle = present == .popover && s.navigatedFromTitle
+        self.present(url, as: present, under: under)
+        if fromTitle, let shown = popover {
+            popoverTitle = s
+            s.titlePopover = shown
+        }
+    }
+
+    /// The previewed screen for a URL about to be presented, if there is one.
+    private func takePeeked(_ url: URL) -> ShellScreen? {
+        guard let entry = peeked, entry.url == url else { return nil }
+        peeked = nil
+        return entry.screen
+    }
+
     /// The keyboard displaces the glass bar (every chat app's rule): while
     /// it's up the bar leaves and the chrome inset goes to 0, so the
     /// composer keeps ONE constant gap to whatever sits beneath it — glass
@@ -404,9 +475,10 @@ public final class ShellStackModel: ObservableObject {
         pathMonitor?.cancel()
         pathMonitor = nil
         let screens = allScreens + lanes.compactMap(\.drawer) + lanes.flatMap(\.kept) + lanes.compactMap(\.arriving)
-            + [prewarmed?.screen].compactMap { $0 } + warm.map(\.screen)
+            + [prewarmed?.screen, peeked?.screen].compactMap { $0 } + warm.map(\.screen)
         warm = []
         prewarmed = nil
+        peeked = nil
         sheet = nil
         popover = nil
         externalURL = nil
@@ -646,11 +718,16 @@ public final class ShellStackModel: ObservableObject {
             then()
             return
         }
-        let next = makeScreen()
-        next.load(url)
-        #if os(iOS)
-        next.warmAttach(like: lanes[i].root)
-        #endif
+        let next: ShellScreen
+        if let seen = takePeeked(url) {
+            next = seen // previewed: already loading, at the window's size
+        } else {
+            next = makeScreen()
+            next.load(url)
+            #if os(iOS)
+            next.warmAttach(like: lanes[i].root)
+            #endif
+        }
         lanes[i].arriving = next
         Task { @MainActor [weak self, weak next] in
             await next?.drawn(within: Self.arrivalLimit)
@@ -1163,7 +1240,9 @@ public final class ShellStackModel: ObservableObject {
                 if let i = laneIndex(visibleLaneID) { lanes[i].path.append(parent) }
             }
             let screen: ShellScreen
-            if let pending = prewarmed, pending.url == url {
+            if let seen = takePeeked(url) {
+                screen = seen // the preview becomes the screen
+            } else if let pending = prewarmed, pending.url == url {
                 screen = pending.screen // already loading since finger-down
                 prewarmed = nil
             } else {
@@ -1180,7 +1259,9 @@ public final class ShellStackModel: ObservableObject {
             if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
         case .sheet:
             let screen: ShellScreen
-            if let ready = takeWarm(url, .sheet) {
+            if let seen = takePeeked(url) {
+                screen = seen // the preview becomes the sheet
+            } else if let ready = takeWarm(url, .sheet) {
                 screen = ready // loaded and connected ahead of time
             } else {
                 screen = makeScreen()
@@ -1197,7 +1278,9 @@ public final class ShellStackModel: ObservableObject {
             sheetPending = screen.$documentPending.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         case .popover:
             let screen: ShellScreen
-            if let ready = takeWarm(url, .popover) {
+            if let seen = takePeeked(url) {
+                screen = seen
+            } else if let ready = takeWarm(url, .popover) {
                 screen = ready
             } else {
                 screen = makeScreen()
@@ -1432,11 +1515,15 @@ public final class ShellStackModel: ObservableObject {
             guard let self, let screen else { return false }
             return self.presentFromResponse(screen, present, url)
         }
+        screen.peek = { [weak self] link in self?.peek(link) }
+        screen.peekEnded = { [weak self, weak screen] seen, link in self?.peekEnded(seen, opening: link, from: screen) }
         screen.onEvent = { [weak self] s, event in
             guard let self else { return }
             // A warm screen off screen keeps its state for when it shows
             // and says nothing to the stack.
             if self.isIdleWarm(s) || self.isKept(s) { return }
+            // So does one that is only a preview of where a link goes.
+            if self.peeked?.screen === s { return }
             switch event {
             case .prewarm(let url):
                 // A finger-down is not a tap: only a URL the resolver would
@@ -1466,24 +1553,7 @@ public final class ShellStackModel: ObservableObject {
                 // Interceptors + cross-origin defaults outrank the declared
                 // presentation: a push to an intercepted URL stays intercepted.
                 if self.perform(self.decide(url), url: url) { return }
-                // From the screen to the left, a link opens on the main one.
-                if let laneID = self.drawerLane(of: s) {
-                    self.navigateFromDrawer(url, as: present, laneID: laneID)
-                    return
-                }
-                // A sheet or a popover is a flow of its own: a page beneath
-                // one of its pages is its next page, loaded in place (the
-                // launch sheet's organizations, the store's listings).
-                if present == .push, s === self.sheet || s === self.popover {
-                    s.load(url)
-                    return
-                }
-                let fromTitle = present == .popover && s.navigatedFromTitle
-                self.present(url, as: present, under: under)
-                if fromTitle, let shown = self.popover {
-                    self.popoverTitle = s
-                    s.titlePopover = shown
-                }
+                self.follow(url, as: present, under: under, from: s)
 
             case .scroll(let down):
                 if s === (self.visible.path.last ?? self.visible.root) { self.pageScrolled(down: down) }

@@ -281,9 +281,12 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // account's pages. The native pop of a pushed
         // screen is untouched.
         webView.allowsBackForwardNavigationGestures = false
-        // A long-press peek renders in a preview web view that shares this
-        // configuration, bridge and all, and would speak as this screen.
-        webView.allowsLinkPreview = false
+        // A link held down previews where it goes, in a screen of the
+        // stack's own (`UISink`, `peek`). WebKit's own preview is never
+        // shown: it renders in a web view that shares this configuration,
+        // bridge and all, and would speak as this screen. The bridge keeps
+        // every link that does not say how it opens from being held.
+        webView.allowsLinkPreview = true
     }
 
     /// The last URL this screen was ASKED to load. `webView.url` lags until
@@ -407,6 +410,24 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             load(url)
         }
     }
+
+    /// A link the page says opens as a screen, as it was last touched.
+    struct PressedLink: Equatable {
+        var url: URL
+        var present: ShellPresentation
+        var under: URL?
+    }
+
+    /// The link under the finger (bridge `press`), should it be held.
+    var pressed: PressedLink?
+
+    /// A screen showing where a held link goes, made by the stack; nil
+    /// when the link is not one the stack would simply load.
+    var peek: ((PressedLink) -> ShellScreen?)?
+
+    /// The preview went away: with the link when the person tapped it to
+    /// open it, with nil when they let go.
+    var peekEnded: ((ShellScreen, PressedLink?) -> Void)?
 
     /// The screen is done (`ShellStackModel.stop()`): nothing more loads,
     /// the page lets go of its connection, and no event leaves it.
@@ -550,6 +571,20 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             }
             navigatedFromTitle = (dict["anchor"] as? String) == "title"
             onEvent?(self, .navigate(url, present, under))
+            return
+        }
+        if dict["kind"] as? String == "press" {
+            // The link under the finger, should it be held (`peek`).
+            if let url = (dict["href"] as? String).flatMap(URL.init(string:)),
+               let present = (dict["present"] as? String).flatMap(ShellPresentation.init(rawValue:)),
+               [.push, .sheet, .popover].contains(present) {
+                let under = (dict["under"] as? String).flatMap {
+                    URL(string: $0, relativeTo: origin)?.absoluteURL
+                }
+                pressed = PressedLink(url: url, present: present, under: under)
+            } else {
+                pressed = nil
+            }
             return
         }
         if dict["kind"] as? String == "prewarm",
@@ -866,7 +901,104 @@ private final class UISink: NSObject, WKUIDelegate {
         }
         return nil
     }
+
+    #if os(iOS)
+    /// The preview on screen and the link it is of.
+    private var peeking: (screen: ShellScreen, link: ShellScreen.PressedLink)?
+    private var opening = false
+
+    // A link held down. Only a link the page said opens as a screen gets
+    // here (the bridge takes the callout off every other), and it shows
+    // that screen small, with no menu. Anything else shows nothing.
+    func webView(
+        _ webView: WKWebView,
+        contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+        completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
+    ) {
+        guard let owner, let link = owner.pressed, link.url == elementInfo.linkURL,
+              let screen = owner.peek?(link)
+        else {
+            completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil, actionProvider: nil))
+            return
+        }
+        peeking = (screen, link)
+        opening = false
+        completionHandler(UIContextMenuConfiguration(
+            identifier: nil,
+            previewProvider: { PeekController(screen: screen) },
+            actionProvider: nil
+        ))
+    }
+
+    // The preview was tapped: the link opens as it says, in that screen.
+    func webView(
+        _ webView: WKWebView,
+        contextMenuForElement elementInfo: WKContextMenuElementInfo,
+        willCommitWithAnimator animator: UIContextMenuInteractionCommitAnimating
+    ) {
+        guard let peeking else { return }
+        opening = true
+        animator.addCompletion { [weak self] in
+            peeking.screen.webView.transform = .identity // drawn small in the preview
+            self?.owner?.peekEnded?(peeking.screen, peeking.link)
+            self?.peeking = nil
+        }
+    }
+
+    func webView(_ webView: WKWebView, contextMenuDidEndForElement elementInfo: WKContextMenuElementInfo) {
+        guard let peeking, !opening else { return }
+        owner?.peekEnded?(peeking.screen, nil)
+        self.peeking = nil
+    }
+    #endif
 }
+
+#if os(iOS)
+/// What a held link shows: the screen it goes to, as the system sizes it.
+private final class PeekController: UIViewController {
+    let screen: ShellScreen
+
+    init(screen: ShellScreen) {
+        self.screen = screen
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        let web = screen.webView
+        // Seen, not touched: the tap that opens the preview is the
+        // system's, and reached the page under the finger as a click of
+        // its own. The screen takes touches again when it is shown
+        // (`ShellWebView.makeUIView`).
+        web.alpha = 1
+        web.isUserInteractionEnabled = false
+        web.removeFromSuperview()
+        view.clipsToBounds = true
+        view.addSubview(web)
+    }
+
+    // On a phone the preview is narrower than the screen the link opens
+    // in. The page is laid out at that screen's width and drawn smaller,
+    // so it does not change shape (and lose its place in a row scrolled
+    // sideways) when the preview becomes the screen.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let web = screen.webView
+        guard web.superview === view, view.bounds.width > 0 else { return }
+        let full = view.window?.bounds.width ?? view.bounds.width
+        let compact = view.window?.traitCollection.horizontalSizeClass == .compact
+        let scale = compact && full > view.bounds.width ? view.bounds.width / full : 1
+        web.transform = .identity
+        web.bounds = CGRect(x: 0, y: 0, width: view.bounds.width / scale, height: view.bounds.height / scale)
+        web.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        web.transform = CGAffineTransform(scaleX: scale, y: scale)
+    }
+}
+#endif
 
 /// Breaks the WKUserContentController → handler retain cycle.
 /// (ShellScreen rides NavigationStack paths via NSObject's identity-based
@@ -893,11 +1025,11 @@ private final class ScriptSink: NSObject, WKScriptMessageHandler {
 public struct ShellWebView: UIViewRepresentable {
     let screen: ShellScreen
     public init(screen: ShellScreen) { self.screen = screen }
-    public func makeUIView(context: Context) -> WKWebView {
+    public func makeUIView(context: Context) -> ShellWebHost {
         screen.adoptFromWarm() // undo warm-attach invisibility; SwiftUI re-parents
-        return screen.webView
+        return ShellWebHost(screen.webView)
     }
-    public func updateUIView(_ view: WKWebView, context: Context) {}
+    public func updateUIView(_ view: ShellWebHost, context: Context) {}
     /// The container's proposal is the size, full stop. Left to its default,
     /// SwiftUI consults the web view's own fitting size — and a view adopted
     /// from the warm-attach window reports a stale one: every warmed screen
@@ -905,8 +1037,37 @@ public struct ShellWebView: UIViewRepresentable {
     /// side while the never-warmed hub was right (measured 2026-09-22).
     /// Boundary family: a UIKit-side measurement crossed into SwiftUI layout
     /// un-normalized.
-    public func sizeThatFits(_ proposal: ProposedViewSize, uiView: WKWebView, context: Context) -> CGSize? {
+    public func sizeThatFits(_ proposal: ProposedViewSize, uiView: ShellWebHost, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions()
+    }
+}
+
+/// What SwiftUI lays out in a web view's place. SwiftUI gives a view it
+/// has just taken no size at all for a moment before its real one, and a
+/// page that had already drawn (a warm screen, a held link's preview) was
+/// laid out at nothing in between: a row scrolled sideways lost its place
+/// (measured 2026-12-06: its width went 402, 0, 402 and its scroll 2508,
+/// 96, 96). The web view keeps the size it has until this has a real one.
+public final class ShellWebHost: UIView {
+    private let web: WKWebView
+
+    init(_ web: WKWebView) {
+        self.web = web
+        super.init(frame: .zero)
+        clipsToBounds = true // nothing shows until there is a size
+        web.transform = .identity
+        addSubview(web)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        // Another host may have taken the web view since (a screen moves
+        // between places); then it is that host's to size.
+        guard web.superview === self, bounds.width > 0, bounds.height > 0 else { return }
+        if web.frame != bounds { web.frame = bounds }
     }
 }
 #else
