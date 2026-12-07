@@ -94,6 +94,13 @@ public struct ShellConfiguration {
     /// before. Challenges from any other host never reach it.
     public var authenticate: (@MainActor (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?))?
 
+    /// Whether the keyboard keeps WebKit's bar of previous, next and done
+    /// over it when a field in a page is being typed in (iPhone and iPad).
+    /// It is a browser's furniture: an app whose pages are conversations or
+    /// single fields turns it off, and the keyboard then sits directly under
+    /// the page. True, the default, is WebKit as it comes.
+    public var formAccessoryBar: Bool = true
+
     /// Where the update card sends a person: TestFlight for a staging app,
     /// the store for the shipped one. Nil shows the card with no button.
     public var updateURL: URL?

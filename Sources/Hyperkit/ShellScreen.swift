@@ -166,6 +166,30 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         return await authenticate(challenge)
     }
 
+    /// Takes WebKit's previous, next and done bar off the keyboard for this
+    /// screen (`ShellConfiguration.formAccessoryBar`). The bar belongs to
+    /// the view inside the web view that takes the keyboard, so that one
+    /// view is given a subclass, made once, whose accessory is nothing. No
+    /// other web view in the process is touched. Not iOS: nothing to do.
+    public func removeFormAccessoryBar() {
+        #if os(iOS)
+        guard let content = webView.scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).hasPrefix("WKContent") }),
+              let base = object_getClass(content) else { return }
+        let name = NSStringFromClass(base) + "_ShellNoAccessory"
+        var bare: AnyClass? = NSClassFromString(name)
+        if bare == nil, let made = objc_allocateClassPair(base, name, 0) {
+            let selector = #selector(getter: UIResponder.inputAccessoryView)
+            let none: @convention(block) (AnyObject) -> AnyObject? = { _ in nil }
+            if let original = class_getInstanceMethod(base, selector) {
+                class_addMethod(made, selector, imp_implementationWithBlock(none), method_getTypeEncoding(original))
+            }
+            objc_registerClassPair(made)
+            bare = made
+        }
+        if let bare { object_setClass(content, bare) }
+        #endif
+    }
+
     private let uiSink = UISink()
 
     /// The origin this screen trusts bridge messages from (S1: the script-

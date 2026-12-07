@@ -1308,6 +1308,7 @@ public final class ShellStackModel: ObservableObject {
         // holding it here kept every screen alive, with its web view and
         // the page's connection, after the stack let it go.
         screen.authenticate = configuration.authenticate
+        if !configuration.formAccessoryBar { screen.removeFormAccessoryBar() }
         // A link asked for in a new window: the app's window, when it
         // opens one and the resolver would simply load the URL here.
         screen.openWindow = { [weak self] url in

@@ -124,6 +124,11 @@ origin. Every window's model uses the same keys, so a cold start opens at the pl
 the last window remembered. Give a window's model its own `defaults` to keep them
 apart.
 
+**The keyboard's bar.** WebKit puts a bar of previous, next and done over the
+keyboard when a field in a page is typed in. `configuration.formAccessoryBar = false`
+takes it off on iPhone and iPad, for apps whose pages are conversations or
+single fields. The default leaves WebKit as it comes.
+
 A server behind HTTP Basic authentication is answered by
 `configuration.authenticate`, asked only for challenges from the origin. Nil keeps
 WebKit's default handling:
