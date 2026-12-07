@@ -51,6 +51,21 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// sheet hides its web view meanwhile, so a flow's landing never paints
     /// inside it.
     @Published public private(set) var documentPending = false
+
+    /// Waits until the page has drawn itself, or `limit` has passed: its
+    /// document has reported and nothing is on its way (for a page with a
+    /// loading lifecycle, its first connection is up), for a few frames
+    /// running, so what it does as it connects (scrolling to its place) is
+    /// done too.
+    public func drawn(within limit: Duration) async {
+        let clock = ContinuousClock()
+        let end = clock.now + limit
+        var quiet = 0
+        while clock.now < end, quiet < 6 {
+            quiet = (state != nil && !documentPending && !loading && loadFailure == nil) ? quiet + 1 : 0
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+    }
     /// The page has begun going to another page and has not reported it:
     /// a new document (as `documentPending`), or a LiveView navigation
     /// (page-loading `redirect`), whose new page is drawn before its state
@@ -340,14 +355,21 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// a window, which reads as "slide over, THEN the page loads."
     /// SwiftUI's representable re-parents the view when the destination
     /// appears; `ShellWebView.makeUIView` undoes the invisibility.
-    public func warmAttach() {
+    /// `like` is the screen whose place this one will take: the page is
+    /// laid out in that screen's frame, so it does not change shape (and
+    /// move what it scrolled to) when it is shown.
+    public func warmAttach(like other: ShellScreen? = nil) {
         guard webView.superview == nil,
               let window = UIApplication.shared.connectedScenes
                   .compactMap({ $0 as? UIWindowScene })
                   .flatMap(\.windows)
                   .first(where: \.isKeyWindow)
         else { return }
-        webView.frame = window.bounds
+        if let shown = other?.webView, shown.window === window, !shown.bounds.isEmpty {
+            webView.frame = shown.convert(shown.bounds, to: window)
+        } else {
+            webView.frame = window.bounds
+        }
         webView.alpha = 0.02
         webView.isUserInteractionEnabled = false
         window.insertSubview(webView, at: 0)

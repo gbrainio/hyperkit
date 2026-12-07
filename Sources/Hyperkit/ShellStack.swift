@@ -28,6 +28,10 @@ public struct ShellLane: Identifiable {
     /// keeps each current; the shell only bounds how many there are
     /// (`ShellStackModel.keptLimit`).
     public var kept: [ShellScreen] = []
+    /// A root on its way: loading off screen, to take the root's place once
+    /// its page has drawn. The root in view stays until then, so a new page
+    /// never shows blank, half drawn, or jumping to where it scrolls to.
+    public var arriving: ShellScreen?
 }
 
 /// The screen orchestrator (design doc §3–§5): LANES of screens (one per
@@ -399,7 +403,7 @@ public final class ShellStackModel: ObservableObject {
         stopped = true
         pathMonitor?.cancel()
         pathMonitor = nil
-        let screens = allScreens + lanes.compactMap(\.drawer) + lanes.flatMap(\.kept)
+        let screens = allScreens + lanes.compactMap(\.drawer) + lanes.flatMap(\.kept) + lanes.compactMap(\.arriving)
             + [prewarmed?.screen].compactMap { $0 } + warm.map(\.screen)
         warm = []
         prewarmed = nil
@@ -600,12 +604,17 @@ public final class ShellStackModel: ObservableObject {
     /// either way. The drawer shows one page; it is never navigated.
     private func navigateFromDrawer(_ url: URL, as present: ShellPresentation, laneID: UUID) {
         guard let i = laneIndex(laneID) else { return }
-        closeDrawer()
         switch present {
         case .push, .inline, .root:
-            lanes[i].path.removeAll()
-            showRoot(url, in: i)
+            // The list stays until the page is ready to be seen: it slides
+            // away onto a page already drawn.
+            showRoot(url, in: i) { [weak self] in
+                guard let self, let i = self.laneIndex(laneID) else { return }
+                self.lanes[i].path.removeAll()
+                self.closeDrawer()
+            }
         default:
+            closeDrawer()
             self.present(url, as: present)
         }
     }
@@ -613,29 +622,52 @@ public final class ShellStackModel: ObservableObject {
     /// How many roots a lane keeps alive beside the one in view. Each is a
     /// whole page with its connection: enough to flip between the few a
     /// person is working with, few enough to stay light.
-    public static var keptLimit = 3
+    public static var keptLimit = 5
+
+    /// How long a new root may take to draw before it is shown anyway.
+    public static var arrivalLimit: Duration = .milliseconds(900)
 
     /// Put `url` in a lane's root. A root kept from before comes back as
-    /// it stands (no load, no blank frame: its page stayed connected);
-    /// otherwise a new screen loads it. The root it replaces is kept.
-    private func showRoot(_ url: URL, in i: Int) {
-        let old = lanes[i].root
-        guard !Self.sameAddress(old.address, url) else { return }
-        let next: ShellScreen
-        if let j = lanes[i].kept.firstIndex(where: { Self.sameAddress($0.address, url) }) {
-            next = lanes[i].kept.remove(at: j)
-        } else {
-            next = makeScreen()
-            next.load(url)
-            #if os(iOS)
-            next.warmAttach()
-            #endif
+    /// it stands (no load, no blank frame: its page stayed connected).
+    /// Otherwise a new screen loads it off screen and takes the root's
+    /// place once its page has drawn (`ShellScreen.drawn`), or after
+    /// `arrivalLimit`. The root it replaces is kept. `then` runs as the
+    /// root changes.
+    private func showRoot(_ url: URL, in i: Int, then: @escaping () -> Void = {}) {
+        let laneID = lanes[i].id
+        if let waiting = lanes[i].arriving {
+            if Self.sameAddress(waiting.address, url) { return }
+            waiting.stop()
+            lanes[i].arriving = nil
         }
-        lanes[i].kept.append(old)
+        guard !Self.sameAddress(lanes[i].root.address, url) else { then(); return }
+        if let j = lanes[i].kept.firstIndex(where: { Self.sameAddress($0.address, url) }) {
+            setRoot(lanes[i].kept.remove(at: j), in: i)
+            then()
+            return
+        }
+        let next = makeScreen()
+        next.load(url)
+        #if os(iOS)
+        next.warmAttach(like: lanes[i].root)
+        #endif
+        lanes[i].arriving = next
+        Task { @MainActor [weak self, weak next] in
+            await next?.drawn(within: Self.arrivalLimit)
+            guard let self, let next, let i = self.laneIndex(laneID),
+                  self.lanes[i].arriving === next else { return }
+            self.lanes[i].arriving = nil
+            self.setRoot(next, in: i)
+            then()
+        }
+    }
+
+    private func setRoot(_ next: ShellScreen, in i: Int) {
+        lanes[i].kept.append(lanes[i].root)
         while lanes[i].kept.count > Self.keptLimit { lanes[i].kept.removeFirst().stop() }
         lanes[i].root = next
         // What the stack derives from the root in view, said again for a
-        // root that spoke while it was kept.
+        // root that spoke while it was kept or on its way.
         if let state = next.state {
             remember(state, of: next)
             rememberThemeColors(state.themeColors)
@@ -646,7 +678,7 @@ public final class ShellStackModel: ObservableObject {
     /// Whether a screen is a kept root that is not in view: it stays
     /// connected and keeps its own state, and says nothing to the stack.
     func isKept(_ screen: ShellScreen) -> Bool {
-        lanes.contains { $0.kept.contains { $0 === screen } }
+        lanes.contains { $0.arriving === screen || $0.kept.contains { $0 === screen } }
     }
 
     /// Let go of every kept root (memory is short). The roots in view stay.
@@ -1363,7 +1395,7 @@ public final class ShellStackModel: ObservableObject {
         // Warm screens too: they must be current when shown.
         // Warm screens, kept roots and the screens to the left too: they
         // must be current when shown.
-        let offscreen = warm.map(\.screen).filter(isIdleWarm) + lanes.flatMap(\.kept) + lanes.compactMap(\.drawer)
+        let offscreen = warm.map(\.screen).filter(isIdleWarm) + lanes.flatMap(\.kept) + lanes.compactMap(\.arriving) + lanes.compactMap(\.drawer)
         for screen in allScreens + offscreen { screen.setSuspended(suspended) }
     }
 
