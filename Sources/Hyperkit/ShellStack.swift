@@ -1762,6 +1762,39 @@ struct WideTitleWidth: ViewModifier {
     }
 }
 
+/// No wider than `max`, and no wider than what is inside. `frame(maxWidth:)`
+/// also grows to the width it is offered, which left a short title centred
+/// in a wide box and its mark stranded far to its left.
+struct CappedWidth: ViewModifier {
+    var max: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let max {
+            CapWidth(max: max) { content }
+        } else {
+            content
+        }
+    }
+}
+
+struct CapWidth: Layout {
+    var max: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        return view.sizeThatFits(capped(proposal))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+
+    func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: Swift.min(proposal.width ?? max, max), height: proposal.height)
+    }
+}
+
 /// A screen's nav bar, drawn from the header its page declares (design doc
 /// §5, "the header is read two ways"): the name and its line in the
 /// middle, the way back leading, the page's controls trailing. Re-derived
@@ -1947,14 +1980,14 @@ struct ScreenChrome: ViewModifier {
                 .opacity(headingShown ? 0 : 1)
                 // A phone's centred title stays between the bar's buttons:
                 // a long one ran over ‹ (pushed, in a sheet).
-                .frame(maxWidth: model.wideLayout ? nil : Self.compactTitleWidth(container.width))
+                .modifier(CappedWidth(max: model.wideLayout ? nil : Self.compactTitleWidth(container.width)))
                 // One line on a wide window, as Finder names a
                 // window beside its toolbar's controls: a second
                 // line under the title is a phone's.
                 if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
                     Text(sub).font(type.font(.caption)).foregroundStyle(Color.secondary)
                         .lineLimit(1).truncationMode(.tail)
-                        .frame(maxWidth: Self.compactTitleWidth(container.width))
+                        .modifier(CappedWidth(max: Self.compactTitleWidth(container.width)))
                 }
             }
         }
