@@ -157,7 +157,8 @@ public enum ShellBridge {
               label: a.getAttribute("data-shell-label") || a.getAttribute("aria-label") || (a.textContent || "").trim(),
               icon: a.getAttribute("data-shell-icon"),
               href: a.getAttribute("href"),
-              toolbar: a.hasAttribute("data-shell-toolbar") ? true : null
+              toolbar: a.hasAttribute("data-shell-toolbar") ? true : null,
+              wideOnly: a.getAttribute("data-shell-toolbar") === "only" ? true : null
             };
           }
         );
@@ -166,6 +167,11 @@ public enum ShellBridge {
         var fold = document.querySelector('[data-shell-item="sidebar"]');
         if (fold) {
           items.push({ id: "sidebar", label: fold.getAttribute("aria-label") || "Sidebar", icon: "sidebar", href: null });
+        }
+        // The trailing column's fold, the same way.
+        var side = document.querySelector('[data-shell-item="inspector"]');
+        if (side) {
+          items.push({ id: "inspector", label: side.getAttribute("aria-label") || "Inspector", icon: "inspector", href: null });
         }
         // A title that is (or holds) a link leads somewhere: the bar's
         // title becomes a button that clicks it.

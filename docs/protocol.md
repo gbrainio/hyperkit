@@ -55,6 +55,7 @@ The app marks the document so CSS can tell where it is:
 | `shell-toolbar` class | every window where the app draws a toolbar (not an iPad's wide window when the app sets `widePageChrome`: there the page is its own chrome and runs to the top of the screen) | hide web chrome the native toolbar replaces |
 | `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width | hide your web header and tab bar |
 | `shell-drawer` class | a phone screen whose list is shown as a drawer | lay the list out for the drawer |
+| `--shell-inset-top` | set to the height of a Mac window's toolbar when the app has the page run under it (`ShellConfiguration.pageUnderBar`), so a sidebar the page draws is full height; `0px` or unset everywhere else | keep what the page draws clear of the bar: `padding-top: var(--shell-inset-top, 0px)` on each column, and paint what should stand behind the bar |
 | `--shell-inset-bottom` | set to the height the tab bar covers, and to `0px` when no bar covers the screen (a page that declares no tabs, a sheet or popover, a wide window, the keyboard up) | pad the bottom of the page |
 
 ```css
@@ -296,7 +297,8 @@ The app draws the bar. The page says what goes in it.
 | `data-shell-title` | inside that header: the title element. Its text is the bar's title. A value on the header element itself (`<header data-shell-chrome="header" data-shell-title="Harbor">`) wins over it. |
 | `data-shell-subtitle` | inside that header: the line under the title, drawn under it on a phone |
 | `data-shell-item="<role>"`, `data-shell-label` | inside that header: a control the app draws as a toolbar button. A tap clicks your control. |
-| `data-shell-toolbar` | on such a control: draw it in a wide window's toolbar too. A wide window (768px and up) keeps the page's own header and rails, as a browser does, and draws only the items that say this. Hide your own copy of the control under the `shell-toolbar` class. A build of 0.5.1 or earlier draws none of the page's items on a wide window. |
+| `data-shell-toolbar` | on such a control: draw it in a wide window's toolbar too. A wide window (768px and up) keeps the page's own header and rails, as a browser does, and draws only the items that say this. Hide your own copy of the control under the `shell-toolbar` class. A build of 0.5.1 or earlier draws none of the page's items on a wide window. `data-shell-toolbar="only"` keeps the item out of a phone's bar: it is the wide window's alone (a build of 0.11.0 or earlier draws it on a phone too). |
+| `data-shell-item="inspector"` | anywhere in the page: the show/hide of the page's trailing column (an inspector, a detail column). A wide window draws it at the toolbar's trailing edge and a tap clicks the element, as `data-shell-item="sidebar"` does for the sidebar at the leading edge. A phone's bar does not draw it. |
 | `data-shell-chrome="<part>"` | any other web chrome the app replaces (`masthead`, `sidebar-toggle`) |
 
 A tap on a native toolbar button clicks the real element in the page. The

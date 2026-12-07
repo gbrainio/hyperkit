@@ -1415,6 +1415,16 @@ public final class ShellStackModel: ObservableObject {
         #endif
     }
 
+    /// Whether a Mac's page runs under the window's toolbar
+    /// (`ShellConfiguration.pageUnderBar`).
+    public var pageUnderBar: Bool {
+        #if os(macOS)
+        configuration.pageUnderBar
+        #else
+        false
+        #endif
+    }
+
     /// Whether a root screen is drawn with no bar of the shell's, to the
     /// top of the window: a wide window whose chrome is the page's.
     public var pageChrome: Bool { wideLayout && pageChromeOnWide }
@@ -1865,12 +1875,12 @@ struct LaneView: View {
             NavigationStack(path: $lane.path) {
                 // Lazy lanes inherit the current theme while loading —
                 // never a foreign black flash.
-                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChrome)
+                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChrome || model.pageUnderBar, underBar: model.pageUnderBar)
                     // A root swapped for a kept one is another web view.
                     .id(ObjectIdentifier(lane.root))
                     .modifier(ScreenChrome(screen: lane.root, model: model, pushed: false, active: lane.id == model.visibleLaneID))
                     .navigationDestination(for: ShellScreen.self) { screen in
-                        ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+                        ShellScreenView(screen: screen, fallbackColor: model.themeColor, toTop: model.pageUnderBar, underBar: model.pageUnderBar)
                             .modifier(ScreenChrome(screen: screen, model: model, pushed: true, active: lane.id == model.visibleLaneID))
                     }
             }
@@ -2088,7 +2098,14 @@ struct ScreenChrome: ViewModifier {
     /// the leading edge and the page's action at the trailing one. On a wide window,
     /// leading, up against the sidebar's fold and ‹, since the middle is
     /// the section switch and the trailing edge is you.
-    private var titlePlacement: ToolbarItemPlacement { wideBar ? .navigation : .principal }
+    private var titlePlacement: ToolbarItemPlacement { titleLeads ? .navigation : .principal }
+
+    /// A wide window's title stands at the leading edge, unless the page
+    /// runs under the bar: its sidebar is under that edge, and the middle
+    /// is free when there is no section switch.
+    private var titleLeads: Bool {
+        wideBar && !(model.pageUnderBar && model.sectionTabs.count <= 1)
+    }
 
     /// Where a sheet's ✕ stands: a Mac sheet's toolbar drops a
     /// `.primaryAction` item (the app's own report counted one item, the
@@ -2101,7 +2118,7 @@ struct ScreenChrome: ViewModifier {
         #endif
     }
 
-    private var titleAlignment: HorizontalAlignment { wideBar ? .leading : .center }
+    private var titleAlignment: HorizontalAlignment { titleLeads ? .leading : .center }
 
     @Environment(\.shellContainerSize) private var container
 
@@ -2218,7 +2235,9 @@ struct ScreenChrome: ViewModifier {
             // A Mac window's bar always has its faint line under it, the
             // one that separates the title bar from everything else, as
             // the sidebar's does from the content.
-            .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+            // Unless the page runs under it (`pageUnderBar`): then the bar
+            // has no background and the page paints what is behind it.
+            .toolbarBackgroundVisibility(model.pageUnderBar && !presented ? .hidden : .visible, for: .windowToolbar)
             #endif
             #if os(iOS)
             // No navigationSubtitle here: the principal item below draws
@@ -2392,6 +2411,19 @@ struct ScreenChrome: ViewModifier {
                     }
                 }
                 #endif
+                // The trailing column's show/hide (an inspector, a detail
+                // column), at the far trailing edge of a wide window: a tap
+                // clicks the page's own fold, as the sidebar's does.
+                if model.wideLayout, !presented, let fold = header?.inspector {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            screen.activate(item: fold.id)
+                        } label: {
+                            Label(fold.label, systemImage: ShellIconMap.symbol(for: "inspector"))
+                        }
+                        .help(fold.label)
+                    }
+                }
                 ToolbarItemGroup(placement: .primaryAction) {
                     // One role the bar stands in for: `account`, when the
                     // bar has an Account tab (the app's way to the
@@ -2402,7 +2434,7 @@ struct ScreenChrome: ViewModifier {
                     // toolbar (`data-shell-toolbar`): its masthead and rails
                     // are on the page, as in a browser.
                     ForEach((header?.trailing ?? []).filter { item in
-                        (!model.wideLayout || item.toolbar == true) && !(item.id == "account" && model.barPresent)
+                        (model.wideLayout ? item.toolbar == true : item.wideOnly != true) && !(item.id == "account" && model.barPresent)
                     }) { item in
                         Button {
                             screen.activate(item: item.id)
@@ -2668,11 +2700,15 @@ public struct ShellScreenView: View {
     /// The page runs under the status bar to the top of the window (a
     /// wide window whose chrome is the page's): it pads itself.
     var toTop: Bool = false
+    /// The page runs under a toolbar that is still drawn (a Mac's,
+    /// `ShellConfiguration.pageUnderBar`): it is told the bar's height.
+    var underBar: Bool = false
 
-    public init(screen: ShellScreen, fallbackColor: Color? = nil, toTop: Bool = false) {
+    public init(screen: ShellScreen, fallbackColor: Color? = nil, toTop: Bool = false, underBar: Bool = false) {
         self.screen = screen
         self.fallbackColor = fallbackColor
         self.toTop = toTop
+        self.underBar = underBar
     }
 
     /// DEBUG origin hint for the offline card — the app injects it so the
@@ -2702,6 +2738,12 @@ public struct ShellScreenView: View {
             // caret needed revealing — transcript shoved off-screen,
             // composer stranded mid-air (caught on a phone, twice).
             .ignoresSafeArea(.container, edges: toTop ? [.bottom, .top] : .bottom)
+            // The bar the page runs under, measured: the page pads by this.
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                underBar ? proxy.safeAreaInsets.top : 0
+            } action: { inset in
+                screen.setTopInset(inset)
+            }
         .background(
             (screen.state?.themeColor.flatMap(Color.cssHex)
                 ?? fallbackColor

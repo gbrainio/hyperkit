@@ -112,6 +112,18 @@ public struct ShellConfiguration {
     /// shell's toolbar on every wide window.
     public var widePageChrome: Bool = false
 
+    /// On a Mac, let the page run under the window's toolbar to the top of
+    /// the window, so a sidebar it draws is full height, as the system's
+    /// are. The toolbar is still there, with no background of its own: the
+    /// window's buttons, the page's folds, title and items stand over the
+    /// page, and the window drags by it. The page keeps what it draws
+    /// clear of the bar with `var(--shell-inset-top, 0px)`, the bar's
+    /// height, and paints whatever should stand behind it. The title is
+    /// centred, since the leading edge lies over the page's sidebar.
+    /// A sheet is as before. False, the default, ends the page under an
+    /// opaque toolbar.
+    public var pageUnderBar: Bool = false
+
     /// Where the update card sends a person: TestFlight for a staging app,
     /// the store for the shipped one. Nil shows the card with no button.
     public var updateURL: URL?

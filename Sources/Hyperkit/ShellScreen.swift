@@ -518,6 +518,26 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         acked = true
         webView.evaluateJavaScript(isDrawer ? "window.__lvShellAck(\"drawer\");" : "window.__lvShellAck();")
         setChromeInset(isDrawer ? 0 : chromeInset)
+        sendTopInset()
+    }
+
+    /// The height of a toolbar the page runs under (a Mac's,
+    /// `ShellConfiguration.pageUnderBar`); 0 where the page ends under
+    /// the bar. The page pads by `var(--shell-inset-top, 0px)`.
+    public private(set) var topInset: CGFloat = 0
+
+    public func setTopInset(_ inset: CGFloat) {
+        guard inset != topInset else { return }
+        topInset = inset
+        sendTopInset()
+    }
+
+    private func sendTopInset() {
+        webView.evaluateJavaScript(
+            """
+            document.documentElement.style.setProperty("--shell-inset-top", "\(Int(topInset))px");
+            """
+        )
     }
 
     /// The screen to the left of a section's root (the workspaces list
