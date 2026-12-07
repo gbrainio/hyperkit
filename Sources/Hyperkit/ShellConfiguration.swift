@@ -101,6 +101,17 @@ public struct ShellConfiguration {
     /// the page. True, the default, is WebKit as it comes.
     public var formAccessoryBar: Bool = true
 
+    /// On an iPad's wide window, let the page be its own chrome: no bar of
+    /// the shell's over a root screen, and the page runs to the top of the
+    /// window, so a sidebar it draws is full height, as the system's are.
+    /// The page pads itself by `env(safe-area-inset-top)` and keeps its
+    /// own header and buttons, as it does in a browser at that width
+    /// (`shell-toolbar` is not set there). A pushed screen and a sheet
+    /// keep the shell's bar; a phone-shaped window and a Mac, whose window
+    /// needs its toolbar, are as before. False, the default, draws the
+    /// shell's toolbar on every wide window.
+    public var widePageChrome: Bool = false
+
     /// Where the update card sends a person: TestFlight for a staging app,
     /// the store for the shipped one. Nil shows the card with no button.
     public var updateURL: URL?

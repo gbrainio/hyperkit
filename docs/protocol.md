@@ -52,7 +52,7 @@ The app marks the document so CSS can tell where it is:
 
 | On `<html>` | When | Use it to |
 |---|---|---|
-| `shell-toolbar` class | every window the app opens | hide web chrome the native toolbar replaces |
+| `shell-toolbar` class | every window where the app draws a toolbar (not an iPad's wide window when the app sets `widePageChrome`: there the page is its own chrome and runs to the top of the screen) | hide web chrome the native toolbar replaces |
 | `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width | hide your web header and tab bar |
 | `shell-drawer` class | a phone screen whose list is shown as a drawer | lay the list out for the drawer |
 | `--shell-inset-bottom` | set to the height the tab bar covers, and to `0px` when no bar covers the screen (a page that declares no tabs, a sheet or popover, a wide window, the keyboard up) | pad the bottom of the page |
@@ -474,6 +474,24 @@ window.liveSocket && window.liveSocket.connect()
 
 Any object at `window.liveSocket` with those two methods will be called. If
 there is none, nothing happens and the page keeps whatever it has open.
+
+Two kinds of screen are kept connected though they do not show, so that they
+are drawn and current the moment they do:
+
+- The screen to the left of a tab's root (the list, on a phone). The app
+  loads it as soon as a page declares it and keeps it up after it slides
+  away.
+- The last few roots a tab has shown. A link followed in the list puts its
+  page in the tab's root; the root it replaces stays loaded, and going back
+  to its address swaps it in instead of loading it. The oldest is let go
+  past `ShellModel.keptLimit` (three), and all of them when the system says
+  memory is short.
+
+A page needs to do nothing for either. It should expect to stay connected
+while off screen, and not treat a connection as someone looking.
+
+On an iPad a sheet is titled as a phone's is: by its own header, centred,
+not by the document of the page under it.
 
 ### Where a launch opens
 
