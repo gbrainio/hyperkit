@@ -89,6 +89,16 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         if let url = requestedURL { load(url) } else { reload() }
     }
 
+    /// A failure of the network, not of the place: the offline card says
+    /// it, Retry mends it, and a saved place is kept.
+    static func isNetworkFailure(_ error: Error) -> Bool {
+        let e = error as NSError
+        if e.domain == "WebKitErrorDomain" { return true } // policy interruptions: ours
+        return [NSURLErrorNotConnectedToInternet, NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost,
+                NSURLErrorNetworkConnectionLost, NSURLErrorDNSLookupFailed, NSURLErrorInternationalRoamingOff,
+                NSURLErrorDataNotAllowed, NSURLErrorTimedOut, NSURLErrorCancelled].contains(e.code)
+    }
+
     func classify(_ error: Error) {
         loadWatchdog?.cancel()
         documentLoading = false
@@ -240,7 +250,23 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
 
     private var processDeaths: [Date] = []
 
+    /// Loading a place it was not just sent to (a cold start's saved
+    /// place, a reload after its process died): until a document commits,
+    /// an HTTP error answer or a failure that is not the network's goes to
+    /// `restoreFailed`, which may take it so no error page is shown.
+    public internal(set) var restoring = false
+    /// Asked when a restore did not get a page, with the URL that failed.
+    /// True: the stack took it, and the response is not shown.
+    var restoreFailed: ((ShellScreen, URL?) -> Bool)?
+
+    /// Loads a saved place (see `restoring`).
+    public func restore(_ url: URL) {
+        load(url)
+        restoring = true
+    }
+
     public func load(_ url: URL) {
+        restoring = false
         requestedURL = url
         webView.load(URLRequest(url: url))
         armLoadWatchdog()
@@ -553,6 +579,9 @@ extension ShellScreen: WKNavigationDelegate {
             loadFailure = .unreachable
             return
         }
+        // The page is reloaded from its address, which may be gone by now
+        // (a long suspension): the same rules as a cold start's place.
+        restoring = true
         webView.reload()
     }
 
@@ -588,6 +617,7 @@ extension ShellScreen: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        restoring = false
         acked = false
         committedSinceLoad = true
         loadWatchdog?.cancel()
@@ -609,6 +639,12 @@ extension ShellScreen: WKNavigationDelegate {
     ) {
         documentPending = false
         navigating = false
+        if restoring, !Self.isNetworkFailure(error), restoreFailed?(self, requestedURL) == true {
+            restoring = false
+            loadWatchdog?.cancel()
+            documentLoading = false
+            return
+        }
         classify(error)
     }
 
@@ -656,6 +692,17 @@ extension ShellScreen: WKNavigationDelegate {
            ShellConfiguration.outdated(build: build, minimum: minimum) {
             loadWatchdog?.cancel()
             loadFailure = .outdated
+            return decisionHandler(.cancel)
+        }
+        // A restored place that no longer answers (gone, forbidden, the
+        // server failing): the stack drops it rather than show its error
+        // page as the first thing the person sees.
+        if restoring, navigationResponse.isForMainFrame,
+           let response = navigationResponse.response as? HTTPURLResponse,
+           response.statusCode >= 400,
+           restoreFailed?(self, response.url ?? requestedURL) == true {
+            restoring = false
+            loadWatchdog?.cancel()
             return decisionHandler(.cancel)
         }
         guard navigationResponse.isForMainFrame,

@@ -1074,6 +1074,127 @@ final class BarAndResumeTests: XCTestCase {
     }
 }
 
+/// A cold start opens where the app was left: the visible lane's root and
+/// up to three screens pushed over it. A saved place that no longer
+/// answers is dropped and forgotten; a page that turns out to be one lower
+/// in the stack collapses onto it.
+@MainActor
+final class RestoredPlaceTests: XCTestCase {
+    private let origin = URL(string: "https://x.test")!
+    private func st(_ url: String, tabs: [[String: Any]] = []) -> [String: Any] {
+        ["kind": "state", "url": url, "values": [:], "tabs": tabs, "header": NSNull()]
+    }
+    private func model(_ defaults: UserDefaults) -> ShellStackModel {
+        let m = ShellStackModel(origin: origin)
+        m.defaults = defaults
+        return m
+    }
+    private func fresh() -> UserDefaults { UserDefaults(suiteName: "HyperkitTests.place.\(UUID().uuidString)")! }
+
+    func testTheTopThreePushedScreensAreSavedAndPushedAgainTopFirst() {
+        let d = fresh()
+        let m = model(d)
+        m.root.receive(st("https://x.test/agents", tabs: hubTabs))
+        for n in 1...4 {
+            m.present(URL(string: "https://x.test/agents/\(n)")!, as: .push)
+            m.visible.path.last!.receive(st("https://x.test/agents/\(n)"))
+        }
+        XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey),
+                       ["https://x.test/agents/2", "https://x.test/agents/3", "https://x.test/agents/4"])
+        let next = model(d)
+        next.start()
+        XCTAssertEqual(next.root.requestedURL?.path, "/agents")
+        XCTAssertEqual(next.lanes[0].path.map { $0.requestedURL!.path }, ["/agents/2", "/agents/3", "/agents/4"])
+        XCTAssertTrue(next.lanes[0].path.allSatisfy(\.restoring), "each is a restore until its page commits")
+        XCTAssertTrue(next.root.restoring, "the saved root is a restore too; the origin is not")
+    }
+
+    func testAPlaceSavedByAnOlderBuildIsReadAndReplaced() {
+        let d = fresh()
+        d.set("https://x.test/agents/9", forKey: ShellStackModel.rememberedTopKey)
+        let m = model(d)
+        XCTAssertEqual(m.launchPath.map(\.path), ["/agents/9"])
+        m.start()
+        m.rememberPath()
+        XCTAssertNil(d.string(forKey: ShellStackModel.rememberedTopKey))
+        XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey), ["https://x.test/agents/9"])
+    }
+
+    func testARestoredScreenThatNoLongerAnswersIsDroppedAndForgotten() {
+        let d = fresh()
+        d.set(["https://x.test/agents/1", "https://x.test/agents/1/gone"], forKey: ShellStackModel.rememberedPathKey)
+        let m = model(d)
+        m.start()
+        let gone = m.lanes[0].path[1]
+        XCTAssertEqual(gone.restoreFailed?(gone, URL(string: "https://x.test/agents/1/gone")), true, "taken: its error page is not shown")
+        XCTAssertEqual(m.lanes[0].path.map { $0.requestedURL!.path }, ["/agents/1"], "the screen beneath shows")
+        XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey), ["https://x.test/agents/1"],
+                       "the next launch does not try it again")
+    }
+
+    func testARestoredRootThatNoLongerAnswersFallsBackToTheOrigin() async {
+        let d = fresh()
+        d.set("https://x.test/workspaces/7", forKey: ShellStackModel.rememberedURLKey)
+        let m = model(d)
+        m.start()
+        XCTAssertTrue(m.root.restoring)
+        XCTAssertEqual(m.root.restoreFailed?(m.root, URL(string: "https://x.test/workspaces/7")), true)
+        XCTAssertNil(d.string(forKey: ShellStackModel.rememberedURLKey))
+        let atOrigin = await eventually { m.root.requestedURL == self.origin }
+        XCTAssertTrue(atOrigin)
+        XCTAssertEqual(m.root.restoreFailed?(m.root, self.origin), false, "the origin's own error is an ordinary one")
+    }
+
+    func testAPlainLoadIsNotARestore() {
+        let screen = ShellScreen(origin: origin)
+        screen.restore(URL(string: "https://x.test/a")!)
+        XCTAssertTrue(screen.restoring)
+        screen.load(URL(string: "https://x.test/b")!)
+        XCTAssertFalse(screen.restoring)
+    }
+
+    func testAFailureOfTheNetworkKeepsThePlace() {
+        XCTAssertTrue(ShellScreen.isNetworkFailure(URLError(.notConnectedToInternet)))
+        XCTAssertTrue(ShellScreen.isNetworkFailure(URLError(.timedOut)))
+        XCTAssertFalse(ShellScreen.isNetworkFailure(URLError(.badServerResponse)))
+        XCTAssertFalse(ShellScreen.isNetworkFailure(URLError(.serverCertificateUntrusted)))
+    }
+
+    func testARedirectToTheRootCollapsesTheStackToTheRoot() {
+        let d = fresh()
+        d.set(["https://x.test/agents/9"], forKey: ShellStackModel.rememberedPathKey)
+        let m = model(d)
+        m.start()
+        m.root.receive(st("https://x.test/"))
+        m.lanes[0].path[0].receive(st("https://x.test/"))
+        XCTAssertTrue(m.lanes[0].path.isEmpty, "never the root pushed over the root")
+        XCTAssertNil(d.stringArray(forKey: ShellStackModel.rememberedPathKey))
+    }
+
+    func testARedirectElsewhereIsFollowedAndKept() {
+        let d = fresh()
+        d.set(["https://x.test/agents/9"], forKey: ShellStackModel.rememberedPathKey)
+        let m = model(d)
+        m.start()
+        m.lanes[0].path[0].receive(st("https://x.test/agents/9-renamed"))
+        XCTAssertEqual(m.lanes[0].path.count, 1)
+        XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey), ["https://x.test/agents/9-renamed"])
+    }
+
+    func testALiveViewThatNavigatesToAPageLowerInTheStackPopsToIt() {
+        let m = model(fresh())
+        m.root.receive(st("https://x.test/", tabs: hubTabs))
+        m.present(URL(string: "https://x.test/agents")!, as: .push)
+        m.visible.path[0].receive(st("https://x.test/agents"))
+        m.present(URL(string: "https://x.test/agents/9")!, as: .push)
+        let record = m.visible.path[1]
+        record.receive(st("https://x.test/agents/9"))
+        // The record is gone: its LiveView mounts and push_navigates to the list.
+        record.receive(st("https://x.test/agents"))
+        XCTAssertEqual(m.visible.path.map { $0.requestedURL!.path }, ["/agents"], "back on the list, not the list over the list")
+    }
+}
+
 /// The bar holds however many tabs a document declares, and never asks for
 /// more width than the screen has: four tabs at a fixed 100pt made a bar
 /// wider than most phones, and it pushed the whole screen off the edge.
