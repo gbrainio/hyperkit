@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
 
 /// One screen = one WKWebView + its latest ShellState. Screens share a
 /// process pool and the default website data store so cookies (session,
@@ -34,6 +35,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     }
 
     @Published public private(set) var loadFailure: LoadFailure?
+
+    /// Where each file on its way down is being written.
+    private var downloads: [ObjectIdentifier: URL] = [:]
 
     /// Something is on its way: a document (the shell sees it start and
     /// finish) or a round trip the page is waiting on (LiveView's
@@ -723,7 +727,16 @@ extension ShellScreen: WKNavigationDelegate {
         // No policy set (a screen used outside a ShellStack): only our own
         // origin loads, never "anything, since nobody said no".
         let allowed = navigationPolicy?(url) ?? (origin.map { url.isSameOrigin(as: $0) } ?? false)
+        // A link that says `download` is a file to keep, not a page: it is
+        // fetched with the page's own session and handed to the system.
+        if allowed, navigationAction.shouldPerformDownload { return decisionHandler(.download) }
         decisionHandler(allowed ? .allow : .cancel)
+    }
+
+    public func webView(
+        _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+    ) {
+        download.delegate = self
     }
 
     /// Source 2 (design doc §3): the response names its presentation, and it
@@ -765,6 +778,72 @@ extension ShellScreen: WKNavigationDelegate {
               presentFromResponse?(present, url) == true
         else { return decisionHandler(.allow) }
         decisionHandler(.cancel)
+    }
+}
+
+/// A file the page offered (`<a download>`): saved to a folder of its own in
+/// the temporary directory, then handed to the system, which is where a
+/// person says what becomes of it. On iOS that is the share sheet (Save
+/// Image, Save to Files, AirDrop); on a Mac, a save panel.
+extension ShellScreen: WKDownloadDelegate {
+    public func download(
+        _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String
+    ) async -> URL? {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("download-" + UUID().uuidString, isDirectory: true)
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        catch { return nil }
+        let file = folder.appendingPathComponent(Self.fileName(suggestedFilename, type: response.mimeType))
+        downloads[ObjectIdentifier(download)] = file
+        return file
+    }
+
+    public func downloadDidFinish(_ download: WKDownload) {
+        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        handOver(file)
+    }
+
+    public func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    /// The name a file is kept under: the one the page gave, with no folders
+    /// in it, and with the type's own ending when it has none (a picture
+    /// named "chart" is "chart.png", so the system knows it for a picture).
+    static func fileName(_ suggested: String, type: String?) -> String {
+        var name = (suggested as NSString).lastPathComponent
+        if name.isEmpty || name == "/" || name.hasPrefix(".") { name = "download" }
+        if (name as NSString).pathExtension.isEmpty,
+           let ending = type.flatMap({ UTType(mimeType: $0) })?.preferredFilenameExtension {
+            name += "." + ending
+        }
+        return name
+    }
+
+    private func handOver(_ file: URL) {
+        let folder = file.deletingLastPathComponent()
+        #if os(iOS)
+        guard var top = webView.window?.rootViewController else { return }
+        while let over = top.presentedViewController { top = over }
+        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: folder) }
+        // An iPad shows it as a popover, which must say where it comes from.
+        sheet.popoverPresentationController?.sourceView = webView
+        sheet.popoverPresentationController?.sourceRect = CGRect(
+            x: webView.bounds.midX, y: webView.bounds.maxY - 60, width: 1, height: 1)
+        top.present(sheet, animated: true)
+        #else
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = file.lastPathComponent
+        panel.begin { answer in
+            if answer == .OK, let to = panel.url {
+                try? FileManager.default.removeItem(at: to)
+                try? FileManager.default.moveItem(at: file, to: to)
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        #endif
     }
 }
 

@@ -239,6 +239,15 @@ to a file (`download`), another window (`target`), another origin or a `#hash`
 never does. Say `data-shell="inline"` on a deeper link that should load in
 place.
 
+**A file to keep.** A same-origin link that says `download` is fetched by
+the app with the page's own session and handed to the system: the share
+sheet on iOS (Save Image, Save to Files, AirDrop), a save panel on a Mac. The
+file is named by the attribute's value, with the type's own ending added
+when it has none (`download="chart"` on a PNG is `chart.png`). Nothing else
+is needed from the page; a browser downloads the same link. For Save Image to
+work the app's Info.plist must carry `NSPhotoLibraryAddUsageDescription`. A
+build of 0.8.0 or earlier does nothing when such a link is tapped.
+
 **A new window.** A same-origin link with `target="_blank"` (or any target
 that names a new window), and a same-origin `window.open`, open as a new
 screen pushed over this one, as a browser opens a new tab over the page you
