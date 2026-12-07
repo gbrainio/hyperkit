@@ -225,6 +225,14 @@ func eventually(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) asyn
 /// without the declaration is the landing.
 @MainActor
 final class SheetCompletionTests: XCTestCase {
+    func testADownloadIsNamedSoTheSystemKnowsItsType() {
+        XCTAssertEqual(ShellScreen.fileName("chart", type: "image/png"), "chart.png")
+        XCTAssertEqual(ShellScreen.fileName("report.pdf", type: "image/png"), "report.pdf", "its own ending stands")
+        XCTAssertEqual(ShellScreen.fileName("../../etc/passwd", type: nil), "passwd", "no folders in a name")
+        XCTAssertEqual(ShellScreen.fileName("", type: "image/jpeg"), "download.jpeg")
+        XCTAssertEqual(ShellScreen.fileName(".hidden", type: nil), "download")
+    }
+
     private func state(url: String, present: String?) -> ShellState {
         var values: [String: String?] = [:]
         values["present"] = present
