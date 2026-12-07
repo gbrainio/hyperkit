@@ -204,12 +204,22 @@ A browser has no stack and follows the link.
 or `popover` can be pressed and held: the system's preview rises with the
 page the link goes to, loaded in a screen of its own. Tapping the preview
 opens the link as it says, in that same screen, so nothing loads twice;
-letting go drops it. There is nothing to add to the link. A link that does
+letting go drops it. Under the preview is a short menu: Open, which does
+what tapping the preview does, and, for a link that stands for a file, Share:
+
+```html
+<a href="/photos/42" data-shell="sheet" data-shell-share="/files/42.jpg">…</a>
+```
+
+`data-shell-share` names a file of the app's own origin (a picture, a
+document). Share fetches it with the page's session, as a link that says
+`download` is fetched, and hands it to the system's share sheet. A file of
+another origin is not offered. There is nothing else to add to the link. A link that does
 not say how it opens is not held at all, and neither is one the app would
 send to a browser or hand to an interceptor. To keep one declared link from
 being held, give it `-webkit-touch-callout: none` in your own CSS with
-`!important`. A build of 0.9.0 or earlier previews nothing; a browser shows
-its own menu for the link.
+`!important`. A build of 0.9.0 or earlier previews nothing, and one of
+0.10.0 previews with no menu; a browser shows its own menu for the link.
 
 **Keeping a destination ready.** `data-shell-warm` on a link that says
 `popover` or `sheet` asks the app to have that page ready before the tap:

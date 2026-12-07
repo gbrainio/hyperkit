@@ -416,6 +416,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         var url: URL
         var present: ShellPresentation
         var under: URL?
+        /// A file the link stands for (`data-shell-share`): the held
+        /// link's menu offers it to the system's share sheet.
+        var share: URL?
     }
 
     /// The link under the finger (bridge `press`), should it be held.
@@ -581,7 +584,12 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
                 let under = (dict["under"] as? String).flatMap {
                     URL(string: $0, relativeTo: origin)?.absoluteURL
                 }
-                pressed = PressedLink(url: url, present: present, under: under)
+                // Only a file of the app's own origin: it is fetched with the
+                // page's session.
+                let share = (dict["share"] as? String)
+                    .flatMap { URL(string: $0, relativeTo: origin)?.absoluteURL }
+                    .flatMap { url in origin.map { url.isSameOrigin(as: $0) } == true ? url : nil }
+                pressed = PressedLink(url: url, present: present, under: under, share: share)
             } else {
                 pressed = nil
             }
@@ -774,6 +782,15 @@ extension ShellScreen: WKNavigationDelegate {
         download.delegate = self
     }
 
+    /// Fetch a file of the app's own with the page's session and hand it to
+    /// the system, as a link that says `download` does: a held link's
+    /// Share (`data-shell-share`).
+    func share(_ url: URL) {
+        webView.startDownload(using: URLRequest(url: url)) { [weak self] download in
+            download.delegate = self
+        }
+    }
+
     /// Source 2 (design doc §3): the response names its presentation, and it
     /// is authoritative for a redirect's destination. Read here, before
     /// the document commits, so a page the stack will present as a sheet
@@ -906,10 +923,14 @@ private final class UISink: NSObject, WKUIDelegate {
     /// The preview on screen and the link it is of.
     private var peeking: (screen: ShellScreen, link: ShellScreen.PressedLink)?
     private var opening = false
+    /// What was picked from the held link's menu, done once the menu is gone.
+    private var chosen: Chosen?
+    private enum Chosen { case open, share(URL) }
 
     // A link held down. Only a link the page said opens as a screen gets
     // here (the bridge takes the callout off every other), and it shows
-    // that screen small, with no menu. Anything else shows nothing.
+    // that screen small, with Open under it and Share for a link that
+    // stands for a file. Anything else shows nothing.
     func webView(
         _ webView: WKWebView,
         contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
@@ -923,10 +944,28 @@ private final class UISink: NSObject, WKUIDelegate {
         }
         peeking = (screen, link)
         opening = false
+        chosen = nil
+        // Under the preview: open it, as a tap on it does, and, for a link
+        // that stands for a file, share that file. Each is done when the
+        // menu has gone: a screen cannot be presented over one leaving.
         completionHandler(UIContextMenuConfiguration(
             identifier: nil,
             previewProvider: { PeekController(screen: screen) },
-            actionProvider: nil
+            actionProvider: { [weak self] _ in
+                var actions = [
+                    UIAction(title: "Open", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { _ in
+                        self?.chosen = .open
+                    }
+                ]
+                if let file = link.share {
+                    actions.append(
+                        UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                            self?.chosen = .share(file)
+                        }
+                    )
+                }
+                return UIMenu(children: actions)
+            }
         ))
     }
 
@@ -947,8 +986,18 @@ private final class UISink: NSObject, WKUIDelegate {
 
     func webView(_ webView: WKWebView, contextMenuDidEndForElement elementInfo: WKContextMenuElementInfo) {
         guard let peeking, !opening else { return }
-        owner?.peekEnded?(peeking.screen, nil)
         self.peeking = nil
+        switch chosen {
+        case .open:
+            peeking.screen.webView.transform = .identity // drawn small in the preview
+            owner?.peekEnded?(peeking.screen, peeking.link)
+        case .share(let file):
+            owner?.peekEnded?(peeking.screen, nil)
+            owner?.share(file)
+        case nil:
+            owner?.peekEnded?(peeking.screen, nil)
+        }
+        chosen = nil
     }
     #endif
 }

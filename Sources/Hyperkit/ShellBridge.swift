@@ -410,7 +410,10 @@ public enum ShellBridge {
           kind: "press",
           href: a.href,
           present: a.getAttribute("data-shell"),
-          under: a.getAttribute("data-shell-under") || null
+          under: a.getAttribute("data-shell-under") || null,
+          // A file the link stands for (a picture, a document), offered
+          // to the system's share sheet from the held link's menu.
+          share: a.getAttribute("data-shell-share") || null
         });
       }, true);
 
