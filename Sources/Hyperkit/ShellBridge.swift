@@ -156,7 +156,8 @@ public enum ShellBridge {
               id: a.getAttribute("data-shell-item"),
               label: a.getAttribute("data-shell-label") || a.getAttribute("aria-label") || (a.textContent || "").trim(),
               icon: a.getAttribute("data-shell-icon"),
-              href: a.getAttribute("href")
+              href: a.getAttribute("href"),
+              toolbar: a.hasAttribute("data-shell-toolbar") ? true : null
             };
           }
         );

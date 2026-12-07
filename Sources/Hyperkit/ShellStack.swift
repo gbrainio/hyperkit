@@ -267,7 +267,9 @@ public final class ShellStackModel: ObservableObject {
     /// Whether the glass bar is drawn: a phone-shaped window whose
     /// lineage declares tabs, with no keyboard in its place. The view
     /// draws the bar by this, and the inset follows it.
-    public var tabBarShown: Bool { !wideLayout && !lineageTabs.isEmpty && !keyboardVisible }
+    /// A bar is for switching: one tab alone draws none. Its screen to the
+    /// left, if it names one (`data-shell-root`), is still there.
+    public var tabBarShown: Bool { !wideLayout && lineageTabs.count > 1 && !keyboardVisible }
 
     /// What every page should currently pad by: the bar's reach while the
     /// bar is drawn, else nothing (no tabs, a wide window, the keyboard in
@@ -1610,6 +1612,9 @@ public struct ShellStack: View {
                     .modifier(PresentedClose(screen: screen, model: model))
             }
             .sheetChrome()
+            // A presentation is a tree of its own: the accent set on the
+            // shell does not reach it.
+            .tint(model.accentColor)
         }
         // A popover the bar's title opened stands under that title
         // (ScreenChrome); this one is every other.
@@ -1622,6 +1627,7 @@ public struct ShellStack: View {
                     .opacity(model.conceals(screen) ? 0 : 1)
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
             }
+            .tint(model.accentColor)
         }
         // SwiftUI honors ONE .sheet per view — a second silently shadows the
         // first (cost us the sign-in sheet in loop v4/v5, while the external
@@ -2038,6 +2044,10 @@ struct ScreenChrome: ViewModifier {
                             model.openDrawer(for: screen)
                         } label: {
                             Label(model.drawerLabel(screen), systemImage: ShellIconMap.symbol(for: model.drawerIcon(screen)))
+                                // The page's accent, as the items at the
+                                // other end wear it: the bar leaves a
+                                // leading item in the label's colour.
+                                .foregroundStyle(.tint)
                         }
                         .help(model.drawerLabel(screen))
                     }
@@ -2147,10 +2157,11 @@ struct ScreenChrome: ViewModifier {
                     // switcher; the web keeps you top right). The `menu`
                     // role is a tap like any other: ⋯ opens the web's own
                     // menu page, with everything on it.
-                    // A wide window draws none of the page's items: its
-                    // masthead and rails are on the page, as in a browser.
+                    // A wide window draws only the items that ask for its
+                    // toolbar (`data-shell-toolbar`): its masthead and rails
+                    // are on the page, as in a browser.
                     ForEach((header?.trailing ?? []).filter { item in
-                        !model.wideLayout && !(item.id == "account" && model.barPresent)
+                        (!model.wideLayout || item.toolbar == true) && !(item.id == "account" && model.barPresent)
                     }) { item in
                         Button {
                             screen.activate(item: item.id)

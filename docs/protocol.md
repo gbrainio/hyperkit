@@ -99,6 +99,21 @@ page named: `data-shell-section-icon` and the header's toolbar items. A build
 of 0.1.2 or earlier knows only its map and draws a circle for any other name. A
 browser ignores the attribute.
 
+One tab alone draws no bar: a bar is for switching, and there is nothing to
+switch to. A page with a single section can still declare it as a tab, to
+give it a screen to the left (`data-shell-root`, below). A build of 0.5.1 or
+earlier draws a bar of one.
+
+A tab with `data-shell-root` has two pages: its `href` is the list you
+switch among, and its root is what the tab opens. On a phone the list is the
+screen to the left of the tab's root: a swipe in from the leading edge, or
+the button the bar wears where a back arrow would stand (named by
+`data-shell-section`, drawn as `data-shell-section-icon`), pulls it in. A
+link followed in it opens in the main screen and the list slides away; a
+`sheet` link in it rises over the main screen. Only the root has it: a
+pushed screen's edge swipe goes back. A wide window has no such screen; its
+sidebar is the page's own.
+
 Each tab is its own navigation stack. Tapping a native tab shows that tab's
 stack and loads the link's `href` the first time. The label is the link's text.
 Render the same `<nav>` on every page, with the same ids.
@@ -251,6 +266,7 @@ The app draws the bar. The page says what goes in it.
 | `data-shell-title` | inside that header: the title element. Its text is the bar's title. A value on the header element itself (`<header data-shell-chrome="header" data-shell-title="Harbor">`) wins over it. |
 | `data-shell-subtitle` | inside that header: the line under the title, drawn under it on a phone |
 | `data-shell-item="<role>"`, `data-shell-label` | inside that header: a control the app draws as a toolbar button. A tap clicks your control. |
+| `data-shell-toolbar` | on such a control: draw it in a wide window's toolbar too. A wide window (768px and up) keeps the page's own header and rails, as a browser does, and draws only the items that say this. Hide your own copy of the control under the `shell-toolbar` class. A build of 0.5.1 or earlier draws none of the page's items on a wide window. |
 | `data-shell-chrome="<part>"` | any other web chrome the app replaces (`masthead`, `sidebar-toggle`) |
 
 A tap on a native toolbar button clicks the real element in the page. The

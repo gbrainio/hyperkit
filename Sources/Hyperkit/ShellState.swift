@@ -122,12 +122,16 @@ public struct ShellHeaderItem: Codable, Equatable, Identifiable {
     /// A semantic icon (design doc §2), mapped per platform by ShellIconMap.
     public var icon: String?
     public var href: String?
+    /// The item stands in a wide window's toolbar too (`data-shell-toolbar`),
+    /// where the page's other items are left to the page.
+    public var toolbar: Bool?
 
-    public init(id: String, label: String, icon: String? = nil, href: String? = nil) {
+    public init(id: String, label: String, icon: String? = nil, href: String? = nil, toolbar: Bool? = nil) {
         self.id = id
         self.label = label
         self.icon = icon
         self.href = href
+        self.toolbar = toolbar
     }
 }
 
