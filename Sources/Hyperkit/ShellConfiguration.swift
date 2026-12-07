@@ -118,8 +118,9 @@ public struct ShellConfiguration {
     /// window's buttons, the page's folds, title and items stand over the
     /// page, and the window drags by it. The page keeps what it draws
     /// clear of the bar with `var(--shell-inset-top, 0px)`, the bar's
-    /// height, and paints whatever should stand behind it. The title is
-    /// centred, since the leading edge lies over the page's sidebar.
+    /// height, and paints whatever should stand behind it. The window has
+    /// no line under its title bar, and the title starts just past the
+    /// page's sidebar (`data-shell-sidebar`), following it as it folds.
     /// A sheet is as before. False, the default, ends the page under an
     /// opaque toolbar.
     public var pageUnderBar: Bool = false

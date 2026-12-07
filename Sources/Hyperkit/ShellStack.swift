@@ -1950,6 +1950,83 @@ struct LaneView: View {
 /// bar measures a leading item once, when the title may still be empty, and
 /// kept "Memory" to "Me…" for good; a phone's centred title has its width
 /// from the bar, between its buttons, and is left alone.
+/// Starts what it holds no nearer the window's leading edge than `lead`,
+/// wherever the bar put it: the room before it is measured, never assumed.
+struct StartsAt: ViewModifier {
+    var lead: CGFloat
+    @State private var minX: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: max(0, lead - minX), height: 1)
+            content
+        }
+        #if os(macOS)
+        // A Mac's toolbar item is a view of its own, whose "global" is
+        // itself: where it stands is asked of the window.
+        .background(alignment: .leading) { WindowX(x: $minX).frame(width: 1, height: 1) }
+        #else
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).minX
+        } action: { minX = $0 }
+        #endif
+    }
+}
+
+#if os(macOS)
+/// Where a view's leading edge stands in its window, told as it moves.
+struct WindowX: NSViewRepresentable {
+    @Binding var x: CGFloat
+
+    final class Probe: NSView {
+        var tell: ((CGFloat) -> Void)?
+
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
+        override func layout() { super.layout(); report() }
+
+        func report() {
+            guard window != nil else { return }
+            let at = convert(bounds, to: nil).minX
+            DispatchQueue.main.async { [weak self] in self?.tell?(at) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.tell = { at in if abs(at - x) > 0.5 { x = at } }
+        view.report()
+    }
+}
+#endif
+
+#if os(macOS)
+/// Takes the line from under a window's title bar: a page that runs under
+/// the toolbar draws its own edges.
+struct NoTitlebarLine: NSViewRepresentable {
+    /// The window has no toolbar yet when the page is first in it, and
+    /// takes its line back when one is given, so the line is taken again
+    /// then.
+    final class Probe: NSView {
+        private var watch: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            watch = window?.observe(\.toolbar, options: [.initial, .new]) { window, _ in
+                MainActor.assumeIsolated {
+                    window.titlebarSeparatorStyle = .none
+                }
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {
+        view.window?.titlebarSeparatorStyle = .none
+    }
+}
+#endif
+
 struct WideTitleWidth: ViewModifier {
     var wide: Bool
 
@@ -2100,11 +2177,16 @@ struct ScreenChrome: ViewModifier {
     /// the section switch and the trailing edge is you.
     private var titlePlacement: ToolbarItemPlacement { titleLeads ? .navigation : .principal }
 
-    /// A wide window's title stands at the leading edge, unless the page
-    /// runs under the bar: its sidebar is under that edge, and the middle
-    /// is free when there is no section switch.
-    private var titleLeads: Bool {
-        wideBar && !(model.pageUnderBar && model.sectionTabs.count <= 1)
+    /// A wide window's title stands at the leading edge. Where the page
+    /// runs under the bar its sidebar is under that edge, so the title
+    /// starts past it (`titleLead`).
+    private var titleLeads: Bool { wideBar }
+
+    /// How far from the window's leading edge the title starts: just past
+    /// the page's sidebar when the page runs under the bar and shows one.
+    private var titleLead: CGFloat {
+        guard wideBar, model.pageUnderBar, !presented, screen.sidebarEdge > 0 else { return 0 }
+        return screen.sidebarEdge + 16
     }
 
     /// Where a sheet's ✕ stands: a Mac sheet's toolbar drops a
@@ -2328,11 +2410,22 @@ struct ScreenChrome: ViewModifier {
                 // no items is not made, and then a window with its title
                 // bar hidden has nothing to drag by.
                 ToolbarItem(placement: titlePlacement) {
-                    titleControl
+                    titleControl.modifier(StartsAt(lead: titleLead))
                 }
                 // A Mac's toolbar wraps each item in a glass capsule; a title
                 // is not a button and wears none (2026-10-22).
                 .sharedBackgroundVisibility(.hidden)
+                #if os(macOS)
+                // With nothing in the middle a Mac's bar stands the page's
+                // items right after the title: the middle is held, so they
+                // go to the trailing edge, where a window's actions are.
+                if wideBar, !presented, model.sectionTabs.count <= 1 {
+                    ToolbarItem(placement: .principal) {
+                        Color.clear.frame(width: 1, height: 1)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+                #endif
                 // One toolbar on a wide window: the
                 // web's masthead hides under this one, which carries what the
                 // masthead did, natively. Its middle is the section switch,
@@ -2738,6 +2831,9 @@ public struct ShellScreenView: View {
             // caret needed revealing — transcript shoved off-screen,
             // composer stranded mid-air (caught on a phone, twice).
             .ignoresSafeArea(.container, edges: toTop ? [.bottom, .top] : .bottom)
+            #if os(macOS)
+            .background { if underBar { NoTitlebarLine().frame(width: 0, height: 0) } }
+            #endif
             // The bar the page runs under, measured: the page pads by this.
             .onGeometryChange(for: CGFloat.self) { proxy in
                 underBar ? proxy.safeAreaInsets.top : 0

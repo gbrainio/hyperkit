@@ -346,6 +346,7 @@ public enum ShellBridge {
       }
 
       function state(nav) {
+        measureSidebar();
         watchHeading();
         readMark();
         post({
@@ -601,6 +602,26 @@ public enum ShellBridge {
             requestAnimationFrame(function() { setTimeout(function() { state(null); }, 50); });
           });
       } catch (e) {}
+
+      // The page's sidebar, measured: where its far edge stands, 0 when it
+      // is not shown. A window whose toolbar lies over the page starts its
+      // title there. Told again as it changes size, so a sidebar that
+      // slides open carries the title with it.
+      var rail = null, railEdge = -1, railWatch = null;
+      function tellSidebar() {
+        var box = rail ? rail.getBoundingClientRect() : null;
+        var edge = box && box.width > 0 ? Math.round(box.right) : 0;
+        if (edge !== railEdge) { railEdge = edge; post({ kind: "sidebar", edge: edge }); }
+      }
+      function measureSidebar() {
+        var el = document.querySelector("[data-shell-sidebar]");
+        if (el !== rail) {
+          if (railWatch) { railWatch.disconnect(); railWatch = null; }
+          rail = el;
+          if (el && window.ResizeObserver) { railWatch = new ResizeObserver(tellSidebar); railWatch.observe(el); }
+        }
+        tellSidebar();
+      }
 
       var moT = null;
       var mo = new MutationObserver(function() {
