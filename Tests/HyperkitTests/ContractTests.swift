@@ -1074,6 +1074,60 @@ final class BarAndResumeTests: XCTestCase {
     }
 }
 
+/// A cold start opens where the app was left: the visible lane's root and
+/// up to three screens pushed over it.
+@MainActor
+final class RestoredPlaceTests: XCTestCase {
+    private let origin = URL(string: "https://x.test")!
+    private func st(_ url: String, tabs: [[String: Any]] = []) -> [String: Any] {
+        ["kind": "state", "url": url, "values": [:], "tabs": tabs, "header": NSNull()]
+    }
+    private func model(_ defaults: UserDefaults) -> ShellStackModel {
+        let m = ShellStackModel(origin: origin)
+        m.defaults = defaults
+        return m
+    }
+    private func fresh() -> UserDefaults { UserDefaults(suiteName: "HyperkitTests.place.\(UUID().uuidString)")! }
+
+    func testTheTopThreePushedScreensAreSavedAndPushedAgainTopFirst() {
+        let d = fresh()
+        let m = model(d)
+        m.root.receive(st("https://x.test/agents", tabs: hubTabs))
+        for n in 1...4 {
+            m.present(URL(string: "https://x.test/agents/\(n)")!, as: .push)
+            m.visible.path.last!.receive(st("https://x.test/agents/\(n)"))
+        }
+        XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey),
+                       ["https://x.test/agents/2", "https://x.test/agents/3", "https://x.test/agents/4"])
+        let next = model(d)
+        next.start()
+        XCTAssertEqual(next.root.requestedURL?.path, "/agents")
+        XCTAssertEqual(next.lanes[0].path.map { $0.requestedURL!.path }, ["/agents/2", "/agents/3", "/agents/4"])
+    }
+
+    func testAPlaceSavedByAnOlderBuildIsReadAndReplaced() {
+        let d = fresh()
+        d.set("https://x.test/agents/9", forKey: ShellStackModel.rememberedTopKey)
+        let m = model(d)
+        XCTAssertEqual(m.launchPath.map(\.path), ["/agents/9"])
+        m.start()
+        m.rememberPath()
+        XCTAssertNil(d.string(forKey: ShellStackModel.rememberedTopKey))
+        XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey), ["https://x.test/agents/9"])
+    }
+
+    func testARedirectElsewhereIsFollowedAndKept() {
+        let d = fresh()
+        d.set(["https://x.test/agents/9"], forKey: ShellStackModel.rememberedPathKey)
+        let m = model(d)
+        m.start()
+        m.lanes[0].path[0].receive(st("https://x.test/agents/9-renamed"))
+        XCTAssertEqual(m.lanes[0].path.count, 1)
+        XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey), ["https://x.test/agents/9-renamed"])
+    }
+
+}
+
 /// The bar holds however many tabs a document declares, and never asks for
 /// more width than the screen has: four tabs at a fixed 100pt made a bar
 /// wider than most phones, and it pushed the whole screen off the edge.

@@ -453,6 +453,19 @@ window.liveSocket && window.liveSocket.connect()
 Any object at `window.liveSocket` with those two methods will be called. If
 there is none, nothing happens and the page keeps whatever it has open.
 
+### Where a launch opens
+
+The app opens where it was left, as a browser reopens its tabs. It keeps the
+address of the root of the tab that was showing, and of up to three screens
+pushed over it, the top three if there were more. On the next launch it loads
+the root and pushes those screens again, the top one asked for first, so back
+still goes down through them. A sheet or popover is a flow part way through,
+not a place, and is never kept. A root is kept only when its page declares
+tabs, so a flow's landing or the sign-in wall is not where a launch opens.
+Only addresses of the app's own origin are kept. There is nothing for a server
+to declare: the addresses are the ones it served. A build of 0.3.0 or earlier
+keeps the root and the one screen on top, and a newer build reads that.
+
 ## 6. When something is wrong
 
 - An unknown attribute, value or header is ignored. The page loads as a page.

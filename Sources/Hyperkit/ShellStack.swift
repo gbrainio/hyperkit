@@ -350,14 +350,19 @@ public final class ShellStackModel: ObservableObject {
     /// loaded the origin's root, which the server answers for the ACTIVE
     /// session, and an account switch, which is a link into the other
     /// account's pages and never a session change, was forgotten the moment the app was quit.
+    ///
+    /// The place is the visible lane's root and up to `rememberedDepth`
+    /// screens pushed over it, never a sheet or popover. The top one is
+    /// asked for first; all of them load at once, as a push's covered
+    /// screens do.
     public func start() {
         guard !stopped else { return }
-        root.load(launchURL)
-        if let pushed = launchPushURL {
-            let screen = makeScreen()
-            screen.load(pushed)
-            if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
-        }
+        let rootURL = launchURL
+        let path = launchPath
+        let screens = path.map { _ in makeScreen() }
+        for (screen, url) in zip(screens, path).reversed() { screen.load(url) }
+        root.load(rootURL)
+        if let i = laneIndex(visibleLaneID) { lanes[i].path.append(contentsOf: screens) }
     }
 
     /// Starts at a URL the app was handed (a new window opened by
@@ -598,7 +603,13 @@ public final class ShellStackModel: ObservableObject {
     // held a workspace as the root, which is the launch the shape fixes.
     static let rememberedURLKey = "hyperkit.v2.rememberedRoot"
 
+    /// Before 0.4: the one screen pushed over the root. Read once, when
+    /// no path has been saved, and cleared on the next save.
     static let rememberedTopKey = "hyperkit.v2.rememberedTop"
+    /// The visible lane's pushed screens, bottom first, as an array of URLs.
+    static let rememberedPathKey = "hyperkit.v2.rememberedPath"
+    /// How many pushed screens a launch restores: the top ones.
+    public static let rememberedDepth = 3
 
     /// The URL a cold start loads as the main lane's root: the remembered
     /// one when it is this origin's (a dev build pointed elsewhere, or a
@@ -612,11 +623,17 @@ public final class ShellStackModel: ObservableObject {
 
     /// The screen that was pushed over the root when the app was quit, to
     /// push again over it on launch, so ‹ still means the screen beneath.
-    public var launchPushURL: URL? {
-        guard let saved = defaults.string(forKey: Self.rememberedTopKey),
-              let url = URL(string: saved), url.isSameOrigin(as: origin), url != launchURL
-        else { return nil }
-        return url
+    public var launchPushURL: URL? { launchPath.last }
+
+    /// The screens pushed over the root when the app was quit, bottom
+    /// first, to push again on launch, so ‹ still goes down through them.
+    public var launchPath: [URL] {
+        let saved = defaults.stringArray(forKey: Self.rememberedPathKey)
+            ?? defaults.string(forKey: Self.rememberedTopKey).map { [$0] } ?? []
+        let root = launchURL
+        let urls = saved.compactMap(URL.init(string:))
+            .filter { $0.isSameOrigin(as: origin) && !Self.sameAddress($0, root) }
+        return Array(urls.suffix(Self.rememberedDepth))
     }
 
     /// Remember the visible lane's place: its root, and the screen pushed
@@ -631,19 +648,24 @@ public final class ShellStackModel: ObservableObject {
         if screen === visible.root {
             guard !state.tabs.isEmpty else { return }
             defaults.set(state.url, forKey: Self.rememberedURLKey)
-            if visible.path.isEmpty { defaults.removeObject(forKey: Self.rememberedTopKey) }
-        } else if screen === visible.path.last {
-            defaults.set(state.url, forKey: Self.rememberedTopKey)
+            rememberPath()
+        } else if visible.path.contains(where: { $0 === screen }) {
+            rememberPath()
         }
     }
 
-    /// A pop rewrites the memory: the top is whatever is on top now.
-    func rememberTop() {
-        if let top = visible.path.last, let url = top.state?.url {
-            defaults.set(url, forKey: Self.rememberedTopKey)
+    /// A push, a pop or a pushed page's new address rewrites the memory:
+    /// the top `rememberedDepth` screens of the visible lane, by the
+    /// address each shows (a redirect's destination once it reports).
+    func rememberPath() {
+        let urls = visible.path.suffix(Self.rememberedDepth)
+            .compactMap(\.address).filter { $0.isSameOrigin(as: origin) }.map(\.absoluteString)
+        if urls.isEmpty {
+            defaults.removeObject(forKey: Self.rememberedPathKey)
         } else {
-            defaults.removeObject(forKey: Self.rememberedTopKey)
+            defaults.set(urls, forKey: Self.rememberedPathKey)
         }
+        defaults.removeObject(forKey: Self.rememberedTopKey)
     }
 
     /// The visible (top-most) screen: popover/sheet over pushes over lane root.
@@ -1438,7 +1460,7 @@ public struct ShellStack: View {
                 LaneView(lane: $lane, model: model, width: container.size.width)
                 .opacity(lane.id == model.visibleLaneID ? 1 : 0)
                 .allowsHitTesting(lane.id == model.visibleLaneID)
-                .onChange(of: lane.path) { _, _ in model.pathDidChange(lane.id); model.rememberTop() }
+                .onChange(of: lane.path) { _, _ in model.pathDidChange(lane.id); model.rememberPath() }
             }
             // Container chrome: OUTSIDE every lane, so pushes, pops, AND
             // lane switches all happen beneath a stationary bar. The

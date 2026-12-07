@@ -115,9 +115,14 @@ struct AppWindow: View {
 }
 ```
 
-Every window remembers its place under the same key, so a cold start opens at the
-place the last window remembered. Give a window's model its own `defaults` to keep
-them apart.
+A cold start opens where the app was left: the root of the tab that was showing
+and up to three screens pushed over it (docs/protocol.md, "Where a launch opens").
+The model keeps them in its `defaults` under `hyperkit.v2.rememberedRoot` (a URL
+string) and `hyperkit.v2.rememberedPath` (an array of URL strings, bottom first),
+and the last page's theme colours under `hyperkit.v2.themeColors ` followed by the
+origin. Every window's model uses the same keys, so a cold start opens at the place
+the last window remembered. Give a window's model its own `defaults` to keep them
+apart.
 
 A server behind HTTP Basic authentication is answered by
 `configuration.authenticate`, asked only for challenges from the origin. Nil keeps
