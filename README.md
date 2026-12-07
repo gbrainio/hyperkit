@@ -289,9 +289,11 @@ the page keeps its own sidebar. The full rules are in
 
 - `hyperkit-adopt`: the order of work for a new app, and the usual traps.
 - `hyperkit-warm-screens`: a switcher or menu that is a web page and opens at once.
+- `hyperkit-held-links`: links that preview where they go when pressed and held.
 - `hyperkit-self-hosted`: an app whose server address the person types.
 - `hyperkit-mac-windows`: several windows, one model each.
 - `hyperkit-verify`: the check in a simulator and a browser before calling it done.
+- `hyperkit-debug`: finding whether a fault is the page's or the frame's.
 - `hyperkit-ship`: TestFlight builds with Xcode Cloud.
 
 Copy or link the folders into your agent's skills folder (for Claude Code,

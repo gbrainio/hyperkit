@@ -13,11 +13,34 @@ asks for that origin first and makes the model after.
 - Ask natively, in SwiftUI, before any web view exists: one text field, a
   Connect button, an error line. This is the app's own screen; nothing in
   Hyperkit draws it.
-- Normalise what was typed: add `https://` if no scheme was given, drop a
-  trailing path. Keep scheme, host and port: that is the origin.
+- Normalise what was typed: add a scheme if none was given, drop a trailing
+  path. Keep scheme, host and port: that is the origin.
 - Before saving, fetch the address once (a `HEAD` or `GET /`) to say
-  "can't reach it" here rather than inside a web view.
+  "can't reach it" here rather than inside a web view. Any HTTP answer
+  counts, a sign-in challenge too.
+- The scheme is the part people get wrong. If the address does not answer
+  over https, ask the same host and port over http, and keep the one that
+  answers: a server on a LAN or a tailnet is usually plain http, and a
+  browser's address bar hides which one was used.
 - Store the origin (`UserDefaults` is fine; it is not a secret).
+
+## When the stored address does not answer
+
+A person who typed the address wrong, or whose server moved, must be able to
+fix it where they see the failure. Hyperkit's own card for an unreachable
+origin has one button, to try again; it is right for a page that was showing
+and lost its network, and wrong for a server that has never answered.
+
+Watch the model's root screen (`ShellScreen` is an `ObservableObject`): when
+`loadFailure` is `.unreachable` or `.timedOut` and `state` is still nil,
+nothing has ever loaded. Show the address screen over the stack, with the
+address in the field, the reason said, and Connect. On Connect:
+
+- The same origin answers now: call `retry()` on the root screen.
+- Another origin: stop the model and make a new one, as below.
+
+Leave the stack beneath it. It retries on its own when the network returns,
+and the address screen goes away when the failure clears.
 
 ## Changing it
 
@@ -55,6 +78,13 @@ credential to another host.
 
 - Review needs a server to connect to. Give a reachable demo address, and a
   test account if it signs in, in the review notes.
+- A demo server kept for review can be one of its own: no real data, no
+  credentials for any other service, stopped when idle and started by the
+  first request (say in the notes that the first connection takes a few
+  seconds), and reset on each start. Give it a long random host name, keep
+  that name out of any public repository, and prefer a host under the
+  provider's wildcard certificate: a certificate issued for the name itself
+  is published in certificate transparency logs.
 - Say what the app is for without the server: an app that is only a web view
   of a site is turned down; one that is a client for software people run
   themselves should say so in its description and notes.

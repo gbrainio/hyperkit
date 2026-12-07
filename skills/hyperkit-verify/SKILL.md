@@ -25,6 +25,9 @@ Walk `docs/protocol.md` section 9, in order, and screenshot each:
   page buttons drawn as toolbar buttons.
 - The title's switcher, if any: opens at once; choosing an item does not add
   a back button.
+- Held links: a link that says how it opens previews its page when pressed
+  and held, opens there when the preview is tapped, and opens nothing when
+  let go (see `hyperkit-held-links` for the full walk).
 - Light and dark: the bar's colours, `accent-color` tint, the launch colour.
 - A wide window (iPad landscape or Mac): the page keeps its masthead and rails;
   the toolbar has the title and sections.
