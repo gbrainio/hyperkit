@@ -1699,7 +1699,22 @@ final class LandingTests: XCTestCase {
         popover.webView(popover.webView, didStartProvisionalNavigation: nil)
         XCTAssertTrue(model.popoverConcealed, "a new document too")
         popover.receive(st("https://x.test/agents/2"))
-        XCTAssertNil(model.popover, "the landing closes it, never shown inside")
+        XCTAssertNil(model.popover, "the landing closes it")
+        XCTAssertTrue(model.conceals(popover), "and it stays hidden while it goes away: it shows the landing")
+    }
+
+    func testAWarmPopoverThatLandedIsShownAgainOnceRestoredOrReopened() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents/1", "values": [:], "tabs": hubTabs, "header": NSNull(),
+                            "warm": [["href": "https://x.test/switch", "present": "popover"]]])
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        let popover = model.popover!
+        popover.receive(st("https://x.test/switch", "popover"))
+        popover.receive(st("https://x.test/agents/2"))
+        XCTAssertTrue(model.conceals(popover))
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        XCTAssertTrue(model.popover === popover)
+        XCTAssertFalse(model.conceals(popover), "opened again, back at its own page")
     }
 
     func testAPopoverWhoseFlowDoesNotLandIsNeverHidden() {

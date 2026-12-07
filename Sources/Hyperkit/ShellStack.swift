@@ -158,6 +158,7 @@ public final class ShellStackModel: ObservableObject {
     /// off screen again so it keeps painting.
     private func restoreWarm(_ screen: ShellScreen) {
         warmRestoring.remove(ObjectIdentifier(screen))
+        if leavingPopover === screen { leavingPopover = nil }
         guard let entry = warm.first(where: { $0.screen === screen }) else { return }
         if !Self.sameAddress(screen.address, entry.url) { screen.load(entry.url) }
         #if os(iOS)
@@ -186,6 +187,17 @@ public final class ShellStackModel: ObservableObject {
         return popover.navigating && popover.state != nil
     }
     private var popoverPending: AnyCancellable?
+    /// A popover's screen that landed and is going away: it stays hidden
+    /// through its dismissal (it shows the landing), until it is restored
+    /// off screen or presented again.
+    private weak var leavingPopover: ShellScreen?
+
+    /// Whether a presented screen's page is hidden now: the popover's
+    /// while it may be going to its landing, and one that landed while
+    /// it goes away.
+    public func conceals(_ screen: ShellScreen) -> Bool {
+        screen === leavingPopover || (screen === popover && popoverConcealed)
+    }
 
     public var sheetConcealed: Bool {
         guard let sheet else { return false }
@@ -1033,6 +1045,7 @@ public final class ShellStackModel: ObservableObject {
                 screen.chromeInset = 0
                 screen.load(url)
             }
+            if leavingPopover === screen { leavingPopover = nil }
             popover = screen
             popoverPresenter = sheet ?? visible.path.last ?? visible.root
             popoverDeclared = screen.state?.present == ShellPresentation.popover.rawValue
@@ -1360,6 +1373,7 @@ public final class ShellStackModel: ObservableObject {
                     } else if self.popoverDeclared {
                         let presenter = self.popoverPresenter ?? (self.visible.path.last ?? self.visible.root)
                         self.popoverPresenter = nil
+                        self.leavingPopover = s
                         self.popover = nil
                         self.land(url, declared: state.present, beneath: presenter, holdingUp: false)
                     }
@@ -1537,7 +1551,7 @@ public struct ShellStack: View {
         )) { screen in
             NavigationStack {
                 ShellScreenView(screen: screen, fallbackColor: model.themeColor)
-                    .opacity(model.popoverConcealed ? 0 : 1)
+                    .opacity(model.conceals(screen) ? 0 : 1)
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
             }
         }
@@ -2099,6 +2113,9 @@ struct TitlePopover: View {
     @ObservedObject var screen: ShellScreen
     let model: ShellStackModel
     @Environment(\.shellContainerSize) private var container
+    /// The size it had when its page was hidden: a landing's height must
+    /// not resize a popover that is closing on it.
+    @State private var held: CGSize?
 
     static func size(content: Double?, container: CGSize) -> CGSize {
         let width = min(360, max(container.width - 24, 240))
@@ -2108,12 +2125,16 @@ struct TitlePopover: View {
     }
 
     var body: some View {
-        let size = Self.size(content: screen.state?.height, container: container)
+        let concealed = model.conceals(screen)
+        let fresh = Self.size(content: screen.state?.height, container: container)
+        let size = concealed ? (held ?? fresh) : fresh
         ShellScreenView(screen: screen, fallbackColor: model.themeColor)
-            // Hidden while a page that may be the landing is on its way
-            // (`popoverConcealed`): the landing never paints in here.
-            .opacity(model.popoverConcealed ? 0 : 1)
+            // Hidden while a page that may be the landing is on its way,
+            // and while it closes on one (`conceals`): the landing never
+            // paints in here.
+            .opacity(concealed ? 0 : 1)
             .frame(width: size.width, height: size.height)
+            .onChange(of: concealed, initial: true) { _, now in held = now ? (held ?? fresh) : nil }
             .presentationCompactAdaptation(.popover)
     }
 }
