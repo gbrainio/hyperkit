@@ -1828,7 +1828,9 @@ struct ScreenChrome: ViewModifier {
             Button {
                 screen.activateTitle()
             } label: {
-                titleLabel(chevron: false)
+                // A title that opens a sheet or popover says so, as a
+                // menu's does; one that goes somewhere does not.
+                titleLabel(chevron: header?.titleOpens == true)
             }
             .buttonStyle(.plain)
         } else {

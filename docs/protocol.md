@@ -255,7 +255,9 @@ server decides what a button does by what that element is.
 The bar's title can lead somewhere, two ways.
 
 A title that is a link, or holds one, makes the bar's title a button. A tap
-clicks your link, so the link's own `data-shell` says how it opens:
+clicks your link, so the link's own `data-shell` says how it opens. A title
+whose link says `sheet` or `popover` wears a small chevron beside it, as a
+title menu does; a build of 0.2.0 or earlier draws none:
 
 ```html
 <header data-shell-chrome="header">

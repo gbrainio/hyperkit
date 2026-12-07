@@ -89,12 +89,22 @@ public struct ShellHeader: Codable, Equatable {
     /// The title's own link (`data-shell-title` on an `<a href>`, or on an
     /// element holding one): the bar's title is a button that clicks it.
     public var titleHref: String?
+    /// How the title's link opens (its `data-shell`): a title that opens
+    /// something over the page (a sheet, a popover) wears a chevron.
+    public var titlePresent: String?
 
-    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = [], titleHref: String? = nil) {
+    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = [], titleHref: String? = nil, titlePresent: String? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.items = items
         self.titleHref = titleHref
+        self.titlePresent = titlePresent
+    }
+
+    /// Whether the title opens something over the page rather than
+    /// going somewhere.
+    public var titleOpens: Bool {
+        titleHref != nil && (titlePresent == ShellPresentation.sheet.rawValue || titlePresent == ShellPresentation.popover.rawValue)
     }
 
     public var back: ShellHeaderItem? { items.first(where: { $0.id == "back" }) }

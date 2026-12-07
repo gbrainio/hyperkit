@@ -1207,6 +1207,18 @@ final class TitleMenuTests: XCTestCase {
         XCTAssertEqual(nav?.1, .sheet, "the link's own data-shell")
     }
 
+    func testATitleThatOpensASheetOrPopoverWearsAChevronAndOneThatGoesDoesNot() async throws {
+        let (popover, _) = try await load("""
+        <header data-shell-chrome="header"><a href="/agents" data-shell="popover" data-shell-warm data-shell-title>Ada</a></header>
+        """)
+        XCTAssertEqual(popover.state?.header?.titlePresent, "popover")
+        XCTAssertEqual(popover.state?.header?.titleOpens, true)
+        let (push, _) = try await load(#"<header data-shell-chrome="header"><a href="/agents" data-shell-title>Ada</a></header>"#)
+        XCTAssertEqual(push.state?.header?.titleOpens, false, "a title that goes somewhere is a plain button")
+        XCTAssertTrue(ShellHeader(titleHref: "/new", titlePresent: "sheet").titleOpens)
+        XCTAssertFalse(ShellHeader(titlePresent: "popover").titleOpens, "no link, nothing opens")
+    }
+
     func testATitleWithNoLinkHasNoHref() async throws {
         let (screen, _) = try await load(#"<header data-shell-chrome="header"><h1 data-shell-title>Ada</h1></header>"#)
         XCTAssertNil(screen.state?.header?.titleHref)

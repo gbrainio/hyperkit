@@ -172,6 +172,7 @@ public enum ShellBridge {
           ? (name.closest("a[href]") || name.querySelector("a[href]")) : null;
         return {
           titleHref: titleLink ? titleLink.getAttribute("href") : null,
+          titlePresent: titleLink ? titleLink.getAttribute("data-shell") : null,
           // A value on the header element itself wins; else the
           // marked element's words.
           title: h.getAttribute("data-shell-title") || (name ? (name.textContent || "").replace(/\\s+/g, " ").trim() : null) || null,
