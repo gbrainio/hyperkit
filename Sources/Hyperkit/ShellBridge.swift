@@ -361,17 +361,28 @@ public enum ShellBridge {
       // change of direction past a small threshold, never per pixel.
       // The page's top edge: at it, the bar stands with no divider, as a
       // Mac window's title bar does; scrolled under, the divider shows.
+      // "The page" is the document, or a part of it that scrolls in its
+      // place: an app-like page keeps a fixed frame and scrolls one column
+      // inside it, and the document itself never moves. A part counts when
+      // it is at least half the window tall, so a box of code or a list
+      // scrolled inside the page folds nothing.
+      var scroller = null;
       var atTop = window.scrollY < 4;
       var lastY = window.scrollY, scrollDown = null;
-      window.addEventListener("scroll", function() {
-        var y = window.scrollY, dy = y - lastY;
+      document.addEventListener("scroll", function(event) {
+        var target = event.target;
+        var part = (target === document || target === document.documentElement || target === document.body) ? null : target;
+        if (part && (part.nodeType !== 1 || part.clientHeight < window.innerHeight / 2)) { return; }
+        var y = part ? part.scrollTop : window.scrollY;
+        if (part !== scroller) { scroller = part; lastY = y; }
+        var dy = y - lastY;
         var top = y < 4;
         if (top !== atTop) { atTop = top; post({ kind: "edge", top: top }); }
         if (Math.abs(dy) < 24) { return; }
         lastY = y;
         var down = dy > 0 && y > 80;
         if (down !== scrollDown) { scrollDown = down; post({ kind: "scroll", down: down }); }
-      }, { passive: true });
+      }, { passive: true, capture: true });
 
       // Finger-down head start: a push destination begins loading before
       // the click completes (~100-300ms of free overlap with the tap).

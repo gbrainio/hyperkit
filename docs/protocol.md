@@ -109,6 +109,12 @@ list of its own, so a tab is added or taken away with no build of it. A phone's
 tabs share its width once they would not fit at their own size. A build from
 before 0.1.2 does not, and more than three tabs run off a phone's edge there.
 
+On a phone the bar folds to the lit tab, at the leading edge, while a person
+scrolls down, and unfolds when they scroll back up or tap it. What scrolls may
+be the document or a part of it that scrolls in its place (a column inside a
+fixed frame), as long as that part is at least half the window tall. A build
+of 0.5.0 or earlier follows the document only.
+
 ### How a navigation is presented
 
 Three places can say it. The first that speaks wins.
