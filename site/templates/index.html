@@ -130,15 +130,20 @@
       <thead><tr><th scope="col">Declaration</th><th scope="col">Where</th><th scope="col">Says</th></tr></thead>
       <tbody>
         <tr><td><code>data-shell-tabs</code>, <code>data-shell-tab</code>, <code>data-shell-icon</code></td><td>a <code>&lt;nav&gt;</code> and its links</td><td>the tab bar</td></tr>
-        <tr><td><code>data-shell="push | sheet | popover | dismiss | external | root"</code></td><td>a link</td><td>how the navigation is presented</td></tr>
+        <tr><td><code>data-shell-icon="&lt;name&gt;"</code></td><td>a tab link</td><td>a name from the app's map (<code>bubble</code>, <code>gear</code>), or else an SF Symbol's own name (<code>folder</code>); anything else is a circle</td></tr>
+        <tr><td><code>data-shell-root</code>, <code>data-shell-section</code>, <code>data-shell-place</code>, <code>data-shell-section-icon</code></td><td>a tab link</td><td>the tab's root page, and how a wide window and a phone word it</td></tr>
+        <tr><td><code>data-shell-account</code></td><td>a tab link</td><td>the tab is the person, drawn apart from the sections</td></tr>
+        <tr><td><code>&lt;meta name="shell:account"&gt;</code></td><td>the page</td><td>whose pages these are, so an account switch keeps each account's tabs</td></tr>
+        <tr><td><code>data-shell="push | sheet | popover | dismiss | external | root | inline"</code></td><td>a link</td><td>how the navigation is presented</td></tr>
+        <tr><td><code>data-shell-warm</code></td><td>a <code>popover</code> or <code>sheet</code> link</td><td>keep its page loaded and connected, so it shows at once (<a href="#warm">warm screens</a>)</td></tr>
         <tr><td><code>data-shell-under</code></td><td>a <code>push</code> link</td><td>the screen that belongs beneath a deep link</td></tr>
         <tr><td><code>X-Shell-Present</code></td><td>response header</td><td>presentation, decided before the page renders</td></tr>
         <tr><td><code>data-shell-present</code>, <code>&lt;meta name="shell:present"&gt;</code></td><td>the page</td><td>presentation, for navigation with no HTTP response</td></tr>
         <tr><td><code>&lt;meta name="shell:title"&gt;</code></td><td>the page</td><td>the bar's title (falls back to <code>&lt;title&gt;</code>)</td></tr>
-        <tr><td><code>data-shell-chrome="header"</code>, <code>data-shell-item</code></td><td>the page's header</td><td>toolbar items the app draws in its place</td></tr>
-        <tr><td><code>data-shell-menu</code></td><td>a <code>&lt;nav&gt;</code> of links</td><td>a native menu under the bar's title</td></tr>
+        <tr><td><code>data-shell-chrome="header"</code>, <code>data-shell-title</code>, <code>data-shell-subtitle</code>, <code>data-shell-item</code>, <code>data-shell-label</code></td><td>the page's own header</td><td>toolbar items the app draws in its place</td></tr>
+        <tr><td><code>data-shell-menu</code></td><td>a <code>&lt;nav&gt;</code> of links (optionally <code>role="group"</code> sections)</td><td>a native menu under the bar's title; a title that is a link is a button that clicks it</td></tr>
         <tr><td><code>data-shell-heading</code>, <code>data-shell-mark</code></td><td>the page</td><td>the large title, and the picture beside the bar's title</td></tr>
-        <tr><td><code>data-shell-sidebar</code></td><td>the page's own sidebar</td><td>on a wide window, its links switch the detail in place</td></tr>
+        <tr><td><code>data-shell-sidebar</code></td><td>the page's own sidebar</td><td>on a wide window its links switch the detail in place instead of pushing (the id <code>facet-rail</code> is read the same way, as legacy)</td></tr>
         <tr><td><code>X-Shell-Minimum-Build</code></td><td>response header</td><td>the oldest app build the server still serves</td></tr>
       </tbody>
     </table>
@@ -162,10 +167,43 @@
   </figure>
 </section>
 
+<!-- §6. Warm screens: the app's own page as a popover, opened at once. -->
+<section class="section" id="warm" aria-labelledby="warm-title">
+  <header class="section-head">
+    <p class="num">§6</p>
+    <h2 id="warm-title">Warm screens</h2>
+    <p>A popover, menu or sheet can be your own web page and still open at once. The app keeps that page loaded and connected before anyone asks for it, so it looks and behaves exactly like your web UI, with no second implementation in Swift to keep in step, and it shows with no load.</p>
+  </header>
+  <ol class="legend">
+    <li>
+      <h3>The title opens the switcher</h3>
+      <p>The bar's title is a link to the switcher's page, presented as a popover and kept warm. A tap shows it under the title at once, a popover on a phone too.</p>
+<pre><code><span class="t">&lt;header</span> <span class="a">data-shell-chrome</span>=<span class="s">"header"</span><span class="t">&gt;</span>
+  <span class="t">&lt;a</span> <span class="a">href</span>=<span class="s">"/agents"</span> <span class="a">data-shell</span>=<span class="s">"popover"</span>
+     <span class="a">data-shell-warm</span> <span class="a">data-shell-title</span><span class="t">&gt;</span>Ada<span class="t">&lt;/a&gt;</span>
+<span class="t">&lt;/header&gt;</span></code></pre>
+    </li>
+    <li>
+      <h3>The switcher is an ordinary page</h3>
+      <p>It says it is a popover. Choosing an agent closes it, and the screen beneath shows that agent in place, so the stack does not grow.</p>
+<pre><code><span class="t">&lt;meta</span> <span class="a">name</span>=<span class="s">"shell:present"</span> <span class="a">content</span>=<span class="s">"popover"</span><span class="t">&gt;</span>
+<span class="t">&lt;a</span> <span class="a">href</span>=<span class="s">"/agents/2"</span><span class="t">&gt;</span>Grace<span class="t">&lt;/a&gt;</span></code></pre>
+    </li>
+    <li>
+      <h3>The rules are few</h3>
+      <p>One warm screen per address, shared by every page that asks for it. At most two, same origin only. Dropped when no page on the stack asks for it, kept ready after it closes. Not a screen of the stack until it shows: it is never the top screen, and nothing in it can open a browser or a presentation.</p>
+    </li>
+    <li>
+      <h3>What it costs</h3>
+      <p>A web view and a live connection kept open for each one. A browser ignores the attribute, and an app on 0.2.0 or earlier loads the popover when it is tapped. Not there yet: the same screen as a wide window's leading column, beside the page.</p>
+    </li>
+  </ol>
+</section>
+
 <!-- The prompt: the quickest way in is to hand the work to a coding agent. -->
 <section class="section" id="prompt" aria-labelledby="prompt-title">
   <header class="section-head">
-    <p class="num">§6</p>
+    <p class="num">§7</p>
     <h2 id="prompt-title">Start with a prompt</h2>
     <p class="lede">Paste this into the coding agent you use, in your web app's repository. It reads the guide and the protocol, marks up the navigation you already render, makes the Xcode project and checks the result.</p>
   </header>
@@ -179,15 +217,15 @@
 <!-- §4. From nothing to a running app. -->
 <section class="section" id="start" aria-labelledby="start-title">
   <header class="section-head">
-    <p class="num">§7</p>
+    <p class="num">§8</p>
     <h2 id="start-title">Quick start</h2>
   </header>
   <div class="steps">
     <div class="step">
       <p class="step-n">1 · Package.swift</p>
       <div class="copyable">
-<pre><code>.package(url: <span class="s">"https://github.com/gbrainio/hyperkit"</span>, from: <span class="s">"0.1.2"</span>)</code></pre>
-        <button class="copy" type="button" data-copy='.package(url: "https://github.com/gbrainio/hyperkit", from: "0.1.2")'>Copy</button>
+<pre><code>.package(url: <span class="s">"https://github.com/gbrainio/hyperkit"</span>, from: <span class="s">"0.2.0"</span>)</code></pre>
+        <button class="copy" type="button" data-copy='.package(url: "https://github.com/gbrainio/hyperkit", from: "0.2.0")'>Copy</button>
       </div>
     </div>
     <div class="step">
@@ -224,7 +262,7 @@
      look for first. -->
 <section class="section" aria-labelledby="fail-title">
   <header class="section-head">
-    <p class="num">§8</p>
+    <p class="num">§9</p>
     <h2 id="fail-title">When it goes wrong, it is a browser</h2>
   </header>
   <ul class="facts">
@@ -239,7 +277,7 @@
      doesn't do yet. -->
 <section class="section" id="status" aria-labelledby="status-title">
   <header class="section-head">
-    <p class="num">§9</p>
+    <p class="num">§10</p>
     <h2 id="status-title">Status</h2>
     <p>Hyperkit runs the GBrain apps on the App Store today. It is early as a library: the API will move, and a few examples in its comments still read like the app it grew up in.</p>
   </header>

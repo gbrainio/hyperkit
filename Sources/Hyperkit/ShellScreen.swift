@@ -51,6 +51,12 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// sheet hides its web view meanwhile, so a flow's landing never paints
     /// inside it.
     @Published public private(set) var documentPending = false
+    /// The page has begun going to another page and has not reported it:
+    /// a new document (as `documentPending`), or a LiveView navigation
+    /// (page-loading `redirect`), whose new page is drawn before its state
+    /// arrives. A popover whose flow lands hides its page meanwhile, so a
+    /// landing never paints inside it.
+    @Published public private(set) var navigating = false
     /// The page's own heading (its large title) is on screen: the bar's
     /// title stays blank until it scrolls away.
     @Published public private(set) var headingVisible = false
@@ -302,6 +308,16 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     }
     #endif
 
+    /// The page this screen shows: its document's URL once it has
+    /// reported, else the one it was asked to load.
+    var address: URL? { state.flatMap { URL(string: $0.url) } ?? requestedURL }
+
+    /// The popover this screen's bar's title opened, drawn under the title.
+    @Published public internal(set) var titlePopover: ShellScreen?
+
+    /// Whether the last link the page followed was the bar's title's.
+    public internal(set) var navigatedFromTitle = false
+
     /// The page asked for a new window (`target="_blank"`, `window.open`):
     /// it opens as a pushed screen, through the stack's one resolver, so
     /// another origin still goes outside and a sheet's flow loads it in
@@ -450,6 +466,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             let under = (dict["under"] as? String).flatMap {
                 URL(string: $0, relativeTo: origin)?.absoluteURL
             }
+            navigatedFromTitle = (dict["anchor"] as? String) == "title"
             onEvent?(self, .navigate(url, present, under))
             return
         }
@@ -481,6 +498,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         if dict["kind"] as? String == "loading", let on = dict["on"] as? Bool {
             pageLoading = on
             if on { reconnecting = (dict["reason"] as? String) == "error" }
+            if on, (dict["reason"] as? String) == "redirect" { navigating = true }
             return
         }
         if dict["kind"] as? String == "action",
@@ -498,6 +516,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         else { return }
         let previousURL = self.state?.url
         documentPending = false
+        navigating = false
         self.state = state
         onEvent?(self, .state(state))
         // Ack per state delivery, not via SwiftUI onChange — two successive
@@ -551,6 +570,7 @@ extension ShellScreen: WKNavigationDelegate {
         headingKnown = false // the new document speaks for its own heading
         headingVisible = false
         documentPending = true
+        navigating = true
         documentLoading = true
         // A new document's page is not mid-round-trip; the old one's
         // events do not carry over.
@@ -588,6 +608,7 @@ extension ShellScreen: WKNavigationDelegate {
         withError error: Error
     ) {
         documentPending = false
+        navigating = false
         classify(error)
     }
 
@@ -595,6 +616,7 @@ extension ShellScreen: WKNavigationDelegate {
         _ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error
     ) {
         documentPending = false
+        navigating = false
         classify(error)
     }
 

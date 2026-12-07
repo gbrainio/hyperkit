@@ -47,8 +47,124 @@ public final class ShellStackModel: ObservableObject {
     }
     private func laneIndex(_ id: UUID) -> Int? { lanes.firstIndex(where: { $0.id == id }) }
 
-    @Published public var sheet: ShellScreen?
-    @Published public var popover: ShellScreen?
+    @Published public var sheet: ShellScreen? {
+        didSet { if oldValue !== sheet, let old = oldValue { warmReturned(old) } }
+    }
+    @Published public var popover: ShellScreen? {
+        didSet {
+            if popover == nil {
+                popoverPending = nil
+                popoverTitle?.titlePopover = nil
+                popoverTitle = nil
+            }
+            if oldValue !== popover, let old = oldValue { warmReturned(old) }
+        }
+    }
+    /// The screen whose bar's title opened the popover: the popover stands
+    /// under that title, a popover on a phone too, sized to its page. Nil
+    /// for any other popover, which keeps today's form (a sheet on a phone).
+    @Published public internal(set) var popoverTitle: ShellScreen?
+
+    // MARK: - Warm screens
+
+    /// Destinations kept ready (`data-shell-warm`): a screen made ahead of
+    /// time, loaded and connected, that presenting the URL takes instead
+    /// of making one. One per URL, shared by every page that asks for it.
+    struct Warm {
+        let url: URL
+        let present: ShellPresentation
+        let screen: ShellScreen
+    }
+    private(set) var warm: [Warm] = []
+    /// The most kept at once: each is a live web view and a connection.
+    public static let warmLimit = 2
+
+    /// Whether a screen is a warm one that is not on screen: it reports
+    /// to no one and never counts as the top screen.
+    func isIdleWarm(_ screen: ShellScreen) -> Bool {
+        screen !== sheet && screen !== popover && warm.contains(where: { $0.screen === screen })
+    }
+
+    /// What the stack's pages ask to keep ready, the top screen's first:
+    /// the visible lane's screens and the sheet.
+    private var warmWanted: [(URL, ShellPresentation)] {
+        var out: [(URL, ShellPresentation)] = []
+        let screens = ([visible.root] + visible.path + [sheet].compactMap { $0 }).reversed()
+        for screen in screens {
+            for link in screen.state?.warm ?? [] {
+                guard let url = link.url, let present = link.presentation,
+                      url.isSameOrigin(as: origin), case .allow = decide(url),
+                      !out.contains(where: { $0.0 == url })
+                else { continue }
+                out.append((url, present))
+            }
+        }
+        return Array(out.prefix(Self.warmLimit))
+    }
+
+    /// Makes what is asked for and not kept, and lets go of what no page
+    /// asks for any more (a warm screen on screen goes when it closes).
+    func reconcileWarm() {
+        guard !stopped else { return }
+        let wanted = warmWanted
+        for entry in warm where !wanted.contains(where: { $0.0 == entry.url && $0.1 == entry.present }) {
+            if entry.screen !== sheet, entry.screen !== popover { entry.screen.stop() }
+        }
+        warm.removeAll { entry in !wanted.contains(where: { $0.0 == entry.url && $0.1 == entry.present }) }
+        for (url, present) in wanted where !warm.contains(where: { $0.url == url && $0.present == present }) {
+            let screen = makeScreen()
+            screen.chromeInset = 0
+            screen.load(url)
+            #if os(iOS)
+            screen.warmAttach()
+            #endif
+            warm.append(Warm(url: url, present: present, screen: screen))
+        }
+    }
+
+    /// The warm screen for a presentation, when one is kept and free.
+    private func takeWarm(_ url: URL, _ present: ShellPresentation) -> ShellScreen? {
+        guard let entry = warm.first(where: { $0.url == url && $0.present == present }),
+              entry.screen !== sheet, entry.screen !== popover
+        else { return nil }
+        // Opened again before its restore came round: restore it now.
+        if warmRestoring.contains(ObjectIdentifier(entry.screen)) { restoreWarm(entry.screen) }
+        return entry.screen
+    }
+
+    /// A warm screen closed: kept ready for next time, back at its URL if
+    /// it went elsewhere while shown; stopped if no page asks for it now.
+    /// Restored after the dismissal has finished, off screen: done at
+    /// once, the switcher went back to its own page while it was still
+    /// shrinking away, and redrew as it went.
+    private func warmReturned(_ screen: ShellScreen) {
+        reconcileWarm()
+        guard warm.contains(where: { $0.screen === screen }) else { return }
+        let id = ObjectIdentifier(screen)
+        warmRestoring.insert(id)
+        Task { @MainActor [weak self, weak screen] in
+            try? await Task.sleep(for: Self.warmRestoreDelay)
+            guard let self, let screen, self.warmRestoring.contains(id), self.isIdleWarm(screen) else { return }
+            self.restoreWarm(screen)
+        }
+    }
+
+    /// How long a presentation takes to go away, after which a warm screen
+    /// that closed is restored.
+    static var warmRestoreDelay: Duration = .milliseconds(600)
+    private var warmRestoring: Set<ObjectIdentifier> = []
+
+    /// Back at its own URL if it went elsewhere while shown, and attached
+    /// off screen again so it keeps painting.
+    private func restoreWarm(_ screen: ShellScreen) {
+        warmRestoring.remove(ObjectIdentifier(screen))
+        if leavingPopover === screen { leavingPopover = nil }
+        guard let entry = warm.first(where: { $0.screen === screen }) else { return }
+        if !Self.sameAddress(screen.address, entry.url) { screen.load(entry.url) }
+        #if os(iOS)
+        screen.warmAttach()
+        #endif
+    }
     /// The screen the sheet was presented over: where its flow lands.
     /// A sheet over a pushed chat (its settings) lands on that chat, not
     /// on the main root beneath the whole stack (caught in the simulator,
@@ -62,6 +178,27 @@ public final class ShellStackModel: ObservableObject {
     /// Whether the sheet's web view is hidden behind its wash: while a new
     /// document is on its way (it may be the flow's landing, which must
     /// never paint inside the sheet), and while the landing loads beneath.
+    /// Whether the popover's page is hidden: its flow lands (a page of it
+    /// declared `popover`) and it has begun going to a page it has not
+    /// reported, which may be the landing. It is hidden until that page
+    /// says whether it stays, and a landing closes it unseen.
+    public var popoverConcealed: Bool {
+        guard let popover, popoverDeclared else { return false }
+        return popover.navigating && popover.state != nil
+    }
+    private var popoverPending: AnyCancellable?
+    /// A popover's screen that landed and is going away: it stays hidden
+    /// through its dismissal (it shows the landing), until it is restored
+    /// off screen or presented again.
+    private weak var leavingPopover: ShellScreen?
+
+    /// Whether a presented screen's page is hidden now: the popover's
+    /// while it may be going to its landing, and one that landed while
+    /// it goes away.
+    public func conceals(_ screen: ShellScreen) -> Bool {
+        screen === leavingPopover || (screen === popover && popoverConcealed)
+    }
+
     public var sheetConcealed: Bool {
         guard let sheet else { return false }
         return (sheet.documentPending && sheet.state != nil) || landingPresenter != nil
@@ -241,7 +378,8 @@ public final class ShellStackModel: ObservableObject {
         stopped = true
         pathMonitor?.cancel()
         pathMonitor = nil
-        let screens = allScreens + lanes.compactMap(\.drawer) + [prewarmed?.screen].compactMap { $0 }
+        let screens = allScreens + lanes.compactMap(\.drawer) + [prewarmed?.screen].compactMap { $0 } + warm.map(\.screen)
+        warm = []
         prewarmed = nil
         sheet = nil
         popover = nil
@@ -515,7 +653,46 @@ public final class ShellStackModel: ObservableObject {
     /// areas so the status-bar region matches the page, Safari-style.
     public var themeColor: Color? {
         (top.state?.themeColor ?? visible.root.state?.themeColor ?? root.state?.themeColor)
-            .flatMap(Color.cssHex)
+            .flatMap(Color.cssHex) ?? rememberedThemeColor
+    }
+
+    /// Where the last page's theme colours are kept, per origin.
+    var themeColorsKey: String { "hyperkit.v2.themeColors " + origin.absoluteString }
+
+    /// Keeps a page's `<meta name="theme-color">` tags for the next launch.
+    func rememberThemeColors(_ colors: [ShellThemeColor]) {
+        guard !colors.isEmpty, let data = try? JSONEncoder().encode(colors) else { return }
+        if defaults.data(forKey: themeColorsKey) != data { defaults.set(data, forKey: themeColorsKey) }
+    }
+
+    /// The last page's theme colour, for the window before a page has
+    /// painted (a launch, a screen still loading): its light and dark
+    /// variants as one colour that follows the appearance. Nil when no
+    /// page of this origin has said one.
+    public var rememberedThemeColor: Color? {
+        guard let data = defaults.data(forKey: themeColorsKey),
+              let colors = try? JSONDecoder().decode([ShellThemeColor].self, from: data)
+        else { return nil }
+        return Self.themeColor(colors)
+    }
+
+    /// The colour for one appearance: a tag whose media names that
+    /// scheme, else one with no media.
+    static func themeColor(_ colors: [ShellThemeColor], dark: Bool) -> String? {
+        let scheme = dark ? "dark" : "light"
+        return colors.first(where: { ($0.media ?? "").contains("prefers-color-scheme: \(scheme)") })?.color
+            ?? colors.first(where: { ($0.media ?? "").isEmpty })?.color
+    }
+
+    static func themeColor(_ colors: [ShellThemeColor]) -> Color? {
+        let light = themeColor(colors, dark: false).flatMap(Color.cssHex)
+        let dark = themeColor(colors, dark: true).flatMap(Color.cssHex)
+        guard let light = light ?? dark, let dark = dark ?? Optional(light) else { return nil }
+        #if os(iOS)
+        return Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
+        #else
+        return Color(NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(dark) : NSColor(light) })
+        #endif
     }
 
     /// The chrome's tint: the page's CSS `accent-color`, from the top
@@ -633,6 +810,7 @@ public final class ShellStackModel: ObservableObject {
         (visible.path.last ?? visible.root).setSuspended(false)
         unfoldBar() // the fold belonged to the lane just left
         broadcastChromeInset()
+        reconcileWarm()
     }
 
     /// Lane ↔ tab binding: when a lane ROOT's document declares tabs and its
@@ -842,27 +1020,118 @@ public final class ShellStackModel: ObservableObject {
             (visible.path.last ?? visible.root).setSuspended(true)
             if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
         case .sheet:
-            let screen = makeScreen()
-            screen.chromeInset = 0 // over the bar, not under it
-            screen.load(url)
-            #if os(iOS)
-            screen.warmAttach() // sheets paint during their slide-up too
-            #endif
+            let screen: ShellScreen
+            if let ready = takeWarm(url, .sheet) {
+                screen = ready // loaded and connected ahead of time
+            } else {
+                screen = makeScreen()
+                screen.chromeInset = 0 // over the bar, not under it
+                screen.load(url)
+                #if os(iOS)
+                screen.warmAttach() // sheets paint during their slide-up too
+                #endif
+            }
             sheetPresenter = visible.path.last ?? visible.root
             sheet = screen
             // The stack redraws when the sheet's document comes and goes
             // (`sheetConcealed` reads the screen's own flag).
             sheetPending = screen.$documentPending.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         case .popover:
-            let screen = makeScreen()
-            screen.chromeInset = 0
-            screen.load(url)
+            let screen: ShellScreen
+            if let ready = takeWarm(url, .popover) {
+                screen = ready
+            } else {
+                screen = makeScreen()
+                screen.chromeInset = 0
+                screen.load(url)
+            }
+            if leavingPopover === screen { leavingPopover = nil }
             popover = screen
+            popoverPresenter = sheet ?? visible.path.last ?? visible.root
+            popoverDeclared = screen.state?.present == ShellPresentation.popover.rawValue
+            popoverPending = screen.$navigating.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         case .dismiss:
             dismissTop()
         case .inline, .external, .root:
             break // inline: the web view's own business; root: reserved
         }
+    }
+
+    /// Where a popover was opened from: where its flow lands.
+    private weak var popoverPresenter: ShellScreen?
+    /// Whether one of the popover's pages has declared `popover`, which
+    /// makes its flow one that lands (see the state handler).
+    private var popoverDeclared = false
+
+    /// A sheet's or popover's flow reached its landing: the screen beneath
+    /// loads it in place, or, when the landing declares `push` and lies
+    /// beneath that screen's page (`/agents` to `/agents/9`), a new screen
+    /// is pushed over it. A landing beside it (`/agents/9` to `/agents/2`)
+    /// loads in place, so choosing another item never grows the stack.
+    /// `holdingUp` keeps the sheet up, behind its wash, until the landing
+    /// reports.
+    private func land(_ url: URL, declared: String?, beneath presenter: ShellScreen, holdingUp: Bool) {
+        // The landing was fetched by the presentation's web view, so the
+        // cookies it set (the session, a closed target's gate pass) are in
+        // the shared store but not yet in the root's process. A timer here
+        // raced that sync and lost: the root asked for the landing without
+        // the cookies, the gate answered, and the person sat on the gate
+        // until a restart. So the screen beneath waits for the store itself.
+        let settle = configuration.settleCookies
+        let here = presenter.state.flatMap { URL(string: $0.url) } ?? presenter.requestedURL
+        // A landing that a screen lower in the presenter's lane already
+        // shows is a way back to it, not a page over the top one: the
+        // switcher's Home, from an agent pushed over Home, popped to Home
+        // rather than loading Home again with a back arrow to Home. The
+        // screen resumes as a pop resumes it (`pathDidChange`).
+        if let i = lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
+            let screens = [lanes[i].root] + lanes[i].path
+            let top = screens.firstIndex(where: { $0 === presenter }) ?? screens.count
+            if let k = screens.prefix(top).lastIndex(where: { Self.sameAddress($0.address, url) }) {
+                if holdingUp { sheet = nil }
+                lanes[i].path = Array(lanes[i].path.prefix(k))
+                pathDidChange(lanes[i].id)
+                return
+            }
+        }
+        if declared == ShellPresentation.push.rawValue, let here, Self.isBeneath(url, here),
+           let i = lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
+            let laneID = lanes[i].id
+            let landing = makeScreen()
+            if holdingUp { landingPresenter = landing }
+            Task { @MainActor in
+                await settle()
+                landing.load(url)
+                #if os(iOS)
+                landing.warmAttach()
+                #endif
+                guard let j = self.laneIndex(laneID) else { return }
+                (self.lanes[j].path.last ?? self.lanes[j].root).setSuspended(true)
+                self.lanes[j].path.append(landing)
+            }
+        } else {
+            if holdingUp { landingPresenter = presenter }
+            Task { @MainActor in
+                await settle()
+                presenter.load(url)
+            }
+        }
+    }
+
+    /// Whether two URLs are one address: the same origin, path (a trailing
+    /// slash aside) and query. The fragment is a place on the page.
+    static func sameAddress(_ a: URL?, _ b: URL) -> Bool {
+        guard let a, a.isSameOrigin(as: b) else { return false }
+        func path(_ u: URL) -> String { u.path.hasSuffix("/") && u.path.count > 1 ? String(u.path.dropLast()) : (u.path.isEmpty ? "/" : u.path) }
+        return path(a) == path(b) && (a.query ?? "") == (b.query ?? "")
+    }
+
+    /// Whether a URL is beneath a page, by the rule a link with no word
+    /// pushes by: more path segments, under the page or under its parent.
+    static func isBeneath(_ url: URL, _ base: URL) -> Bool {
+        let here = base.path.split(separator: "/"), there = url.path.split(separator: "/")
+        guard there.count > here.count else { return false }
+        return zip(here.prefix(max(here.count - 1, 1)), there).allSatisfy { $0 == $1 }
     }
 
     /// Returns whether anything was actually dismissed — callers use the
@@ -890,6 +1159,7 @@ public final class ShellStackModel: ObservableObject {
     public func pathDidChange(_ laneID: UUID) {
         guard laneID == visibleLaneID else { return }
         (visible.path.last ?? visible.root).setSuspended(false)
+        reconcileWarm() // the page popped asked for its own
     }
 
     private func makeScreen() -> ShellScreen {
@@ -948,7 +1218,8 @@ public final class ShellStackModel: ObservableObject {
     /// connects at once (`ShellScreen.setSuspended`), before a person has
     /// looked for it.
     public func setSuspended(_ suspended: Bool) {
-        for screen in allScreens { screen.setSuspended(suspended) }
+        // Warm screens too: they must be current when shown.
+        for screen in allScreens + warm.map(\.screen).filter(isIdleWarm) { screen.setSuspended(suspended) }
     }
 
     private func adopt(_ screen: ShellScreen) {
@@ -957,8 +1228,14 @@ public final class ShellStackModel: ObservableObject {
         screen.chromeInset = chromeInset
         // The WebKit delegate's policy question routes through the SAME
         // resolver as declarations — one path (design doc, layering law).
-        screen.navigationPolicy = { [weak self] url in
+        screen.navigationPolicy = { [weak self, weak screen] url in
             guard let self else { return true }
+            // A warm screen off screen has no say beyond loading its own
+            // origin: it never opens a browser or runs an interceptor.
+            if let screen, self.isIdleWarm(screen) {
+                if case .allow = self.decide(url) { return true }
+                return false
+            }
             return !self.perform(self.decide(url), url: url)
         }
         // The screen is held weakly: this closure lives on the screen, and
@@ -978,6 +1255,9 @@ public final class ShellStackModel: ObservableObject {
         }
         screen.onEvent = { [weak self] s, event in
             guard let self else { return }
+            // A warm screen off screen keeps its state for when it shows
+            // and says nothing to the stack.
+            if self.isIdleWarm(s) { return }
             switch event {
             case .prewarm(let url):
                 // A finger-down is not a tap: only a URL the resolver would
@@ -1019,12 +1299,18 @@ public final class ShellStackModel: ObservableObject {
                     s.load(url)
                     return
                 }
+                let fromTitle = present == .popover && s.navigatedFromTitle
                 self.present(url, as: present, under: under)
+                if fromTitle, let shown = self.popover {
+                    self.popoverTitle = s
+                    s.titlePopover = shown
+                }
 
             case .scroll(let down):
                 if s === (self.visible.path.last ?? self.visible.root) { self.pageScrolled(down: down) }
             case .state(let state):
                 self.objectWillChange.send() // top/themeColor derive from screens
+                defer { self.reconcileWarm() }
                 // A fold belongs to the page that was scrolled: the screen
                 // in view got a new document, so the bar starts whole
                 // (after an account switch it sat folded on a page nobody
@@ -1033,6 +1319,7 @@ public final class ShellStackModel: ObservableObject {
                 self.switchAccountLanes(from: state, reporter: s)
                 self.bindLane(rootedAt: s, state: state)
                 self.remember(state, of: s)
+                self.rememberThemeColors(state.themeColors)
                 // A lane root left the section its lanes belonged to (‹ out
                 // of a workspace to the hub, from whichever tab): a document
                 // with no tabs. The other lanes are that section's tab
@@ -1074,18 +1361,26 @@ public final class ShellStackModel: ObservableObject {
                 // reports its landing as its first state, so "the first
                 // document is the link's" was tried and reverted
                 // (2026-10-22).
+                // A popover's flow lands the same way once one of its
+                // pages has declared `popover` (the switcher): a page that
+                // does not is the landing, and the popover closes at once
+                // while the screen beneath loads it. A popover whose pages
+                // never declared it keeps loading its links inside, as
+                // before.
+                if s === self.popover, let url = URL(string: state.url) {
+                    if state.present == ShellPresentation.popover.rawValue {
+                        self.popoverDeclared = true
+                    } else if self.popoverDeclared {
+                        let presenter = self.popoverPresenter ?? (self.visible.path.last ?? self.visible.root)
+                        self.popoverPresenter = nil
+                        self.leavingPopover = s
+                        self.popover = nil
+                        self.land(url, declared: state.present, beneath: presenter, holdingUp: false)
+                    }
+                }
                 if s === self.sheet,
                    state.present != ShellPresentation.sheet.rawValue,
                    let url = URL(string: state.url) {
-                    // The landing was fetched by the SHEET's web view, so
-                    // the cookies it set (the session, a closed target's
-                    // gate pass) are in the shared store but not yet in
-                    // the root's process. A timer here raced that sync
-                    // and lost: the root asked for the landing without
-                    // the cookies, the gate answered, and the person sat
-                    // on the gate until a restart. So
-                    // the root waits for the store itself.
-                    let settle = self.configuration.settleCookies
                     let presenter = self.sheetPresenter ?? self.root
                     self.sheetPresenter = nil
                     // The screen beneath loads the landing FIRST and the
@@ -1093,31 +1388,7 @@ public final class ShellStackModel: ObservableObject {
                     // that screen reports its document; dismissing first
                     // showed the stale page beneath, then a blank, while it
                     // fetched.
-                    // A landing that declares `push` is pushed over the
-                    // screen beneath, not loaded in its place, so ‹ goes
-                    // back to the page the flow was opened from.
-                    if state.present == ShellPresentation.push.rawValue,
-                       let i = self.lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
-                        let laneID = self.lanes[i].id
-                        let landing = self.makeScreen()
-                        self.landingPresenter = landing
-                        Task { @MainActor in
-                            await settle()
-                            landing.load(url)
-                            #if os(iOS)
-                            landing.warmAttach()
-                            #endif
-                            guard let j = self.laneIndex(laneID) else { return }
-                            (self.lanes[j].path.last ?? self.lanes[j].root).setSuspended(true)
-                            self.lanes[j].path.append(landing)
-                        }
-                    } else {
-                        self.landingPresenter = presenter
-                        Task { @MainActor in
-                            await settle()
-                            presenter.load(url)
-                        }
-                    }
+                    self.land(url, declared: state.present, beneath: presenter, holdingUp: true)
                 } else if s === self.landingPresenter {
                     self.landingPresenter = nil
                     self.sheet = nil
@@ -1220,6 +1491,7 @@ public struct ShellStack: View {
             Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).allowsHitTesting(false)
         }
         #endif
+        .environment(\.shellContainerSize, container.size)
 
         }
         // The shell's one face, set once here for everything under it:
@@ -1271,9 +1543,15 @@ public struct ShellStack: View {
             }
             .sheetChrome()
         }
-        .popover(item: $model.popover) { screen in
+        // A popover the bar's title opened stands under that title
+        // (ScreenChrome); this one is every other.
+        .popover(item: Binding(
+            get: { model.popoverTitle == nil ? model.popover : nil },
+            set: { model.popover = $0 }
+        )) { screen in
             NavigationStack {
                 ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+                    .opacity(model.conceals(screen) ? 0 : 1)
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
             }
         }
@@ -1510,6 +1788,14 @@ struct ScreenChrome: ViewModifier {
 
     private var titleAlignment: HorizontalAlignment { model.wideLayout ? .leading : .center }
 
+    @Environment(\.shellContainerSize) private var container
+
+    /// The most a phone's centred title may take: the window less room for
+    /// a button either side (‹ and the page's action).
+    static func compactTitleWidth(_ window: CGFloat) -> CGFloat {
+        max(window - 2 * 100, 120)
+    }
+
     /// The title's menu, as the page declares it (`data-shell-menu`).
     private var menu: [ShellMenuGroup] { (screen.state?.menu ?? []).filter { !$0.items.isEmpty } }
 
@@ -1517,6 +1803,20 @@ struct ScreenChrome: ViewModifier {
     /// is in memory and opens with no load; a button when the title is a
     /// link; else words. Either way a choice clicks the page's own link.
     @ViewBuilder private var titleControl: some View {
+        titleButton
+            // The popover this title opened, under it: a popover on a
+            // phone too, not a sheet.
+            .popover(isPresented: Binding(
+                get: { screen.titlePopover != nil },
+                set: { if !$0 { model.popover = nil } }
+            )) {
+                if let shown = screen.titlePopover {
+                    TitlePopover(screen: shown, model: model)
+                }
+            }
+    }
+
+    @ViewBuilder private var titleButton: some View {
         if !menu.isEmpty {
             Menu {
                 TitleMenu(groups: menu, screen: screen)
@@ -1528,7 +1828,9 @@ struct ScreenChrome: ViewModifier {
             Button {
                 screen.activateTitle()
             } label: {
-                titleLabel(chevron: false)
+                // A title that opens a sheet or popover says so, as a
+                // menu's does; one that goes somewhere does not.
+                titleLabel(chevron: header?.titleOpens == true)
             }
             .buttonStyle(.plain)
         } else {
@@ -1554,6 +1856,11 @@ struct ScreenChrome: ViewModifier {
                 HStack(spacing: 3) {
                     Text(title)
                         .font(titleFont)
+                        // The title's own colour, also when it is a button
+                        // or a menu, which the bar would tint or whiten.
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .modifier(WideTitleWidth(wide: model.wideLayout))
                     // A title that opens a menu says so, as the
                     // platform's own title menus do.
@@ -1564,11 +1871,16 @@ struct ScreenChrome: ViewModifier {
                     }
                 }
                 .opacity(headingShown ? 0 : 1)
+                // A phone's centred title stays between the bar's buttons:
+                // a long one ran over ‹ (pushed, in a sheet).
+                .frame(maxWidth: model.wideLayout ? nil : Self.compactTitleWidth(container.width))
                 // One line on a wide window, as Finder names a
                 // window beside its toolbar's controls: a second
                 // line under the title is a phone's.
                 if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
-                    Text(sub).font(type.font(.caption)).foregroundStyle(.secondary)
+                    Text(sub).font(type.font(.caption)).foregroundStyle(Color.secondary)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: Self.compactTitleWidth(container.width))
                 }
             }
         }
@@ -1797,6 +2109,38 @@ struct ScreenChrome: ViewModifier {
     }
 }
 
+/// A popover under the bar's title: the page alone, no bar of its own,
+/// as wide as a sidebar and as tall as its page, up to most of the window.
+struct TitlePopover: View {
+    @ObservedObject var screen: ShellScreen
+    let model: ShellStackModel
+    @Environment(\.shellContainerSize) private var container
+    /// The size it had when its page was hidden: a landing's height must
+    /// not resize a popover that is closing on it.
+    @State private var held: CGSize?
+
+    static func size(content: Double?, container: CGSize) -> CGSize {
+        let width = min(360, max(container.width - 24, 240))
+        let cap = max(container.height * 0.6, 200)
+        let height = min(max(CGFloat(content ?? Double(cap)), 120), cap)
+        return CGSize(width: width, height: height)
+    }
+
+    var body: some View {
+        let concealed = model.conceals(screen)
+        let fresh = Self.size(content: screen.state?.height, container: container)
+        let size = concealed ? (held ?? fresh) : fresh
+        ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+            // Hidden while a page that may be the landing is on its way,
+            // and while it closes on one (`conceals`): the landing never
+            // paints in here.
+            .opacity(concealed ? 0 : 1)
+            .frame(width: size.width, height: size.height)
+            .onChange(of: concealed, initial: true) { _, now in held = now ? (held ?? fresh) : nil }
+            .presentationCompactAdaptation(.popover)
+    }
+}
+
 /// The title's menu: one section per group, a checkmark on the page in
 /// view, each item its picture, its words and its line. A choice clicks
 /// the page's own link, so the link's `data-shell` says how it opens.
@@ -1808,6 +2152,22 @@ struct TitleMenu: View {
         ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
             Section {
                 ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
+                    #if os(iOS)
+                    // A button, whose second text an iOS menu draws as the
+                    // row's second line (a toggle's it drops); the page in
+                    // view wears the checkmark in the picture's place.
+                    Button {
+                        if !item.current { screen.activate(menuItem: item.href) }
+                    } label: {
+                        Text(item.label)
+                        if let detail = item.detail, !detail.isEmpty { Text(detail) }
+                        if item.current {
+                            Image(systemName: "checkmark")
+                        } else if let icon = item.icon {
+                            Image(systemName: ShellIconMap.symbol(for: icon))
+                        }
+                    }
+                    #else
                     Toggle(isOn: Binding(
                         get: { item.current },
                         set: { _ in if !item.current { screen.activate(menuItem: item.href) } }
@@ -1819,6 +2179,7 @@ struct TitleMenu: View {
                             if let icon = item.icon { Image(systemName: ShellIconMap.symbol(for: icon)) }
                         }
                     }
+                    #endif
                 }
             } header: {
                 if let label = group.label, !label.isEmpty { Text(label) }

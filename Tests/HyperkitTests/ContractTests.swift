@@ -1207,6 +1207,18 @@ final class TitleMenuTests: XCTestCase {
         XCTAssertEqual(nav?.1, .sheet, "the link's own data-shell")
     }
 
+    func testATitleThatOpensASheetOrPopoverWearsAChevronAndOneThatGoesDoesNot() async throws {
+        let (popover, _) = try await load("""
+        <header data-shell-chrome="header"><a href="/agents" data-shell="popover" data-shell-warm data-shell-title>Ada</a></header>
+        """)
+        XCTAssertEqual(popover.state?.header?.titlePresent, "popover")
+        XCTAssertEqual(popover.state?.header?.titleOpens, true)
+        let (push, _) = try await load(#"<header data-shell-chrome="header"><a href="/agents" data-shell-title>Ada</a></header>"#)
+        XCTAssertEqual(push.state?.header?.titleOpens, false, "a title that goes somewhere is a plain button")
+        XCTAssertTrue(ShellHeader(titleHref: "/new", titlePresent: "sheet").titleOpens)
+        XCTAssertFalse(ShellHeader(titlePresent: "popover").titleOpens, "no link, nothing opens")
+    }
+
     func testATitleWithNoLinkHasNoHref() async throws {
         let (screen, _) = try await load(#"<header data-shell-chrome="header"><h1 data-shell-title>Ada</h1></header>"#)
         XCTAssertNil(screen.state?.header?.titleHref)
@@ -1494,5 +1506,326 @@ final class OpenWindowTests: XCTestCase {
         XCTAssertEqual(model.root.openWindow?(URL(string: "https://x.test/agents/2")!), false, "nothing opens a window until the app sets one")
         model.root.windowRequested(URL(string: "https://x.test/agents/2")!, newWindow: true)
         XCTAssertEqual(model.visible.path.count, 1)
+    }
+}
+
+/// Warm presentations: a link that says `data-shell-warm` on a popover or
+/// sheet has its destination made ahead of time, loaded and connected, and
+/// presenting it takes that screen. One per URL, at most two, dropped when
+/// no page on the stack asks, kept for next time after it closes.
+@MainActor
+final class WarmPresentationTests: XCTestCase {
+    private func state(_ url: String, warm: [(String, String)]) -> [String: Any] {
+        ["kind": "state", "url": url, "values": [:], "tabs": hubTabs, "header": NSNull(),
+         "warm": warm.map { ["href": $0.0, "present": $0.1] }]
+    }
+
+    func testTheBridgeReportsWarmPopoverAndSheetLinksOnly() async throws {
+        let s = try await bridgeState("""
+        <a href="/agents" data-shell="popover" data-shell-warm>Agents</a>
+        <a href="/new" data-shell="sheet" data-shell-warm>New</a>
+        <a href="/x" data-shell="push" data-shell-warm>Pushed</a>
+        <a href="/y" data-shell="popover">Cold</a>
+        """)
+        XCTAssertEqual(s?.warm, [ShellWarmLink(href: "https://x.test/agents", present: "popover"),
+                                 ShellWarmLink(href: "https://x.test/new", present: "sheet")])
+    }
+
+    func testAWarmScreenIsMadeAheadSharedAndTakenWhenPresented() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(state("https://x.test/agents/1", warm: [("https://x.test/agents", "popover")]))
+        XCTAssertEqual(model.warm.count, 1)
+        let ready = model.warm[0].screen
+        XCTAssertEqual(ready.requestedURL?.path, "/agents", "loading now, before any tap")
+        XCTAssertFalse(model.allScreens.contains(where: { $0 === ready }), "not a screen of the stack until shown")
+        XCTAssertTrue(model.top === model.root, "never the top screen")
+
+        // A pushed page asking for the same URL shares it.
+        model.present(URL(string: "https://x.test/agents/1/files")!, as: .push)
+        model.visible.path[0].receive(state("https://x.test/agents/1/files", warm: [("https://x.test/agents", "popover")]))
+        XCTAssertEqual(model.warm.count, 1)
+        XCTAssertTrue(model.warm[0].screen === ready)
+
+        model.present(URL(string: "https://x.test/agents")!, as: .popover)
+        XCTAssertTrue(model.popover === ready, "presenting takes the ready screen")
+
+        // While idle it says nothing to the stack: a state from it changes no lane.
+        model.popover = nil
+        XCTAssertTrue(model.isIdleWarm(ready), "kept for next time")
+        ready.receive(state("https://x.test/agents", warm: []))
+        XCTAssertEqual(model.visible.path.count, 1)
+    }
+
+    func testAWarmScreenThatWentElsewhereIsBroughtBackWhenItCloses() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(state("https://x.test/agents/1", warm: [("https://x.test/agents", "popover")]))
+        let ready = model.warm[0].screen
+        model.present(URL(string: "https://x.test/agents")!, as: .popover)
+        ready.receive(["kind": "state", "url": "https://x.test/agents/archive", "values": ["present": "popover"], "tabs": [], "header": NSNull()])
+        ready.load(URL(string: "https://x.test/agents/archive")!)
+        model.popover = nil
+        XCTAssertEqual(ready.requestedURL?.path, "/agents/archive", "untouched while it closes: it would redraw as it shrank")
+        let restored = await eventually { ready.requestedURL?.path == "/agents" }
+        XCTAssertTrue(restored, "loaded back at its own URL once it has gone, ready again")
+    }
+
+    func testAWarmScreenOpenedAgainBeforeItsRestoreIsRestoredThen() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(state("https://x.test/agents/1", warm: [("https://x.test/agents", "popover")]))
+        let ready = model.warm[0].screen
+        model.present(URL(string: "https://x.test/agents")!, as: .popover)
+        ready.load(URL(string: "https://x.test/agents/archive")!)
+        model.popover = nil
+        model.present(URL(string: "https://x.test/agents")!, as: .popover)
+        XCTAssertTrue(model.popover === ready)
+        XCTAssertEqual(ready.requestedURL?.path, "/agents")
+    }
+
+    func testWarmScreensAreCappedAndDroppedWhenNoPageAsks() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(state("https://x.test/a", warm: [
+            ("https://x.test/one", "popover"), ("https://x.test/two", "sheet"), ("https://x.test/three", "sheet"),
+            ("https://elsewhere.test/four", "popover")]))
+        XCTAssertEqual(model.warm.map(\.url.path), ["/one", "/two"], "at most two, and only this origin")
+        let dropped = model.warm[0].screen
+        model.root.receive(state("https://x.test/b", warm: []))
+        XCTAssertTrue(model.warm.isEmpty)
+        XCTAssertNil(dropped.onEvent, "stopped when no page asks")
+    }
+
+    func testAnOldStateWithNoWarmKeyDecodes() throws {
+        let json = #"{"url":"https://x.test/","warm":[{"href":"https://x.test/a","present":"drawer"}]}"#
+        XCTAssertEqual(try JSONDecoder().decode(ShellState.self, from: Data(json.utf8)).warm, [], "an unknown presentation is dropped")
+    }
+}
+
+/// A popover the bar's title opened stands under the title, a popover on
+/// a phone too, sized to its page; every other popover keeps today's form.
+@MainActor
+final class TitlePopoverTests: XCTestCase {
+    func testAPopoverFromTheTitleIsAnchoredToItAndOthersAreNot() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents/1", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.root.receive(["kind": "navigate", "href": "https://x.test/agents", "present": "popover", "anchor": "title"])
+        XCTAssertNotNil(model.popover)
+        XCTAssertTrue(model.popoverTitle === model.root)
+        XCTAssertTrue(model.root.titlePopover === model.popover, "the title draws it")
+        model.popover = nil
+        XCTAssertNil(model.root.titlePopover)
+        XCTAssertNil(model.popoverTitle)
+
+        model.root.receive(["kind": "navigate", "href": "https://x.test/help", "present": "popover"])
+        XCTAssertNotNil(model.popover)
+        XCTAssertNil(model.popoverTitle, "any other popover keeps today's form")
+    }
+
+    func testTheBridgeMarksTheTitlesOwnClickAndReportsTheHeight() async throws {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        var anchors: [Bool] = []
+        screen.onEvent = { s, e in if case .navigate = e { anchors.append(s.navigatedFromTitle) } }
+        screen.webView.loadHTMLString("""
+        <!doctype html><html><body style="margin:0"><header data-shell-chrome="header">
+        <a id="t" href="/agents" data-shell="popover" data-shell-title>Ada</a></header>
+        <div style="height:300px"></div></body></html>
+        """, baseURL: URL(string: "https://x.test/agents/1")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertGreaterThanOrEqual(screen.state?.height ?? 0, 300)
+        screen.activateTitle()
+        for _ in 0..<100 where anchors.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        _ = try await screen.webView.evaluateJavaScript("document.getElementById('t').click(); 1")
+        for _ in 0..<100 where anchors.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(anchors, [true, false], "the title's tap is marked; the same link clicked in the page is not")
+    }
+
+    func testThePopoverIsItsPagesHeightUpToMostOfTheWindow() {
+        let window = CGSize(width: 402, height: 874)
+        XCTAssertEqual(TitlePopover.size(content: 300, container: window), CGSize(width: 360, height: 300))
+        XCTAssertEqual(TitlePopover.size(content: 4000, container: window).height, 874 * 0.6, accuracy: 0.5)
+        XCTAssertEqual(TitlePopover.size(content: 20, container: window).height, 120)
+    }
+}
+
+/// Leaving a popover or sheet: a page that does not declare the
+/// presentation is the landing, shown by the screen beneath in place; a
+/// `push` landing is pushed only when it is beneath that screen's page, so
+/// choosing another item never grows the stack.
+@MainActor
+final class LandingTests: XCTestCase {
+    private func st(_ url: String, _ present: String? = nil) -> [String: Any] {
+        ["kind": "state", "url": url, "values": present.map { ["present": $0] } ?? [:], "tabs": hubTabs, "header": NSNull()]
+    }
+
+    func testChoosingAnotherAgentFromTheSwitcherLoadsInPlaceAndClosesIt() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents"))
+        model.present(URL(string: "https://x.test/agents/1")!, as: .push)
+        let agent = model.visible.path[0]
+        agent.receive(st("https://x.test/agents/1", "push"))
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        let popover = model.popover!
+        popover.receive(st("https://x.test/switch", "popover"))
+        popover.receive(st("https://x.test/agents/2", "push"))
+        XCTAssertNil(model.popover, "the popover closes at once")
+        let landed = await eventually { agent.requestedURL?.path == "/agents/2" }
+        XCTAssertTrue(landed, "the screen beneath shows it in place")
+        XCTAssertEqual(model.visible.path.count, 1, "a push landing beside the page does not grow the stack")
+    }
+
+    func testAPopoverWhosePagesNeverDeclaredItKeepsItsLinksInside() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents"))
+        model.present(URL(string: "https://x.test/help")!, as: .popover)
+        model.popover!.receive(st("https://x.test/help"))
+        model.popover!.receive(st("https://x.test/help/2"))
+        XCTAssertNotNil(model.popover, "today's behaviour for a popover that never opted in")
+    }
+
+    func testAPushLandingFromAStepPageOfASheetDoesNotPushBesideTheScreenBeneath() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents"))
+        model.present(URL(string: "https://x.test/agents/9")!, as: .push)
+        let agent = model.visible.path[0]
+        agent.receive(st("https://x.test/agents/9", "push"))
+        model.present(URL(string: "https://x.test/agents/9/move")!, as: .sheet)
+        model.sheet!.receive(st("https://x.test/agents/9/move", "sheet"))
+        model.sheet!.receive(st("https://x.test/agents/9/move/step-2", "sheet"))
+        model.sheet!.receive(st("https://x.test/agents/2", "push"))
+        let landed = await eventually { agent.requestedURL?.path == "/agents/2" }
+        XCTAssertTrue(landed)
+        XCTAssertEqual(model.visible.path.count, 1, "the stack keeps its depth")
+    }
+
+    func testAPopoversPageIsHiddenFromTheMomentItNavigatesUntilItStaysOrLands() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents/1"))
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        let popover = model.popover!
+        popover.receive(st("https://x.test/switch", "popover"))
+        XCTAssertFalse(model.popoverConcealed)
+        popover.receive(["kind": "loading", "on": true, "reason": "patch"])
+        XCTAssertFalse(model.popoverConcealed, "a patch stays on the page")
+        popover.receive(["kind": "loading", "on": true, "reason": "redirect"])
+        XCTAssertTrue(model.popoverConcealed, "a LiveView navigation draws its page before it reports")
+        popover.receive(st("https://x.test/switch/archived", "popover"))
+        XCTAssertFalse(model.popoverConcealed, "a page that stays shows")
+        popover.webView(popover.webView, didStartProvisionalNavigation: nil)
+        XCTAssertTrue(model.popoverConcealed, "a new document too")
+        popover.receive(st("https://x.test/agents/2"))
+        XCTAssertNil(model.popover, "the landing closes it")
+        XCTAssertTrue(model.conceals(popover), "and it stays hidden while it goes away: it shows the landing")
+    }
+
+    func testAWarmPopoverThatLandedIsShownAgainOnceRestoredOrReopened() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(["kind": "state", "url": "https://x.test/agents/1", "values": [:], "tabs": hubTabs, "header": NSNull(),
+                            "warm": [["href": "https://x.test/switch", "present": "popover"]]])
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        let popover = model.popover!
+        popover.receive(st("https://x.test/switch", "popover"))
+        popover.receive(st("https://x.test/agents/2"))
+        XCTAssertTrue(model.conceals(popover))
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        XCTAssertTrue(model.popover === popover)
+        XCTAssertFalse(model.conceals(popover), "opened again, back at its own page")
+    }
+
+    func testAPopoverWhoseFlowDoesNotLandIsNeverHidden() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents/1"))
+        model.present(URL(string: "https://x.test/help")!, as: .popover)
+        model.popover!.receive(st("https://x.test/help"))
+        model.popover!.receive(["kind": "loading", "on": true, "reason": "redirect"])
+        XCTAssertFalse(model.popoverConcealed)
+    }
+
+    func testALandingAScreenLowerInTheStackShowsPopsBackToIt() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/"))
+        model.present(URL(string: "https://x.test/agents/1")!, as: .push)
+        let agent = model.visible.path[0]
+        agent.receive(st("https://x.test/agents/1", "push"))
+        model.present(URL(string: "https://x.test/switch")!, as: .popover)
+        model.popover!.receive(st("https://x.test/switch", "popover"))
+        model.popover!.receive(st("https://x.test/"))
+        XCTAssertNil(model.popover)
+        XCTAssertTrue(model.visible.path.isEmpty, "back on Home, not Home over the agent with a back arrow to Home")
+        XCTAssertNil(model.root.requestedURL, "Home resumes as a pop resumes it; it is not loaded again")
+        XCTAssertEqual(agent.requestedURL?.path, "/agents/1", "nothing loads in the agent's screen")
+    }
+
+    func testASheetsLandingOnALowerScreenPopsAndClosesTheSheetAtOnce() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.root.receive(st("https://x.test/agents"))
+        model.present(URL(string: "https://x.test/agents/1")!, as: .push)
+        model.visible.path[0].receive(st("https://x.test/agents/1", "push"))
+        model.present(URL(string: "https://x.test/agents/1/delete")!, as: .sheet)
+        model.sheet!.receive(st("https://x.test/agents/1/delete", "sheet"))
+        model.sheet!.receive(st("https://x.test/agents/"))
+        XCTAssertNil(model.sheet, "the page beneath is already there, so nothing holds the sheet up")
+        XCTAssertTrue(model.visible.path.isEmpty)
+    }
+
+    func testOneAddressIsOriginPathAndQuery() {
+        func u(_ s: String) -> URL { URL(string: s)! }
+        XCTAssertTrue(ShellStackModel.sameAddress(u("https://x.test/a/"), u("https://x.test/a#top")))
+        XCTAssertTrue(ShellStackModel.sameAddress(u("https://x.test"), u("https://x.test/")))
+        XCTAssertFalse(ShellStackModel.sameAddress(u("https://x.test/a?tab=2"), u("https://x.test/a")))
+        XCTAssertFalse(ShellStackModel.sameAddress(u("https://y.test/a"), u("https://x.test/a")))
+    }
+
+    func testBeneathIsTheRuleALinkWithNoWordPushesBy() {
+        func u(_ p: String) -> URL { URL(string: "https://x.test" + p)! }
+        XCTAssertTrue(ShellStackModel.isBeneath(u("/agents/9"), u("/agents")))
+        XCTAssertTrue(ShellStackModel.isBeneath(u("/agents/9/files"), u("/agents/9")))
+        XCTAssertFalse(ShellStackModel.isBeneath(u("/agents/2"), u("/agents/9")))
+        XCTAssertFalse(ShellStackModel.isBeneath(u("/agents"), u("/agents/9")))
+    }
+}
+
+/// Before a page paints, the window wears the last page's
+/// `<meta name="theme-color">` (its media variants kept), per origin, else
+/// the system background.
+@MainActor
+final class LaunchColorTests: XCTestCase {
+    func testTheBridgeReportsEveryThemeColorWithItsMedia() async throws {
+        let s = try await bridgeState("""
+        <meta name="theme-color" content="#f5f0e3" media="(prefers-color-scheme: light)">
+        <meta name="theme-color" content="#1c1b19" media="(prefers-color-scheme: dark)">
+        """)
+        XCTAssertEqual(s?.themeColors, [
+            ShellThemeColor(media: "(prefers-color-scheme: light)", color: "rgb(245, 240, 227)"),
+            ShellThemeColor(media: "(prefers-color-scheme: dark)", color: "rgb(28, 27, 25)")
+        ])
+    }
+
+    func testTheLastPagesColoursAreKeptPerOriginForTheNextLaunch() {
+        let defaults = UserDefaults(suiteName: "launch-color-\(UUID())")!
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.defaults = defaults
+        XCTAssertNil(model.rememberedThemeColor, "nothing seen: the system background")
+        model.root.receive(["kind": "state", "url": "https://x.test/", "values": [:], "tabs": [], "header": NSNull(),
+                            "themeColors": [["media": "(prefers-color-scheme: dark)", "color": "rgb(28, 27, 25)"],
+                                            ["color": "rgb(245, 240, 227)"]]])
+        let next = ShellStackModel(origin: URL(string: "https://x.test")!)
+        next.defaults = defaults
+        XCTAssertNotNil(next.rememberedThemeColor)
+        XCTAssertNotNil(next.themeColor, "the window's colour before any page reports")
+        let other = ShellStackModel(origin: URL(string: "https://y.test")!)
+        other.defaults = defaults
+        XCTAssertNil(other.rememberedThemeColor, "per origin")
+    }
+
+    func testTheSchemesOwnVariantWinsOverOneWithNoMedia() {
+        let colors = [ShellThemeColor(color: "#ffffff"), ShellThemeColor(media: "(prefers-color-scheme: dark)", color: "#000000")]
+        XCTAssertEqual(ShellStackModel.themeColor(colors, dark: true), "#000000")
+        XCTAssertEqual(ShellStackModel.themeColor(colors, dark: false), "#ffffff")
+    }
+}
+
+/// A phone's title stays between the bar's buttons.
+final class TitleWidthTests: XCTestCase {
+    func testACompactTitleLeavesRoomForAButtonEitherSide() {
+        XCTAssertEqual(ScreenChrome.compactTitleWidth(402), 202)
+        XCTAssertEqual(ScreenChrome.compactTitleWidth(200), 120)
     }
 }

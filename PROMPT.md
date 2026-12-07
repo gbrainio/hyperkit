@@ -5,6 +5,8 @@ Hyperkit (https://github.com/gbrainio/hyperkit) is a Swift package. The app is a
 - https://github.com/gbrainio/hyperkit/blob/main/README.md
 - https://github.com/gbrainio/hyperkit/blob/main/docs/protocol.md
 
+If the skills in https://github.com/gbrainio/hyperkit/tree/main/skills are installed, use them: hyperkit-adopt for this work, hyperkit-verify for step 4.
+
 Do the work in this order and stop after each step to show me what changed.
 
 1. Look at this project and tell me: the web framework and how pages navigate (full page loads, LiveView, Turbo, Livewire, Inertia), where the main navigation and the page header are rendered, and how people sign in. If the framework is not Phoenix LiveView, say so, and say which parts of docs/protocol.md section 7 apply and that they have not been run in an app yet.
@@ -16,7 +18,7 @@ Do the work in this order and stop after each step to show me what changed.
    - Pick one flow that should be a sheet (settings, a new-item form) and declare it with data-shell="sheet" on its link and the sheet presentation on every page of the flow.
    - If pages change without a page load and the framework is not LiveView, add the small adapter from docs/protocol.md that dispatches phx:navigate, phx:page-loading-start and phx:page-loading-stop.
 
-3. App: create an Xcode project (iOS 26 and macOS 26, SwiftUI) that depends on https://github.com/gbrainio/hyperkit from 0.1.2. Use the app code in the README. Set the origin to our dev server, userAgentProduct to "<OurApp>Shell", and openExternally for each platform. No routes, paths or URLs in Swift beyond the origin.
+3. App: create an Xcode project (iOS 26 and macOS 26, SwiftUI) that depends on https://github.com/gbrainio/hyperkit from 0.2.0. Use the app code in the README. Set the origin to our dev server, userAgentProduct to "<OurApp>Shell", and openExternally for each platform. No routes, paths or URLs in Swift beyond the origin.
 
 4. Check it. Run the app in the simulator against the dev server and walk the list in docs/protocol.md section 9. Then open the same pages in a browser and confirm nothing changed there. Show me a screenshot of the app and of the browser.
 

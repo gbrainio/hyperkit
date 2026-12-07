@@ -158,7 +158,18 @@ private struct ShellConfigurationKey: EnvironmentKey {
     static let defaultValue = ShellConfiguration()
 }
 
+private struct ShellContainerSizeKey: EnvironmentKey {
+    static let defaultValue = CGSize(width: 390, height: 844)
+}
+
 extension EnvironmentValues {
+    /// The stack's own size, for chrome that sizes itself to the window
+    /// (a popover under the title, the title's width).
+    public var shellContainerSize: CGSize {
+        get { self[ShellContainerSizeKey.self] }
+        set { self[ShellContainerSizeKey.self] = newValue }
+    }
+
     public var shellConfiguration: ShellConfiguration {
         get { self[ShellConfigurationKey.self] }
         set { self[ShellConfigurationKey.self] = newValue }

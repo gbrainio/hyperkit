@@ -23,6 +23,14 @@ public struct ShellState: Codable, Equatable {
     /// The title's menu (`<nav data-shell-menu>`), in its groups: empty
     /// when the page has none.
     public var menu: [ShellMenuGroup]
+    /// Destinations the page asks to keep ready (`data-shell-warm` on a
+    /// `popover` or `sheet` link), as absolute URLs.
+    public var warm: [ShellWarmLink]
+    /// The page's `<meta name="theme-color">` tags, each with its media.
+    public var themeColors: [ShellThemeColor]
+    /// The page's content height (its body's), in CSS pixels: a popover
+    /// under the title is sized to it.
+    public var height: Double?
 
     /// From the "title" query: `meta[name="shell:title"]`, else `<title>`.
     public var title: String? { values["title"] ?? nil }
@@ -37,8 +45,10 @@ public struct ShellState: Codable, Equatable {
 
     public init(
         url: String, values: [String: String?] = [:], tabs: [ShellTab] = [], header: ShellHeader? = nil,
-        menu: [ShellMenuGroup] = []
+        menu: [ShellMenuGroup] = [], warm: [ShellWarmLink] = []
     ) {
+        self.warm = warm
+        self.themeColors = []
         self.url = url
         self.values = values
         self.tabs = tabs
@@ -48,7 +58,7 @@ public struct ShellState: Codable, Equatable {
 
     // Keys a snapshot may lack (an older bridge, a test fixture) decode to
     // nothing rather than failing (design doc §9).
-    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu }
+    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu, warm, height, themeColors }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -57,6 +67,12 @@ public struct ShellState: Codable, Equatable {
         tabs = try c.decodeIfPresent([ShellTab].self, forKey: .tabs) ?? []
         header = try c.decodeIfPresent(ShellHeader.self, forKey: .header)
         menu = (try? c.decodeIfPresent([ShellMenuGroup].self, forKey: .menu)) ?? []
+        height = try? c.decodeIfPresent(Double.self, forKey: .height)
+        themeColors = (try? c.decodeIfPresent([ShellThemeColor].self, forKey: .themeColors)) ?? []
+        // An entry with a presentation this build does not know is dropped.
+        warm = ((try? c.decodeIfPresent([ShellWarmLink].self, forKey: .warm)) ?? []).filter {
+            $0.presentation == .popover || $0.presentation == .sheet
+        }
     }
 }
 
@@ -73,12 +89,22 @@ public struct ShellHeader: Codable, Equatable {
     /// The title's own link (`data-shell-title` on an `<a href>`, or on an
     /// element holding one): the bar's title is a button that clicks it.
     public var titleHref: String?
+    /// How the title's link opens (its `data-shell`): a title that opens
+    /// something over the page (a sheet, a popover) wears a chevron.
+    public var titlePresent: String?
 
-    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = [], titleHref: String? = nil) {
+    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = [], titleHref: String? = nil, titlePresent: String? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.items = items
         self.titleHref = titleHref
+        self.titlePresent = titlePresent
+    }
+
+    /// Whether the title opens something over the page rather than
+    /// going somewhere.
+    public var titleOpens: Bool {
+        titleHref != nil && (titlePresent == ShellPresentation.sheet.rawValue || titlePresent == ShellPresentation.popover.rawValue)
     }
 
     public var back: ShellHeaderItem? { items.first(where: { $0.id == "back" }) }
@@ -102,6 +128,31 @@ public struct ShellHeaderItem: Codable, Equatable, Identifiable {
         self.label = label
         self.icon = icon
         self.href = href
+    }
+}
+
+/// One `<meta name="theme-color">`: its colour, normalised by the bridge,
+/// and its `media`, if any.
+public struct ShellThemeColor: Codable, Equatable {
+    public var media: String?
+    public var color: String
+
+    public init(media: String? = nil, color: String) {
+        self.media = media
+        self.color = color
+    }
+}
+
+/// A destination kept ready: the link's absolute URL and how it opens.
+public struct ShellWarmLink: Codable, Equatable {
+    public var href: String
+    public var present: String
+    public var presentation: ShellPresentation? { ShellPresentation(rawValue: present) }
+    public var url: URL? { URL(string: href) }
+
+    public init(href: String, present: String) {
+        self.href = href
+        self.present = present
     }
 }
 

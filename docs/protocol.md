@@ -123,7 +123,7 @@ Three places can say it. The first that speaks wins.
 |---|---|
 | `push` | pushes a new screen onto the tab's stack |
 | `sheet` | opens a sheet with a stack of its own |
-| `popover` | opens a popover over the screen |
+| `popover` | opens a popover over the screen. On a phone it is drawn as a sheet, except one the bar's title opened (below). |
 | `dismiss` | closes whatever is on top (a popover, a sheet, or the pushed screen). With nothing to close, the link loads as a plain link. |
 | `external` | hands the URL to the system (Safari, another app) |
 | `root` | reserved. Today it loads in place. |
@@ -147,6 +147,70 @@ inside the sheet cannot say it, because `data-shell="push"` there already means
 the flow's next page, and an `X-Shell-Present` header on the landing's response
 is not read for it. A build of 0.1.2 or earlier loads a `push` landing in
 place, as it loads every landing. A browser ignores the declaration.
+
+A `push` landing is pushed only when it lies beneath the page of the screen
+beneath, by the same rule as a link with no word (`/agents` to `/agents/9`).
+A landing beside that page (`/agents/9` to `/agents/2`) loads in its place,
+so choosing another record from a sheet or popover never grows the stack. A
+build of 0.2.0 pushes every `push` landing.
+
+A popover's flow lands the same way once one of its pages has declared
+`popover`: a link inside it to a page that does not is the landing, and the
+popover closes at once while the screen beneath shows it, by the rules above.
+A popover whose pages never declare `popover` keeps loading its links inside,
+as before. A build of 0.2.0 or earlier keeps every popover's links inside.
+
+From the moment a popover whose flow lands starts going to another page (a new
+document, or a LiveView navigation, its `phx:page-loading-start` of kind
+`redirect`) until that page reports, the popover's page is hidden: the page
+could be the landing, and the landing never paints inside the popover. A page
+that stays shows; a landing closes the popover without having shown. The
+landing is loaded twice, once by the popover, which finds out what it is,
+and once by the screen beneath. A build of 0.2.0 or earlier shows the landing
+in the popover for a few frames before it closes.
+
+A landing that a screen lower in the same stack already shows is a way back
+to it: the app pops to that screen instead of loading the page over the top
+one. From an agent pushed over Home, the switcher's link to Home goes back to
+Home, not to Home with a back arrow to Home. One address is the same origin,
+path (a trailing slash aside) and query; the fragment does not count. The
+screen comes back as it does after a back tap: a LiveView page reconnects and
+renders afresh, and nothing reloads it. Whatever the landing declares, the
+pop wins. A build of 0.2.0 or earlier loads every landing by the rules above.
+A browser has no stack and follows the link.
+
+**Keeping a destination ready.** `data-shell-warm` on a link that says
+`popover` or `sheet` asks the app to have that page ready before the tap:
+
+```html
+<a href="/agents" data-shell="popover" data-shell-warm>Switch agent</a>
+```
+
+While a page on the stack carries such a link, the app keeps a screen for its
+URL loaded and connected (its LiveView socket stays up, so it is current when
+shown). Tapping the link shows that screen at once instead of loading one.
+
+- One screen per URL, shared by every page that asks for it.
+- At most two are kept, the top screen's first.
+- When no page on the stack asks for it any more, it is let go.
+- After it closes it is kept ready for next time, loaded back at its own URL
+  if the person went elsewhere inside it. That happens once it has finished
+  going away, off screen, so it does not redraw as it closes; opened again
+  before then, it goes back at once.
+- Until it is shown it is not the top screen: the bar, the theme colour and
+  the tabs never read it, and a link or redirect inside it never opens a
+  browser or a presentation.
+- Same origin only.
+
+The page in the warm screen should declare its own presentation
+(`<meta name="shell:present" content="popover">`), as every page of a sheet
+flow does, so that a link inside it to a page that does not is that flow's
+landing.
+
+A build of 0.2.0 or earlier ignores the attribute and loads the page when the
+link is tapped. A browser ignores it too. A page that also wants a browser to
+fetch ahead can add the web's own `<link rel="prefetch" href="/agents">`, which
+the app does not read: a prefetch hint is a fetch, and this is a live screen.
 
 **Links with no word.** On a phone, a same-origin link that goes deeper than
 the current path (`/threads` to `/threads/7`) pushes without being told. A link
@@ -191,7 +255,9 @@ server decides what a button does by what that element is.
 The bar's title can lead somewhere, two ways.
 
 A title that is a link, or holds one, makes the bar's title a button. A tap
-clicks your link, so the link's own `data-shell` says how it opens:
+clicks your link, so the link's own `data-shell` says how it opens. A title
+whose link says `sheet` or `popover` wears a small chevron beside it, as a
+title menu does; a build of 0.2.0 or earlier draws none:
 
 ```html
 <header data-shell-chrome="header">
@@ -225,6 +291,22 @@ it follows the page as LiveView patches the nav.
 | `data-shell-subtitle` inside a link | the item's second line |
 | `data-shell-icon` on a link | the item's icon, by the same rule as a tab's |
 | `aria-current` on a link (any value but `false`) | the page in view, drawn with a checkmark |
+
+A title link that says `data-shell="popover"` opens its popover under the
+title, and it stays a popover on a phone too rather than becoming a sheet.
+It has no bar of its own, it is up to 360 points wide, and it is as tall as
+its page's body, up to 60% of the window. With `data-shell-warm` it shows at
+once; that is the switcher:
+
+```html
+<header data-shell-chrome="header">
+  <a href="/agents" data-shell="popover" data-shell-warm data-shell-title>Ada</a>
+</header>
+```
+
+Any other popover keeps its form: a sheet on a phone, a popover over the
+window elsewhere. A build of 0.2.0 or earlier draws a title popover the same
+way as any other.
 
 Choosing an item clicks your link. `data-shell="inline"` replaces the
 current screen's page in place, so the stack does not grow: back from it
@@ -279,6 +361,20 @@ the root element, so it follows the page's own light and dark rules:
 There is no attribute: a browser already tints its own form controls with
 `accent-color`. A page that sets none, or says `auto`, leaves the app's own
 accent colour. A build of 0.1.2 or earlier ignores it and keeps the app's.
+
+Before a page has painted (a launch, a screen still loading) the app paints
+its window with the last page's `<meta name="theme-color">`, kept per origin,
+its `media` variants included, so a dark page launches dark:
+
+```html
+<meta name="theme-color" content="#f5f0e3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1b19" media="(prefers-color-scheme: dark)">
+```
+
+With none seen yet, it is the system background. A build of 0.2.0 or earlier
+used the system background (black in dark mode) until the first page
+painted. A browser reads the same tags for its own chrome. The app's launch
+screen, before Hyperkit runs at all, is the app's own.
 
 ### The oldest app you still serve
 

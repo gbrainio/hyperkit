@@ -172,6 +172,7 @@ public enum ShellBridge {
           ? (name.closest("a[href]") || name.querySelector("a[href]")) : null;
         return {
           titleHref: titleLink ? titleLink.getAttribute("href") : null,
+          titlePresent: titleLink ? titleLink.getAttribute("data-shell") : null,
           // A value on the header element itself wins; else the
           // marked element's words.
           title: h.getAttribute("data-shell-title") || (name ? (name.textContent || "").replace(/\\s+/g, " ").trim() : null) || null,
@@ -190,6 +191,32 @@ public enum ShellBridge {
         var t = c.querySelector("[data-shell-title]");
         return ((t || c).textContent || "").replace(/\\s+/g, " ").trim();
       }
+      // Links that ask for their destination to be kept ready
+      // (data-shell-warm on a popover or sheet link): the shell makes
+      // that screen ahead of time, loaded and connected.
+      function readWarm() {
+        var out = [];
+        Array.prototype.forEach.call(document.querySelectorAll("a[data-shell-warm][href]"), function(a) {
+          var present = a.getAttribute("data-shell");
+          if ((present === "popover" || present === "sheet") && a.href) {
+            out.push({ href: a.href, present: present });
+          }
+        });
+        return out;
+      }
+
+      // The page's own <meta name="theme-color"> tags, each with its
+      // media, normalised: the app remembers them to paint its window
+      // before the next launch's first page.
+      function readThemeColors() {
+        var out = [];
+        Array.prototype.forEach.call(document.querySelectorAll('meta[name="theme-color"]'), function(m) {
+          var c = normalizeColor(m.getAttribute("content") || "");
+          if (c) { out.push({ media: m.getAttribute("media"), color: c }); }
+        });
+        return out;
+      }
+
       function readMenu() {
         var nav = document.querySelector("[data-shell-menu]");
         if (!nav) { return []; }
@@ -321,6 +348,10 @@ public enum ShellBridge {
           tabs: readTabs(),
           header: readHeader(),
           menu: readMenu(),
+          warm: readWarm(),
+          themeColors: readThemeColors(),
+          // The page's own height, for a popover sized to its content.
+          height: document.body ? Math.ceil(document.body.scrollHeight) : null,
           nav: nav || null
         });
       }
@@ -410,6 +441,10 @@ public enum ShellBridge {
         return false;
       }
 
+      // Set while the bar's title clicks its link, so a popover it opens
+      // can stand under the title.
+      var fromTitle = false;
+
       window.addEventListener("click", function(e) {
         var a = e.target && e.target.closest && e.target.closest("a[href]");
         if (!a) { return; }
@@ -426,7 +461,8 @@ public enum ShellBridge {
           kind: "navigate",
           href: a.href || null,
           present: present,
-          under: a.getAttribute("data-shell-under") || null
+          under: a.getAttribute("data-shell-under") || null,
+          anchor: fromTitle ? "title" : null
         });
       }, true);
 
@@ -474,7 +510,10 @@ public enum ShellBridge {
         var h = document.querySelector('[data-shell-chrome="header"]');
         var t = h && ownMark(h, "[data-shell-title]");
         var a = t && (t.closest("a[href]") || t.querySelector("a[href]"));
-        if (a) { a.click(); }
+        if (a) {
+          fromTitle = true;
+          try { a.click(); } finally { fromTitle = false; }
+        }
       };
 
       // An item chosen from the title's menu: click the menu's own link
