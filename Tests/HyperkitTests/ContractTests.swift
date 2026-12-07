@@ -457,7 +457,7 @@ final class SheetCompletionTests: XCTestCase {
     /// The screen to the left: a tab that names a root
     /// opens it, its own page is the drawer beside it, a link followed in
     /// the drawer opens on the main screen and the drawer closes.
-    func testATabWithARootOpensItAndItsOwnPageIsTheScreenToTheLeft() {
+    func testATabWithARootOpensItAndItsOwnPageIsTheScreenToTheLeft() async throws {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)
         model.wideLayout = false // a phone: a Mac's sidebar is its own version of this
         let tabs: [[String: Any]] = [
@@ -501,8 +501,18 @@ final class SheetCompletionTests: XCTestCase {
         XCTAssertTrue(drawer.isDrawer)
         XCTAssertEqual(drawer.requestedURL?.path, "/accounts/users/1")
 
-        // A push followed in the drawer opens on the main screen; the drawer closes.
+        // A push followed in the drawer opens on the main screen; the drawer
+        // closes. The page loads off screen first: the drawer and the root
+        // stay until it has drawn, or the limit passes.
+        let limit = ShellStackModel.arrivalLimit
+        ShellStackModel.arrivalLimit = .milliseconds(40)
+        defer { ShellStackModel.arrivalLimit = limit }
         drawer.receive(["kind": "navigate", "href": "https://x.test/users/2/workspaces", "present": "push"])
+        let waiting = model.lanes.first(where: { $0.id == account.id })!
+        XCTAssertEqual(model.drawerLaneID, account.id, "the drawer stays while the page loads")
+        XCTAssertEqual(waiting.root.requestedURL?.path, "/users/1", "and so does the root")
+        XCTAssertEqual(waiting.arriving?.requestedURL?.path, "/users/2/workspaces")
+        try await Task.sleep(for: .milliseconds(300))
         XCTAssertNil(model.drawerLaneID)
         let after = model.lanes.first(where: { $0.id == account.id })!
         XCTAssertEqual(after.root.requestedURL?.path, "/users/2/workspaces", "the main screen took the link")

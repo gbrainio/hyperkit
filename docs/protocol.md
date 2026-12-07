@@ -484,8 +484,14 @@ are drawn and current the moment they do:
 - The last few roots a tab has shown. A link followed in the list puts its
   page in the tab's root; the root it replaces stays loaded, and going back
   to its address swaps it in instead of loading it. The oldest is let go
-  past `ShellModel.keptLimit` (three), and all of them when the system says
+  past `ShellStackModel.keptLimit` (five), and all of them when the system says
   memory is short.
+- A root on its way. A page the tab has not shown loads off screen, in the
+  frame of the root it will replace, while that root (and the list, on a
+  phone) stays in view. It takes the root's place once it has drawn: its
+  document has reported and nothing is loading, which for a page with a
+  loading lifecycle means its first connection is up. After
+  `ShellStackModel.arrivalLimit` (0.9s) it is shown as it stands.
 
 A page needs to do nothing for either. It should expect to stay connected
 while off screen, and not treat a connection as someone looking.
