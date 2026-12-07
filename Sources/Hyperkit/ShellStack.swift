@@ -671,6 +671,25 @@ public final class ShellStackModel: ObservableObject {
         defaults.removeObject(forKey: Self.rememberedTopKey)
     }
 
+    /// A pushed screen whose page turned out to be one a screen lower in
+    /// its lane shows (a redirect to the root, a LiveView that mounts and
+    /// navigates to the list because its record is gone) goes, and so does
+    /// everything over it: the lower screen is shown, as a pop shows it,
+    /// never the root pushed over the root.
+    func collapse(_ screen: ShellScreen, onto state: ShellState) -> Bool {
+        guard let url = URL(string: state.url),
+              let i = lanes.firstIndex(where: { $0.path.contains(where: { $0 === screen }) })
+        else { return false }
+        let screens = [lanes[i].root] + lanes[i].path
+        guard let at = screens.firstIndex(where: { $0 === screen }),
+              let k = screens.prefix(at).lastIndex(where: { Self.sameAddress($0.address, url) })
+        else { return false }
+        lanes[i].path = Array(lanes[i].path.prefix(k))
+        pathDidChange(lanes[i].id)
+        if lanes[i].id == visibleLaneID { rememberPath() }
+        return true
+    }
+
     /// A restored screen did not answer with a page (`ShellScreen.restore`).
     /// A pushed one is dropped, so the screen beneath shows, and the saved
     /// path is rewritten without it. The main root falls back to the
@@ -1357,6 +1376,7 @@ public final class ShellStackModel: ObservableObject {
                 if s === (self.visible.path.last ?? self.visible.root) { self.pageScrolled(down: down) }
             case .state(let state):
                 self.objectWillChange.send() // top/themeColor derive from screens
+                if self.collapse(s, onto: state) { return }
                 defer { self.reconcileWarm() }
                 // A fold belongs to the page that was scrolled: the screen
                 // in view got a new document, so the bar starts whole

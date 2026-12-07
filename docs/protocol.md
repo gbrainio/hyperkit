@@ -477,6 +477,15 @@ system ended its process while the app was in the background (after a long
 suspension) is treated the same way. A build of 0.3.0 or earlier shows the
 error page.
 
+A redirect to another page of the origin is followed, and the new address is
+the one kept. When a pushed screen's page turns out to be one a screen lower
+in the same stack already shows (a redirect to the root, or a LiveView that
+mounts and navigates to the list because its record is gone), the app pops to
+that lower screen rather than show it twice, the root pushed over the root.
+This holds for every pushed screen, not only a restored one, by the same rule
+as a sheet's or popover's landing. A build of 0.3.0 or earlier shows the page
+where it landed, over the screens beneath.
+
 ## 6. When something is wrong
 
 - An unknown attribute, value or header is ignored. The page loads as a page.

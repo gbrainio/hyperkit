@@ -1160,6 +1160,17 @@ final class RestoredPlaceTests: XCTestCase {
         XCTAssertFalse(ShellScreen.isNetworkFailure(URLError(.serverCertificateUntrusted)))
     }
 
+    func testARedirectToTheRootCollapsesTheStackToTheRoot() {
+        let d = fresh()
+        d.set(["https://x.test/agents/9"], forKey: ShellStackModel.rememberedPathKey)
+        let m = model(d)
+        m.start()
+        m.root.receive(st("https://x.test/"))
+        m.lanes[0].path[0].receive(st("https://x.test/"))
+        XCTAssertTrue(m.lanes[0].path.isEmpty, "never the root pushed over the root")
+        XCTAssertNil(d.stringArray(forKey: ShellStackModel.rememberedPathKey))
+    }
+
     func testARedirectElsewhereIsFollowedAndKept() {
         let d = fresh()
         d.set(["https://x.test/agents/9"], forKey: ShellStackModel.rememberedPathKey)
@@ -1170,6 +1181,18 @@ final class RestoredPlaceTests: XCTestCase {
         XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey), ["https://x.test/agents/9-renamed"])
     }
 
+    func testALiveViewThatNavigatesToAPageLowerInTheStackPopsToIt() {
+        let m = model(fresh())
+        m.root.receive(st("https://x.test/", tabs: hubTabs))
+        m.present(URL(string: "https://x.test/agents")!, as: .push)
+        m.visible.path[0].receive(st("https://x.test/agents"))
+        m.present(URL(string: "https://x.test/agents/9")!, as: .push)
+        let record = m.visible.path[1]
+        record.receive(st("https://x.test/agents/9"))
+        // The record is gone: its LiveView mounts and push_navigates to the list.
+        record.receive(st("https://x.test/agents"))
+        XCTAssertEqual(m.visible.path.map { $0.requestedURL!.path }, ["/agents"], "back on the list, not the list over the list")
+    }
 }
 
 /// The bar holds however many tabs a document declares, and never asks for
