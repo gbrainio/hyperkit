@@ -1415,6 +1415,16 @@ public final class ShellStackModel: ObservableObject {
         #endif
     }
 
+    /// Whether a Mac's page runs under the window's toolbar
+    /// (`ShellConfiguration.pageUnderBar`).
+    public var pageUnderBar: Bool {
+        #if os(macOS)
+        configuration.pageUnderBar
+        #else
+        false
+        #endif
+    }
+
     /// Whether a root screen is drawn with no bar of the shell's, to the
     /// top of the window: a wide window whose chrome is the page's.
     public var pageChrome: Bool { wideLayout && pageChromeOnWide }
@@ -1865,12 +1875,12 @@ struct LaneView: View {
             NavigationStack(path: $lane.path) {
                 // Lazy lanes inherit the current theme while loading —
                 // never a foreign black flash.
-                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChrome)
+                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChrome || model.pageUnderBar, underBar: model.pageUnderBar)
                     // A root swapped for a kept one is another web view.
                     .id(ObjectIdentifier(lane.root))
                     .modifier(ScreenChrome(screen: lane.root, model: model, pushed: false, active: lane.id == model.visibleLaneID))
                     .navigationDestination(for: ShellScreen.self) { screen in
-                        ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+                        ShellScreenView(screen: screen, fallbackColor: model.themeColor, toTop: model.pageUnderBar, underBar: model.pageUnderBar)
                             .modifier(ScreenChrome(screen: screen, model: model, pushed: true, active: lane.id == model.visibleLaneID))
                     }
             }
@@ -1940,6 +1950,83 @@ struct LaneView: View {
 /// bar measures a leading item once, when the title may still be empty, and
 /// kept "Memory" to "Me…" for good; a phone's centred title has its width
 /// from the bar, between its buttons, and is left alone.
+/// Starts what it holds no nearer the window's leading edge than `lead`,
+/// wherever the bar put it: the room before it is measured, never assumed.
+struct StartsAt: ViewModifier {
+    var lead: CGFloat
+    @State private var minX: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: max(0, lead - minX), height: 1)
+            content
+        }
+        #if os(macOS)
+        // A Mac's toolbar item is a view of its own, whose "global" is
+        // itself: where it stands is asked of the window.
+        .background(alignment: .leading) { WindowX(x: $minX).frame(width: 1, height: 1) }
+        #else
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).minX
+        } action: { minX = $0 }
+        #endif
+    }
+}
+
+#if os(macOS)
+/// Where a view's leading edge stands in its window, told as it moves.
+struct WindowX: NSViewRepresentable {
+    @Binding var x: CGFloat
+
+    final class Probe: NSView {
+        var tell: ((CGFloat) -> Void)?
+
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
+        override func layout() { super.layout(); report() }
+
+        func report() {
+            guard window != nil else { return }
+            let at = convert(bounds, to: nil).minX
+            DispatchQueue.main.async { [weak self] in self?.tell?(at) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.tell = { at in if abs(at - x) > 0.5 { x = at } }
+        view.report()
+    }
+}
+#endif
+
+#if os(macOS)
+/// Takes the line from under a window's title bar: a page that runs under
+/// the toolbar draws its own edges.
+struct NoTitlebarLine: NSViewRepresentable {
+    /// The window has no toolbar yet when the page is first in it, and
+    /// takes its line back when one is given, so the line is taken again
+    /// then.
+    final class Probe: NSView {
+        private var watch: NSKeyValueObservation?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            watch = window?.observe(\.toolbar, options: [.initial, .new]) { window, _ in
+                MainActor.assumeIsolated {
+                    window.titlebarSeparatorStyle = .none
+                }
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {
+        view.window?.titlebarSeparatorStyle = .none
+    }
+}
+#endif
+
 struct WideTitleWidth: ViewModifier {
     var wide: Bool
 
@@ -2088,7 +2175,19 @@ struct ScreenChrome: ViewModifier {
     /// the leading edge and the page's action at the trailing one. On a wide window,
     /// leading, up against the sidebar's fold and ‹, since the middle is
     /// the section switch and the trailing edge is you.
-    private var titlePlacement: ToolbarItemPlacement { wideBar ? .navigation : .principal }
+    private var titlePlacement: ToolbarItemPlacement { titleLeads ? .navigation : .principal }
+
+    /// A wide window's title stands at the leading edge. Where the page
+    /// runs under the bar its sidebar is under that edge, so the title
+    /// starts past it (`titleLead`).
+    private var titleLeads: Bool { wideBar }
+
+    /// How far from the window's leading edge the title starts: just past
+    /// the page's sidebar when the page runs under the bar and shows one.
+    private var titleLead: CGFloat {
+        guard wideBar, model.pageUnderBar, !presented, screen.sidebarEdge > 0 else { return 0 }
+        return screen.sidebarEdge + 16
+    }
 
     /// Where a sheet's ✕ stands: a Mac sheet's toolbar drops a
     /// `.primaryAction` item (the app's own report counted one item, the
@@ -2101,7 +2200,7 @@ struct ScreenChrome: ViewModifier {
         #endif
     }
 
-    private var titleAlignment: HorizontalAlignment { wideBar ? .leading : .center }
+    private var titleAlignment: HorizontalAlignment { titleLeads ? .leading : .center }
 
     @Environment(\.shellContainerSize) private var container
 
@@ -2218,7 +2317,9 @@ struct ScreenChrome: ViewModifier {
             // A Mac window's bar always has its faint line under it, the
             // one that separates the title bar from everything else, as
             // the sidebar's does from the content.
-            .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+            // Unless the page runs under it (`pageUnderBar`): then the bar
+            // has no background and the page paints what is behind it.
+            .toolbarBackgroundVisibility(model.pageUnderBar && !presented ? .hidden : .visible, for: .windowToolbar)
             #endif
             #if os(iOS)
             // No navigationSubtitle here: the principal item below draws
@@ -2309,11 +2410,22 @@ struct ScreenChrome: ViewModifier {
                 // no items is not made, and then a window with its title
                 // bar hidden has nothing to drag by.
                 ToolbarItem(placement: titlePlacement) {
-                    titleControl
+                    titleControl.modifier(StartsAt(lead: titleLead))
                 }
                 // A Mac's toolbar wraps each item in a glass capsule; a title
                 // is not a button and wears none (2026-10-22).
                 .sharedBackgroundVisibility(.hidden)
+                #if os(macOS)
+                // With nothing in the middle a Mac's bar stands the page's
+                // items right after the title: the middle is held, so they
+                // go to the trailing edge, where a window's actions are.
+                if wideBar, !presented, model.sectionTabs.count <= 1 {
+                    ToolbarItem(placement: .principal) {
+                        Color.clear.frame(width: 1, height: 1)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+                #endif
                 // One toolbar on a wide window: the
                 // web's masthead hides under this one, which carries what the
                 // masthead did, natively. Its middle is the section switch,
@@ -2392,6 +2504,19 @@ struct ScreenChrome: ViewModifier {
                     }
                 }
                 #endif
+                // The trailing column's show/hide (an inspector, a detail
+                // column), at the far trailing edge of a wide window: a tap
+                // clicks the page's own fold, as the sidebar's does.
+                if model.wideLayout, !presented, let fold = header?.inspector {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            screen.activate(item: fold.id)
+                        } label: {
+                            Label(fold.label, systemImage: ShellIconMap.symbol(for: "inspector"))
+                        }
+                        .help(fold.label)
+                    }
+                }
                 ToolbarItemGroup(placement: .primaryAction) {
                     // One role the bar stands in for: `account`, when the
                     // bar has an Account tab (the app's way to the
@@ -2402,7 +2527,7 @@ struct ScreenChrome: ViewModifier {
                     // toolbar (`data-shell-toolbar`): its masthead and rails
                     // are on the page, as in a browser.
                     ForEach((header?.trailing ?? []).filter { item in
-                        (!model.wideLayout || item.toolbar == true) && !(item.id == "account" && model.barPresent)
+                        (model.wideLayout ? item.toolbar == true : item.wideOnly != true) && !(item.id == "account" && model.barPresent)
                     }) { item in
                         Button {
                             screen.activate(item: item.id)
@@ -2668,11 +2793,15 @@ public struct ShellScreenView: View {
     /// The page runs under the status bar to the top of the window (a
     /// wide window whose chrome is the page's): it pads itself.
     var toTop: Bool = false
+    /// The page runs under a toolbar that is still drawn (a Mac's,
+    /// `ShellConfiguration.pageUnderBar`): it is told the bar's height.
+    var underBar: Bool = false
 
-    public init(screen: ShellScreen, fallbackColor: Color? = nil, toTop: Bool = false) {
+    public init(screen: ShellScreen, fallbackColor: Color? = nil, toTop: Bool = false, underBar: Bool = false) {
         self.screen = screen
         self.fallbackColor = fallbackColor
         self.toTop = toTop
+        self.underBar = underBar
     }
 
     /// DEBUG origin hint for the offline card — the app injects it so the
@@ -2702,6 +2831,15 @@ public struct ShellScreenView: View {
             // caret needed revealing — transcript shoved off-screen,
             // composer stranded mid-air (caught on a phone, twice).
             .ignoresSafeArea(.container, edges: toTop ? [.bottom, .top] : .bottom)
+            #if os(macOS)
+            .background { if underBar { NoTitlebarLine().frame(width: 0, height: 0) } }
+            #endif
+            // The bar the page runs under, measured: the page pads by this.
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                underBar ? proxy.safeAreaInsets.top : 0
+            } action: { inset in
+                screen.setTopInset(inset)
+            }
         .background(
             (screen.state?.themeColor.flatMap(Color.cssHex)
                 ?? fallbackColor

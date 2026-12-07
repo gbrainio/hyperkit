@@ -110,9 +110,11 @@ public struct ShellHeader: Codable, Equatable {
     public var back: ShellHeaderItem? { items.first(where: { $0.id == "back" }) }
     /// Everything but the way back, in the page's order: the screen's
     /// action, the menu, you.
-    public var trailing: [ShellHeaderItem] { items.filter { $0.id != "back" && $0.id != "sidebar" } }
+    public var trailing: [ShellHeaderItem] { items.filter { $0.id != "back" && $0.id != "sidebar" && $0.id != "inspector" } }
     /// The sidebar's show/hide, which a wide layout draws at the leading edge.
     public var sidebar: ShellHeaderItem? { items.first(where: { $0.id == "sidebar" }) }
+    /// The trailing column's show/hide, which a wide layout draws at the trailing edge.
+    public var inspector: ShellHeaderItem? { items.first(where: { $0.id == "inspector" }) }
 }
 
 public struct ShellHeaderItem: Codable, Equatable, Identifiable {
@@ -125,13 +127,17 @@ public struct ShellHeaderItem: Codable, Equatable, Identifiable {
     /// The item stands in a wide window's toolbar too (`data-shell-toolbar`),
     /// where the page's other items are left to the page.
     public var toolbar: Bool?
+    /// The item stands in a wide window's toolbar and nowhere else
+    /// (`data-shell-toolbar="only"`): a phone's bar leaves it out.
+    public var wideOnly: Bool?
 
-    public init(id: String, label: String, icon: String? = nil, href: String? = nil, toolbar: Bool? = nil) {
+    public init(id: String, label: String, icon: String? = nil, href: String? = nil, toolbar: Bool? = nil, wideOnly: Bool? = nil) {
         self.id = id
         self.label = label
         self.icon = icon
         self.href = href
         self.toolbar = toolbar
+        self.wideOnly = wideOnly
     }
 }
 
@@ -294,6 +300,7 @@ public enum ShellIconMap {
         // here, the way the platform draws one (the web draws ≡).
         case "back": return "chevron.left"
         case "menu": return "ellipsis"
+        case "inspector": return "sidebar.trailing"
         case "sidebar": return "sidebar.leading"
         case "close": return "xmark"
         case "more": return "ellipsis"

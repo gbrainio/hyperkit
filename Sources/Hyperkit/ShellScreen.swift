@@ -94,6 +94,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// The page is at its top: the bar stands with no divider, as a Mac
     /// window's title bar does, until content scrolls under it.
     @Published public private(set) var atTop = true
+    /// Where the far edge of the page's own sidebar (`data-shell-sidebar`)
+    /// stands, in points from the page's leading edge; 0 when it is not
+    /// shown. The page says so as it changes.
+    @Published public private(set) var sidebarEdge: CGFloat = 0
     private var documentLoading = false { didSet { loading = documentLoading || pageLoading } }
     private var pageLoading = false {
         didSet {
@@ -518,6 +522,26 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         acked = true
         webView.evaluateJavaScript(isDrawer ? "window.__lvShellAck(\"drawer\");" : "window.__lvShellAck();")
         setChromeInset(isDrawer ? 0 : chromeInset)
+        sendTopInset()
+    }
+
+    /// The height of a toolbar the page runs under (a Mac's,
+    /// `ShellConfiguration.pageUnderBar`); 0 where the page ends under
+    /// the bar. The page pads by `var(--shell-inset-top, 0px)`.
+    public private(set) var topInset: CGFloat = 0
+
+    public func setTopInset(_ inset: CGFloat) {
+        guard inset != topInset else { return }
+        topInset = inset
+        sendTopInset()
+    }
+
+    private func sendTopInset() {
+        webView.evaluateJavaScript(
+            """
+            document.documentElement.style.setProperty("--shell-inset-top", "\(Int(topInset))px");
+            """
+        )
     }
 
     /// The screen to the left of a section's root (the workspaces list
@@ -610,6 +634,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         if dict["kind"] as? String == "mark" {
             let next = ShellMark(dict)
             if next != mark { mark = next }
+            return
+        }
+        if dict["kind"] as? String == "sidebar", let edge = dict["edge"] as? Double {
+            if sidebarEdge != edge { sidebarEdge = edge }
             return
         }
         if dict["kind"] as? String == "edge", let top = dict["top"] as? Bool {
