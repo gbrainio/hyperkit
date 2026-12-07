@@ -206,7 +206,8 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         userAgentSuffix: String = "Hyperkit/0",
         build: Int = 0,
         queries: [String: ShellQuery] = ShellQuery.defaults,
-        origin: URL? = nil
+        origin: URL? = nil,
+        widePageChrome: Bool = false
     ) {
         self.origin = origin
         self.build = build
@@ -225,7 +226,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // header under the native bar for that round trip. The ack
         // still hands the page the chrome's geometry (§7).
         controller.addUserScript(WKUserScript(
-            source: Self.markScript,
+            source: (widePageChrome ? "window.__lvShellPageWide = true;\n" : "") + Self.markScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
@@ -445,9 +446,14 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
       // Any window the app opens has the toolbar, which draws the page's
       // sidebar fold (shell-toolbar); only a phone-shaped one has the
       // bar and the native header (shell-native).
-      document.documentElement.classList.add("shell-toolbar");
+      // Where the app leaves a wide window's chrome to the page
+      // (ShellConfiguration.widePageChrome), a wide window has no toolbar.
+      var pageWide = window.__lvShellPageWide === true;
       var compact = window.matchMedia("(max-width: 767px)");
-      function mark() { document.documentElement.classList.toggle("shell-native", compact.matches); }
+      function mark() {
+        document.documentElement.classList.toggle("shell-native", compact.matches);
+        document.documentElement.classList.toggle("shell-toolbar", !pageWide || compact.matches);
+      }
       mark();
       if (compact.addEventListener) { compact.addEventListener("change", mark); }
     })();

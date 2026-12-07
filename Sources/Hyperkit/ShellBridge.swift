@@ -543,7 +543,7 @@ public enum ShellBridge {
         // A phone-shaped window only: a wide one keeps the web's chrome
         // (ShellScreen.markScript has the rule). The drawer is a phone's.
         var compact = !window.matchMedia || window.matchMedia("(max-width: 767px)").matches;
-        document.documentElement.classList.add("shell-toolbar");
+        if (!window.__lvShellPageWide || compact) { document.documentElement.classList.add("shell-toolbar"); }
         if (mode === "drawer" || compact) { document.documentElement.classList.add("shell-native"); }
         // The screen to the left of a section's root has no native bar
         // over it, so its page keeps its own header.

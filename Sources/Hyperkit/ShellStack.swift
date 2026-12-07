@@ -20,8 +20,14 @@ public struct ShellLane: Identifiable {
     public var boundTab: String?
     /// The screen to the left of the root, when its tab has one: the
     /// workspaces list beside a workspace, the switcher beside the account
-    /// page. Made on first open, kept alive after.
+    /// page. Made as soon as the root names it, kept alive and connected
+    /// after, so it is current the moment it is pulled in.
     public var drawer: ShellScreen?
+    /// Roots this lane showed before, most recent last: alive and
+    /// connected, so going back to one is a swap, not a load. The server
+    /// keeps each current; the shell only bounds how many there are
+    /// (`ShellStackModel.keptLimit`).
+    public var kept: [ShellScreen] = []
 }
 
 /// The screen orchestrator (design doc §3–§5): LANES of screens (one per
@@ -312,9 +318,14 @@ public final class ShellStackModel: ObservableObject {
     public init(origin: URL, configuration: ShellConfiguration = ShellConfiguration()) {
         self.origin = origin
         self.configuration = configuration
+        #if os(iOS)
+        let pageWide = configuration.widePageChrome
+        #else
+        let pageWide = false
+        #endif
         let main = ShellLane(root: ShellScreen(
             userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
-            queries: configuration.queries, origin: origin))
+            queries: configuration.queries, origin: origin, widePageChrome: pageWide))
         self.lanes = [main]
         self.visibleLaneID = main.id
         self.mainLaneID = main.id
@@ -388,7 +399,8 @@ public final class ShellStackModel: ObservableObject {
         stopped = true
         pathMonitor?.cancel()
         pathMonitor = nil
-        let screens = allScreens + lanes.compactMap(\.drawer) + [prewarmed?.screen].compactMap { $0 } + warm.map(\.screen)
+        let screens = allScreens + lanes.compactMap(\.drawer) + lanes.flatMap(\.kept)
+            + [prewarmed?.screen].compactMap { $0 } + warm.map(\.screen)
         warm = []
         prewarmed = nil
         sheet = nil
@@ -577,7 +589,8 @@ public final class ShellStackModel: ObservableObject {
 
     public func closeDrawer() {
         guard let id = drawerLaneID else { return }
-        lanes.first(where: { $0.id == id })?.drawer?.setSuspended(true)
+        // The drawer stays connected: its page is current when pulled in
+        // again, with nothing to reconnect or redraw.
         drawerLaneID = nil
     }
 
@@ -591,9 +604,56 @@ public final class ShellStackModel: ObservableObject {
         switch present {
         case .push, .inline, .root:
             lanes[i].path.removeAll()
-            lanes[i].root.load(url)
+            showRoot(url, in: i)
         default:
             self.present(url, as: present)
+        }
+    }
+
+    /// How many roots a lane keeps alive beside the one in view. Each is a
+    /// whole page with its connection: enough to flip between the few a
+    /// person is working with, few enough to stay light.
+    public static var keptLimit = 3
+
+    /// Put `url` in a lane's root. A root kept from before comes back as
+    /// it stands (no load, no blank frame: its page stayed connected);
+    /// otherwise a new screen loads it. The root it replaces is kept.
+    private func showRoot(_ url: URL, in i: Int) {
+        let old = lanes[i].root
+        guard !Self.sameAddress(old.address, url) else { return }
+        let next: ShellScreen
+        if let j = lanes[i].kept.firstIndex(where: { Self.sameAddress($0.address, url) }) {
+            next = lanes[i].kept.remove(at: j)
+        } else {
+            next = makeScreen()
+            next.load(url)
+            #if os(iOS)
+            next.warmAttach()
+            #endif
+        }
+        lanes[i].kept.append(old)
+        while lanes[i].kept.count > Self.keptLimit { lanes[i].kept.removeFirst().stop() }
+        lanes[i].root = next
+        // What the stack derives from the root in view, said again for a
+        // root that spoke while it was kept.
+        if let state = next.state {
+            remember(state, of: next)
+            rememberThemeColors(state.themeColors)
+        }
+        broadcastChromeInset()
+    }
+
+    /// Whether a screen is a kept root that is not in view: it stays
+    /// connected and keeps its own state, and says nothing to the stack.
+    func isKept(_ screen: ShellScreen) -> Bool {
+        lanes.contains { $0.kept.contains { $0 === screen } }
+    }
+
+    /// Let go of every kept root (memory is short). The roots in view stay.
+    public func releaseKept() {
+        for i in lanes.indices {
+            for screen in lanes[i].kept { screen.stop() }
+            lanes[i].kept = []
         }
     }
 
@@ -1229,10 +1289,25 @@ public final class ShellStackModel: ObservableObject {
         reconcileWarm() // the page popped asked for its own
     }
 
+    /// Whether this platform leaves a wide window's chrome to the page
+    /// (`ShellConfiguration.widePageChrome`): an iPad's; a Mac's window
+    /// keeps its toolbar.
+    var pageChromeOnWide: Bool {
+        #if os(iOS)
+        configuration.widePageChrome
+        #else
+        false
+        #endif
+    }
+
+    /// Whether a root screen is drawn with no bar of the shell's, to the
+    /// top of the window: a wide window whose chrome is the page's.
+    public var pageChrome: Bool { wideLayout && pageChromeOnWide }
+
     private func makeScreen() -> ShellScreen {
         let screen = ShellScreen(
             userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
-            queries: configuration.queries, origin: origin)
+            queries: configuration.queries, origin: origin, widePageChrome: pageChromeOnWide)
         adopt(screen)
         return screen
     }
@@ -1286,7 +1361,10 @@ public final class ShellStackModel: ObservableObject {
     /// looked for it.
     public func setSuspended(_ suspended: Bool) {
         // Warm screens too: they must be current when shown.
-        for screen in allScreens + warm.map(\.screen).filter(isIdleWarm) { screen.setSuspended(suspended) }
+        // Warm screens, kept roots and the screens to the left too: they
+        // must be current when shown.
+        let offscreen = warm.map(\.screen).filter(isIdleWarm) + lanes.flatMap(\.kept) + lanes.compactMap(\.drawer)
+        for screen in allScreens + offscreen { screen.setSuspended(suspended) }
     }
 
     private func adopt(_ screen: ShellScreen) {
@@ -1326,7 +1404,7 @@ public final class ShellStackModel: ObservableObject {
             guard let self else { return }
             // A warm screen off screen keeps its state for when it shows
             // and says nothing to the stack.
-            if self.isIdleWarm(s) { return }
+            if self.isIdleWarm(s) || self.isKept(s) { return }
             switch event {
             case .prewarm(let url):
                 // A finger-down is not a tap: only a URL the resolver would
@@ -1388,6 +1466,11 @@ public final class ShellStackModel: ObservableObject {
                 if s === (self.visible.path.last ?? self.visible.root) { self.unfoldBar() }
                 self.switchAccountLanes(from: state, reporter: s)
                 self.bindLane(rootedAt: s, state: state)
+                // The screen to the left is made as soon as the root names
+                // it, so the first pull shows a page, not a load.
+                if !self.wideLayout, let lane = self.lanes.first(where: { $0.root === s }) {
+                    _ = self.prepareDrawer(lane.id)
+                }
                 self.remember(state, of: s)
                 self.rememberThemeColors(state.themeColors)
                 // A lane root left the section its lanes belonged to (‹ out
@@ -1581,6 +1664,12 @@ public struct ShellStack: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: model.lineageTabs)
+        #if os(iOS)
+        // Memory is short: the kept roots go, the ones in view stay.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            model.releaseKept()
+        }
+        #endif
         .animation(.snappy(duration: 0.25), value: model.barMinimized)
         .animation(.snappy(duration: 0.25), value: model.keyboardVisible)
         #if os(iOS)
@@ -1674,7 +1763,9 @@ struct LaneView: View {
             NavigationStack(path: $lane.path) {
                 // Lazy lanes inherit the current theme while loading —
                 // never a foreign black flash.
-                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor)
+                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChrome)
+                    // A root swapped for a kept one is another web view.
+                    .id(ObjectIdentifier(lane.root))
                     .modifier(ScreenChrome(screen: lane.root, model: model, pushed: false, active: lane.id == model.visibleLaneID))
                     .navigationDestination(for: ShellScreen.self) { screen in
                         ShellScreenView(screen: screen, fallbackColor: model.themeColor)
@@ -1819,12 +1910,23 @@ struct ScreenChrome: ViewModifier {
     var active: Bool = true
     @Environment(\.shellConfiguration) private var type
 
+    /// Whether the bar is a wide window's. A sheet is a narrow thing on any
+    /// screen: on an iPad it is titled as a phone's is, by its own header,
+    /// centred, not by the document of the page it lies over.
+    private var wideBar: Bool {
+        #if os(iOS)
+        model.wideLayout && !presented
+        #else
+        model.wideLayout
+        #endif
+    }
+
     private var header: ShellHeader? { screen.state?.header }
 
     private var title: String {
         // A wide window is titled by its page's document, as a Mac window
         // is; the phone header names the place a phone is in.
-        if model.wideLayout { return model.wideTitle(document: screen.state?.title, header: header?.title) }
+        if wideBar { return model.wideTitle(document: screen.state?.title, header: header?.title) }
         if let name = header?.title, !name.isEmpty { return model.titleTransform(name) }
         // A pushed screen is titled by its page.
         return pushed ? model.titleTransform(screen.state?.title ?? "") : ""
@@ -1842,7 +1944,11 @@ struct ScreenChrome: ViewModifier {
         #endif
     }
 
-    private var barShown: Bool { pushed || alwaysBar || header != nil }
+    private var barShown: Bool {
+        // A wide window whose chrome is the page's: a root has no bar.
+        if model.pageChrome, !pushed, !presented { return false }
+        return pushed || alwaysBar || header != nil
+    }
 
     /// The toolbar's type: a phone's headline and body; a Mac's 13pt, the
     /// size its own window titles and toolbar words come in.
@@ -1880,7 +1986,7 @@ struct ScreenChrome: ViewModifier {
     /// the leading edge and the page's action at the trailing one. On a wide window,
     /// leading, up against the sidebar's fold and ‹, since the middle is
     /// the section switch and the trailing edge is you.
-    private var titlePlacement: ToolbarItemPlacement { model.wideLayout ? .navigation : .principal }
+    private var titlePlacement: ToolbarItemPlacement { wideBar ? .navigation : .principal }
 
     /// Where a sheet's ✕ stands: a Mac sheet's toolbar drops a
     /// `.primaryAction` item (the app's own report counted one item, the
@@ -1893,7 +1999,7 @@ struct ScreenChrome: ViewModifier {
         #endif
     }
 
-    private var titleAlignment: HorizontalAlignment { model.wideLayout ? .leading : .center }
+    private var titleAlignment: HorizontalAlignment { wideBar ? .leading : .center }
 
     @Environment(\.shellContainerSize) private var container
 
@@ -1968,7 +2074,7 @@ struct ScreenChrome: ViewModifier {
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .modifier(WideTitleWidth(wide: model.wideLayout))
+                        .modifier(WideTitleWidth(wide: wideBar))
                     // A title that opens a menu says so, as the
                     // platform's own title menus do.
                     if chevron {
@@ -1980,11 +2086,11 @@ struct ScreenChrome: ViewModifier {
                 .opacity(headingShown ? 0 : 1)
                 // A phone's centred title stays between the bar's buttons:
                 // a long one ran over ‹ (pushed, in a sheet).
-                .modifier(CappedWidth(max: model.wideLayout ? nil : Self.compactTitleWidth(container.width)))
+                .modifier(CappedWidth(max: wideBar ? nil : Self.compactTitleWidth(container.width)))
                 // One line on a wide window, as Finder names a
                 // window beside its toolbar's controls: a second
                 // line under the title is a phone's.
-                if let sub = header?.subtitle, !sub.isEmpty, !model.wideLayout {
+                if let sub = header?.subtitle, !sub.isEmpty, !wideBar {
                     Text(sub).font(type.font(.caption)).foregroundStyle(Color.secondary)
                         .lineLimit(1).truncationMode(.tail)
                         .modifier(CappedWidth(max: Self.compactTitleWidth(container.width)))
@@ -2457,10 +2563,14 @@ public struct ShellScreenView: View {
     /// screen inherits the presenting screen's color so transitions never
     /// flash a foreign background.
     var fallbackColor: Color?
+    /// The page runs under the status bar to the top of the window (a
+    /// wide window whose chrome is the page's): it pads itself.
+    var toTop: Bool = false
 
-    public init(screen: ShellScreen, fallbackColor: Color? = nil) {
+    public init(screen: ShellScreen, fallbackColor: Color? = nil, toTop: Bool = false) {
         self.screen = screen
         self.fallbackColor = fallbackColor
+        self.toTop = toTop
     }
 
     /// DEBUG origin hint for the offline card — the app injects it so the
@@ -2489,7 +2599,7 @@ public struct ShellScreenView: View {
             // regions left a full-height page for WebKit to PAN when the
             // caret needed revealing — transcript shoved off-screen,
             // composer stranded mid-air (caught on a phone, twice).
-            .ignoresSafeArea(.container, edges: .bottom)
+            .ignoresSafeArea(.container, edges: toTop ? [.bottom, .top] : .bottom)
         .background(
             (screen.state?.themeColor.flatMap(Color.cssHex)
                 ?? fallbackColor
