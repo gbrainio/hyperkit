@@ -5,7 +5,7 @@ Hyperkit (https://github.com/gbrainio/hyperkit) is a Swift package. The app is a
 - https://github.com/gbrainio/hyperkit/blob/main/README.md
 - https://github.com/gbrainio/hyperkit/blob/main/docs/protocol.md
 
-If the skills in https://github.com/gbrainio/hyperkit/tree/main/skills are installed, use them: hyperkit-adopt for this work, hyperkit-verify for step 4.
+If the skills in https://github.com/gbrainio/hyperkit/tree/main/skills are installed, use them: hyperkit-adopt for this work, hyperkit-verify for step 4, hyperkit-debug when the app and the browser disagree.
 
 Do the work in this order and stop after each step to show me what changed.
 
@@ -16,6 +16,7 @@ Do the work in this order and stop after each step to show me what changed.
    - Mark the page header with data-shell-chrome="header" and its title with data-shell-title.
    - Add CSS that hides the web nav and header under .shell-native, and pads the page bottom by var(--shell-inset-bottom, 0px).
    - Pick one flow that should be a sheet (settings, a new-item form) and declare it with data-shell="sheet" on its link and the sheet presentation on every page of the flow.
+   - Rows and summaries that open a page of their own should be real links that say how they open (data-shell="push" or "sheet"): the app then previews them when pressed and held, with nothing more to write.
    - If pages change without a page load and the framework is not LiveView, add the small adapter from docs/protocol.md that dispatches phx:navigate, phx:page-loading-start and phx:page-loading-stop.
 
 3. App: create an Xcode project (iOS 26 and macOS 26, SwiftUI) that depends on https://github.com/gbrainio/hyperkit from 0.2.0. Use the app code in the README. Set the origin to our dev server, userAgentProduct to "<OurApp>Shell", and openExternally for each platform. No routes, paths or URLs in Swift beyond the origin.

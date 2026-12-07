@@ -25,11 +25,30 @@ LiveView's runtime and WebKit each fire). The protocol page is the contract.
   only one app or one framework has. Section 8 of the protocol lists the ones
   already there; shrink that list, do not grow it.
 
+- **One way to open a link.** A tap, a tapped preview, a response header:
+  whatever opens a link goes through the same code as a tap on the screen it
+  was on, so a screen that opens its links elsewhere (a drawer) still does.
+- **A web view is laid out only at a real size.** Screens trade web views
+  (warm, kept, previewed). A view that hosts one sets its frame only when it
+  owns it and has a size; a pass at zero loses the page's place.
+- **Nothing from the app that found it.** This repository is public. No
+  product or company name, bundle or team id, address, path or screenshot of
+  the app a fix came from goes in code, tests, docs, commits or pull requests.
+
+## What a fault teaches
+
+When a fault took more than one attempt to find, write what would have found
+it sooner into `skills/` before the work is done: a new skill if it is a kind
+of work, a line in an existing one if it is a trap. Skills say what to do and
+check; they point at the protocol rather than repeat it.
+
 ## A change is done when
 
 1. `swift test` passes, with a contract test for what you added or changed
    in `Tests/HyperkitTests/ContractTests.swift`.
 2. `docs/protocol.md` says it, including what a browser and an old app do
    with it.
-3. `README.md` and `PROMPT.md` still tell the truth.
-4. `cd site && npm ci && node build.mjs` builds.
+3. `README.md`, `PROMPT.md` and the skills still tell the truth.
+4. It was walked in an app on a simulator, from each kind of screen it can
+   happen on (a root, a pushed screen, a sheet, a drawer), not only tested.
+5. `cd site && npm ci && node build.mjs` builds.

@@ -1,0 +1,65 @@
+---
+name: hyperkit-debug
+description: Use when a Hyperkit app shows the wrong thing and the cause could be either side of the seam, the page or the native frame (a page at the wrong scroll position or width after a screen opens, a tap that does nothing, a link that opens the wrong way, a blank screen). Covers finding which side it is before changing either, and the traps met while testing in a simulator.
+---
+
+# Finding which side a fault is on
+
+A Hyperkit app is two programs that share a web view. A fault at the seam
+looks the same from both sides, and a guess fixes the wrong one. Measure
+first.
+
+## Put a readout on the page
+
+When a page ends up somewhere it should not (wrong place, wrong width, blank),
+make the page say what happened to it, on screen, where a screenshot shows it:
+
+- A small fixed box that appends one line per event: `resize`, `scroll`, a
+  `ResizeObserver` on the element in question, `visibilitychange`, the
+  framework's own page events.
+- Each line: the window's size, the element's size, the scroll offset.
+
+Then do the thing and screenshot. The order of the lines is the answer. A
+web view moved from one native view to another can be given no size at all
+for a moment, and a page that scrolled to its place by an offset is then at
+the start; the readout shows the width go to 0 and back, which no amount of
+reading the page's code would.
+
+Take the readout out before anything is committed, and rebuild whatever the
+app loads its pages from (a packaged server, a cached bundle): a build made
+while it was in still has it.
+
+## Which side
+
+- The same page in a browser at the same width does it too: the page.
+- Only in the app, and the readout shows sizes or events a browser never
+  gives: the frame. Fix it in Hyperkit, generally, not in the page.
+- Only in the app, and the readout shows nothing odd: what the app did with
+  a link or a declaration. Check the page's declarations against
+  `docs/protocol.md` before the Swift.
+
+A fix on the page for a fault in the frame holds only for that page. Undo
+any such attempt once the real cause is found.
+
+## Working on Hyperkit from an app
+
+Point the app's package at a local checkout while you work (`path:` in place
+of `url:` and the version), and put the pin back before the app is committed:
+note the original lines somewhere first. After changing the pin, clear the
+resolved-packages file and the derived source packages, or the old version
+is built.
+
+## Simulator traps
+
+- A launch argument such as `-someKey value` overrides the stored default of
+  that name for the whole run: the app can write a new value and still read
+  the argument's. To test a stored setting, write it into the app's defaults
+  on the simulator and launch with no argument.
+- Opening an `http` URL from the command line opens the browser, not the
+  app.
+- The first tap after launch can land before the page is ready and be lost.
+  Screenshot, then tap.
+- An app already installed may be older than the source. Build, install and
+  launch before judging anything.
+- Tests pass against the contract, not the app. A new way of opening a link
+  needs walking in the app, from every kind of screen a link can be on.
