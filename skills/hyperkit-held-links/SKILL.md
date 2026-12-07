@@ -50,6 +50,22 @@ Give a picture that is the link `user-select: none` (and
 `-webkit-user-select: none`). Leave the picture on the page it opens to
 selectable, so its words can still be copied there.
 
+## A link that stands for a file
+
+Under the preview is a short menu. It always has Open, which does what
+tapping the preview does. From 0.11.0, a link that stands for a file (a
+picture's thumbnail, a row for a document) can add Share:
+
+```html
+<a href="/photos/42" data-shell="sheet" data-shell-share="/files/42.jpg">…</a>
+```
+
+The file must be of the app's own origin; it is fetched with the page's
+session and handed to the system's share sheet, the same way a link that
+says `download` is. Name the file itself, not the page that shows it. A link
+that does not stand for one file (a row that opens a record) takes no
+`data-shell-share`: a Share that shares nothing useful is worse than none.
+
 ## What to check
 
 In a simulator a hold is a tap with a duration (about 1.2 seconds).
@@ -57,7 +73,9 @@ In a simulator a hold is a tap with a duration (about 1.2 seconds).
 1. Hold a sheet link: the preview shows the page it opens. Tap the preview:
    the sheet opens on the same content, at the same place, with no reload.
 2. Hold a push link: the same, pushed.
-3. Hold a link on a screen that opens its links somewhere else (a drawer or
+3. Hold a link that names a file: Share is under the preview, and picking
+   it brings up the share sheet with that file, the preview gone.
+4. Hold a link on a screen that opens its links somewhere else (a drawer or
    a sidebar whose links open on the main screen): tapping the preview does
    what a tap on the link does, drawer closed included.
 4. Hold and let go (tap outside the preview): nothing opened, and the page
