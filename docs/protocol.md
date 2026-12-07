@@ -200,6 +200,17 @@ renders afresh, and nothing reloads it. Whatever the landing declares, the
 pop wins. A build of 0.2.0 or earlier loads every landing by the rules above.
 A browser has no stack and follows the link.
 
+**Press and hold.** On an iPhone or iPad, a link that says `push`, `sheet`
+or `popover` can be pressed and held: the system's preview rises with the
+page the link goes to, loaded in a screen of its own. Tapping the preview
+opens the link as it says, in that same screen, so nothing loads twice;
+letting go drops it. There is nothing to add to the link. A link that does
+not say how it opens is not held at all, and neither is one the app would
+send to a browser or hand to an interceptor. To keep one declared link from
+being held, give it `-webkit-touch-callout: none` in your own CSS with
+`!important`. A build of 0.9.0 or earlier previews nothing; a browser shows
+its own menu for the link.
+
 **Keeping a destination ready.** `data-shell-warm` on a link that says
 `popover` or `sheet` asks the app to have that page ready before the tap:
 
