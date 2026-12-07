@@ -2004,19 +2004,31 @@ struct WindowX: NSViewRepresentable {
 /// Takes the line from under a window's title bar: a page that runs under
 /// the toolbar draws its own edges.
 struct NoTitlebarLine: NSViewRepresentable {
-    /// The window has no toolbar yet when the page is first in it, and
-    /// takes its line back when one is given, so the line is taken again
-    /// then.
+    /// The stack gives the window its line back as it draws its bar (when
+    /// the toolbar arrives, when a screen changes), and says nothing when it
+    /// does: the window is asked as it updates, and the line taken again
+    /// only when it is back.
     final class Probe: NSView {
-        private var watch: NSKeyValueObservation?
+        private var watch: NSObjectProtocol?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            watch = window?.observe(\.toolbar, options: [.initial, .new]) { window, _ in
+            if let watch { NotificationCenter.default.removeObserver(watch) }
+            watch = nil
+            guard let window else { return }
+            window.titlebarSeparatorStyle = .none
+            watch = NotificationCenter.default.addObserver(
+                forName: NSWindow.didUpdateNotification, object: window, queue: .main
+            ) { note in
                 MainActor.assumeIsolated {
-                    window.titlebarSeparatorStyle = .none
+                    guard let window = note.object as? NSWindow else { return }
+                    if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
                 }
             }
+        }
+
+        deinit {
+            if let watch { NotificationCenter.default.removeObserver(watch) }
         }
     }
 
