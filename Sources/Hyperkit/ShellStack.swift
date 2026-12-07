@@ -1752,8 +1752,12 @@ public struct ShellStack: View {
         // it from everything else, drawn here at the top edge of the
         // content in the sidebar's own stroke: AppKit's own separator
         // never showed under the transparent title bar.
+        // Not where the page runs under the bar (`pageUnderBar`): there the
+        // page draws its own edges and the bar has none.
         .overlay(alignment: .top) {
-            Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).allowsHitTesting(false)
+            if !model.pageUnderBar {
+                Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).allowsHitTesting(false)
+            }
         }
         #endif
         .environment(\.shellContainerSize, container.size)
@@ -1954,23 +1958,34 @@ struct LaneView: View {
 /// wherever the bar put it: the room before it is measured, never assumed.
 struct StartsAt: ViewModifier {
     var lead: CGFloat
-    @State private var minX: CGFloat = 0
+    #if os(macOS)
+    /// The room put before the content, and where the content then stands
+    /// in the window. The room is corrected by how far off the content is,
+    /// so it comes out right however the bar places or centres its item.
+    @State private var room: CGFloat = 0
+    @State private var at: CGFloat = 0
+    #endif
 
     func body(content: Content) -> some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: max(0, lead - minX), height: 1)
-            content
-        }
         #if os(macOS)
-        // A Mac's toolbar item is a view of its own, whose "global" is
-        // itself: where it stands is asked of the window.
-        .background(alignment: .leading) { WindowX(x: $minX).frame(width: 1, height: 1) }
+        HStack(spacing: 0) {
+            Color.clear.frame(width: lead > 0 ? room : 0, height: 1)
+            content.background(alignment: .leading) { WindowX(x: $at).frame(width: 1, height: 1) }
+        }
+        .onChange(of: at) { settle() }
+        .onChange(of: lead) { settle() }
         #else
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.frame(in: .global).minX
-        } action: { minX = $0 }
+        content
         #endif
     }
+
+    #if os(macOS)
+    private func settle() {
+        guard lead > 0 else { room = 0; return }
+        let next = max(0, room + lead - at)
+        if abs(next - room) > 0.5 { room = next }
+    }
+    #endif
 }
 
 #if os(macOS)
@@ -2198,7 +2213,7 @@ struct ScreenChrome: ViewModifier {
     /// the page's sidebar when the page runs under the bar and shows one.
     private var titleLead: CGFloat {
         guard wideBar, model.pageUnderBar, !presented, screen.sidebarEdge > 0 else { return 0 }
-        return screen.sidebarEdge + 16
+        return screen.sidebarEdge + 20
     }
 
     /// Where a sheet's ✕ stands: a Mac sheet's toolbar drops a
