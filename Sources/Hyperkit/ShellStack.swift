@@ -354,14 +354,17 @@ public final class ShellStackModel: ObservableObject {
     /// The place is the visible lane's root and up to `rememberedDepth`
     /// screens pushed over it, never a sheet or popover. The top one is
     /// asked for first; all of them load at once, as a push's covered
-    /// screens do.
+    /// screens do. A restored screen that answers with an HTTP error, or
+    /// fails for a reason other than the network, is dropped and forgotten
+    /// (`restoreFailed`): the person sees the screen beneath, not an error
+    /// page, and the next launch does not try it again.
     public func start() {
         guard !stopped else { return }
         let rootURL = launchURL
         let path = launchPath
         let screens = path.map { _ in makeScreen() }
-        for (screen, url) in zip(screens, path).reversed() { screen.load(url) }
-        root.load(rootURL)
+        for (screen, url) in zip(screens, path).reversed() { screen.restore(url) }
+        if Self.sameAddress(rootURL, origin) { root.load(rootURL) } else { root.restore(rootURL) }
         if let i = laneIndex(visibleLaneID) { lanes[i].path.append(contentsOf: screens) }
     }
 
@@ -666,6 +669,27 @@ public final class ShellStackModel: ObservableObject {
             defaults.set(urls, forKey: Self.rememberedPathKey)
         }
         defaults.removeObject(forKey: Self.rememberedTopKey)
+    }
+
+    /// A restored screen did not answer with a page (`ShellScreen.restore`).
+    /// A pushed one is dropped, so the screen beneath shows, and the saved
+    /// path is rewritten without it. The main root falls back to the
+    /// origin and forgets its saved place; the origin's own error is an
+    /// ordinary error. True when the app takes it (the response is not
+    /// shown).
+    func restoreFailed(_ screen: ShellScreen, _ url: URL?) -> Bool {
+        if let i = lanes.firstIndex(where: { $0.path.contains(where: { $0 === screen }) }) {
+            lanes[i].path.removeAll { $0 === screen }
+            pathDidChange(lanes[i].id)
+            if lanes[i].id == visibleLaneID { rememberPath() }
+            return true
+        }
+        if screen === lanes[0].root, let url, !Self.sameAddress(url, origin) {
+            defaults.removeObject(forKey: Self.rememberedURLKey)
+            Task { @MainActor in screen.load(self.origin) }
+            return true
+        }
+        return false
     }
 
     /// The visible (top-most) screen: popover/sheet over pushes over lane root.
@@ -1248,6 +1272,7 @@ public final class ShellStackModel: ObservableObject {
         // A screen born now pads by the chrome that exists now; the ack
         // hands the page this number (ShellScreen.ackChrome).
         screen.chromeInset = chromeInset
+        screen.restoreFailed = { [weak self] s, url in self?.restoreFailed(s, url) ?? false }
         // The WebKit delegate's policy question routes through the SAME
         // resolver as declarations — one path (design doc, layering law).
         screen.navigationPolicy = { [weak self, weak screen] url in

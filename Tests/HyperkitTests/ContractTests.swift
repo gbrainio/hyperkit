@@ -1075,7 +1075,9 @@ final class BarAndResumeTests: XCTestCase {
 }
 
 /// A cold start opens where the app was left: the visible lane's root and
-/// up to three screens pushed over it.
+/// up to three screens pushed over it. A saved place that no longer
+/// answers is dropped and forgotten; a page that turns out to be one lower
+/// in the stack collapses onto it.
 @MainActor
 final class RestoredPlaceTests: XCTestCase {
     private let origin = URL(string: "https://x.test")!
@@ -1103,6 +1105,8 @@ final class RestoredPlaceTests: XCTestCase {
         next.start()
         XCTAssertEqual(next.root.requestedURL?.path, "/agents")
         XCTAssertEqual(next.lanes[0].path.map { $0.requestedURL!.path }, ["/agents/2", "/agents/3", "/agents/4"])
+        XCTAssertTrue(next.lanes[0].path.allSatisfy(\.restoring), "each is a restore until its page commits")
+        XCTAssertTrue(next.root.restoring, "the saved root is a restore too; the origin is not")
     }
 
     func testAPlaceSavedByAnOlderBuildIsReadAndReplaced() {
@@ -1114,6 +1118,46 @@ final class RestoredPlaceTests: XCTestCase {
         m.rememberPath()
         XCTAssertNil(d.string(forKey: ShellStackModel.rememberedTopKey))
         XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey), ["https://x.test/agents/9"])
+    }
+
+    func testARestoredScreenThatNoLongerAnswersIsDroppedAndForgotten() {
+        let d = fresh()
+        d.set(["https://x.test/agents/1", "https://x.test/agents/1/gone"], forKey: ShellStackModel.rememberedPathKey)
+        let m = model(d)
+        m.start()
+        let gone = m.lanes[0].path[1]
+        XCTAssertEqual(gone.restoreFailed?(gone, URL(string: "https://x.test/agents/1/gone")), true, "taken: its error page is not shown")
+        XCTAssertEqual(m.lanes[0].path.map { $0.requestedURL!.path }, ["/agents/1"], "the screen beneath shows")
+        XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey), ["https://x.test/agents/1"],
+                       "the next launch does not try it again")
+    }
+
+    func testARestoredRootThatNoLongerAnswersFallsBackToTheOrigin() async {
+        let d = fresh()
+        d.set("https://x.test/workspaces/7", forKey: ShellStackModel.rememberedURLKey)
+        let m = model(d)
+        m.start()
+        XCTAssertTrue(m.root.restoring)
+        XCTAssertEqual(m.root.restoreFailed?(m.root, URL(string: "https://x.test/workspaces/7")), true)
+        XCTAssertNil(d.string(forKey: ShellStackModel.rememberedURLKey))
+        let atOrigin = await eventually { m.root.requestedURL == self.origin }
+        XCTAssertTrue(atOrigin)
+        XCTAssertEqual(m.root.restoreFailed?(m.root, self.origin), false, "the origin's own error is an ordinary one")
+    }
+
+    func testAPlainLoadIsNotARestore() {
+        let screen = ShellScreen(origin: origin)
+        screen.restore(URL(string: "https://x.test/a")!)
+        XCTAssertTrue(screen.restoring)
+        screen.load(URL(string: "https://x.test/b")!)
+        XCTAssertFalse(screen.restoring)
+    }
+
+    func testAFailureOfTheNetworkKeepsThePlace() {
+        XCTAssertTrue(ShellScreen.isNetworkFailure(URLError(.notConnectedToInternet)))
+        XCTAssertTrue(ShellScreen.isNetworkFailure(URLError(.timedOut)))
+        XCTAssertFalse(ShellScreen.isNetworkFailure(URLError(.badServerResponse)))
+        XCTAssertFalse(ShellScreen.isNetworkFailure(URLError(.serverCertificateUntrusted)))
     }
 
     func testARedirectElsewhereIsFollowedAndKept() {

@@ -466,6 +466,17 @@ Only addresses of the app's own origin are kept. There is nothing for a server
 to declare: the addresses are the ones it served. A build of 0.3.0 or earlier
 keeps the root and the one screen on top, and a newer build reads that.
 
+A kept place may be gone by the next launch. When a kept address answers with
+an HTTP error (any 4xx or 5xx), or its load fails for a reason other than the
+network, the app does not show that error page: a pushed screen is dropped, so
+the one beneath shows, and a root falls back to the origin. The failed address
+is forgotten, so the next launch does not try it again. When the network is
+the problem the place is kept, and the offline screen says so, with Retry. The
+origin's own errors are shown as they always are. A page reloaded because the
+system ended its process while the app was in the background (after a long
+suspension) is treated the same way. A build of 0.3.0 or earlier shows the
+error page.
+
 ## 6. When something is wrong
 
 - An unknown attribute, value or header is ignored. The page loads as a page.
