@@ -579,6 +579,26 @@ public final class ShellStackModel: ObservableObject {
         if let sheet { screens.append(sheet) }
         if let popover { screens.append(popover) }
         for screen in screens { screen.setDrawn(chrome(for: screen).roles) }
+        hearOnlyWhatShows()
+    }
+
+    /// Only what is on screen is in the accessibility tree. A lane not
+    /// showing, a kept or arriving root and an idle warm screen are web
+    /// views in the window (faded out, or attached so they paint): VoiceOver
+    /// read the tab that was left, and a UI test tapped a link in it at
+    /// the place of whatever stood over it.
+    func hearOnlyWhatShows() {
+        #if os(iOS)
+        for lane in lanes {
+            let shows = lane.id == visibleLaneID
+            for screen in [lane.root] + lane.path { screen.heard = shows }
+            for screen in lane.kept + [lane.arriving].compactMap({ $0 }) { screen.heard = false }
+            lane.drawer?.heard = shows && drawerLaneID == lane.id
+        }
+        for entry in warm { entry.screen.heard = !isIdleWarm(entry.screen) }
+        sheet?.heard = true
+        popover?.heard = true
+        #endif
     }
 
     /// The tabs the bar keeps while a fresh lane's first page loads.
@@ -745,6 +765,7 @@ public final class ShellStackModel: ObservableObject {
         visible.root.webView.endEditing(true)
         #endif
         drawerLaneID = laneID
+        scheduleDrawn()
     }
 
     public func openDrawer(for screen: ShellScreen) {
@@ -756,6 +777,7 @@ public final class ShellStackModel: ObservableObject {
         // The drawer stays connected: its page is current when pulled in
         // again, with nothing to reconnect or redraw.
         drawerLaneID = nil
+        scheduleDrawn()
     }
 
     /// A link followed in a drawer opens on the MAIN screen: a push
@@ -1931,6 +1953,10 @@ public struct ShellStack: View {
                 LaneView(lane: $lane, model: model, width: container.size.width)
                 .opacity(lane.id == model.visibleLaneID ? 1 : 0)
                 .allowsHitTesting(lane.id == model.visibleLaneID)
+                // Nor heard: a lane not showing stayed in the accessibility
+                // tree, so VoiceOver (and a UI test) read the tab that was
+                // left, and the one in view was not reached.
+                .accessibilityHidden(lane.id != model.visibleLaneID)
                 .onChange(of: lane.path) { _, _ in model.pathDidChange(lane.id); model.rememberPath() }
             }
             // Container chrome: OUTSIDE every lane, so pushes, pops, AND

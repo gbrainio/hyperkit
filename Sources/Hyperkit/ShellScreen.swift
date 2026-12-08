@@ -403,6 +403,25 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         webView.alpha = 1
         webView.isUserInteractionEnabled = true
     }
+
+    /// Whether the screen is in the accessibility tree: false while it is
+    /// not on screen (a lane not showing, a root kept or on its way, an
+    /// idle warm screen). The page's own elements come from WebKit's
+    /// content process and ignore the web view's flag, so the view that
+    /// hosts it carries it too.
+    var heard = true {
+        didSet {
+            guard heard != oldValue else { return }
+            applyHeard()
+        }
+    }
+
+    func applyHeard() {
+        webView.accessibilityElementsHidden = !heard
+        // Only the shell's own host: a screen attached to the window to
+        // paint (`warmAttach`) must never hide the window.
+        if let host = webView.superview as? ShellWebHost { host.accessibilityElementsHidden = !heard }
+    }
     #endif
 
     /// The page this screen shows: its document's URL once it has
@@ -1224,6 +1243,7 @@ public final class ShellWebHost: UIView {
         clipsToBounds = true // nothing shows until there is a size
         web.transform = .identity
         addSubview(web)
+        accessibilityElementsHidden = web.accessibilityElementsHidden
     }
 
     @available(*, unavailable)
