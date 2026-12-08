@@ -1463,6 +1463,63 @@ final class BottomInsetTests: XCTestCase {
     }
 }
 
+/// `<nav data-shell-tabs="hidden">`: a screen that hides the bar while it is
+/// on top (UIKit's hidesBottomBarWhenPushed), a chat whose composer is the
+/// bottom of a phone. Its tabs still count (a wide window's sections, the
+/// lanes); only the phone's bar goes, and a pop brings it back.
+@MainActor
+final class TabsHiddenTests: XCTestCase {
+    private let origin = URL(string: "https://x.test")!
+
+    func testAPushedScreenThatHidesTheBarHidesItUntilItIsPopped() {
+        let model = ShellStackModel(origin: origin)
+        model.wideLayout = false
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/chats", "values": [:], "tabs": hubTabs, "header": NSNull()])
+        model.barMeasured(inset: 90)
+        XCTAssertTrue(model.tabBarShown)
+
+        model.present(URL(string: "https://x.test/users/2/chats/9")!, as: .push)
+        let chat = model.visible.path.last!
+        XCTAssertTrue(model.tabBarShown, "a push still loading keeps the bar beneath it")
+
+        chat.receive(["kind": "state", "url": "https://x.test/users/2/chats/9", "values": [:], "tabs": hubTabs, "tabsHidden": true, "header": NSNull()])
+        XCTAssertFalse(model.tabBarShown, "the chat hides the bar")
+        XCTAssertEqual(model.sectionTabs.map(\.id), ["workspaces", "tools"], "its tabs still say the sections")
+        XCTAssertEqual(chat.chromeInset, 0, "the composer sits on the safe area alone")
+        XCTAssertEqual(model.lanes.count, 1)
+
+        model.lanes[0].path.removeLast()
+        model.pathDidChange(model.lanes[0].id)
+        XCTAssertTrue(model.tabBarShown, "‹ back brings the bar back")
+        XCTAssertEqual(model.root.chromeInset, 90, "and the list pads by it again")
+    }
+
+    func testAWideWindowKeepsItsSectionsOnAScreenThatHidesTheBar() {
+        let model = ShellStackModel(origin: origin)
+        model.wideLayout = true
+        model.root.receive(["kind": "state", "url": "https://x.test/users/2/chats/9", "values": [:], "tabs": hubTabs, "tabsHidden": true, "header": NSNull()])
+        XCTAssertEqual(model.sectionTabs.count, 2, "the toolbar's section switch stays")
+    }
+
+    func testAStateWithoutTheKeyShowsTheBar() throws {
+        let json = #"{"url":"https://x.test/","values":{},"tabs":[]}"#
+        XCTAssertFalse(try JSONDecoder().decode(ShellState.self, from: Data(json.utf8)).tabsHidden)
+    }
+
+    func testTheBridgeReadsTheDeclaration() async throws {
+        for (nav, hidden) in [(#"<nav data-shell-tabs="hidden">"#, true), ("<nav data-shell-tabs>", false)] {
+            let screen = ShellScreen(origin: origin)
+            screen.webView.loadHTMLString(
+                "<!doctype html><html><body>\(nav)<a href=\"/users/2/chats\" data-shell-tab=\"workspaces\">Workspaces</a></nav></body></html>",
+                baseURL: URL(string: "https://x.test/users/2/chats/9")!
+            )
+            for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertEqual(screen.state?.tabsHidden, hidden, nav)
+            XCTAssertEqual(screen.state?.tabs.count, 1, nav)
+        }
+    }
+}
+
 /// A same-origin link that asks for a new window (`target="_blank"`) is
 /// pushed as a new screen; another origin still goes outside.
 @MainActor

@@ -15,6 +15,11 @@ public struct ShellState: Codable, Equatable {
     /// default keys; app-registered keys are read here directly.
     public var values: [String: String?]
     public var tabs: [ShellTab]
+    /// The screen hides the glass bar while it is on top
+    /// (`<nav data-shell-tabs="hidden">`, UIKit's hidesBottomBarWhenPushed):
+    /// a chat, whose composer is the bottom of a phone. Its tabs still
+    /// count, for a wide window's toolbar and for the lanes.
+    public var tabsHidden: Bool
     /// The page's header, read off its own `[data-shell-chrome="header"]`
     /// (design doc §5, "the header is read two ways"): native draws the nav
     /// bar from it and the web one hides. Nil when the document has no
@@ -45,8 +50,9 @@ public struct ShellState: Codable, Equatable {
 
     public init(
         url: String, values: [String: String?] = [:], tabs: [ShellTab] = [], header: ShellHeader? = nil,
-        menu: [ShellMenuGroup] = [], warm: [ShellWarmLink] = []
+        menu: [ShellMenuGroup] = [], warm: [ShellWarmLink] = [], tabsHidden: Bool = false
     ) {
+        self.tabsHidden = tabsHidden
         self.warm = warm
         self.themeColors = []
         self.url = url
@@ -58,13 +64,14 @@ public struct ShellState: Codable, Equatable {
 
     // Keys a snapshot may lack (an older bridge, a test fixture) decode to
     // nothing rather than failing (design doc §9).
-    enum CodingKeys: String, CodingKey { case url, values, tabs, header, menu, warm, height, themeColors }
+    enum CodingKeys: String, CodingKey { case url, values, tabs, tabsHidden, header, menu, warm, height, themeColors }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         url = try c.decode(String.self, forKey: .url)
         values = try c.decodeIfPresent([String: String?].self, forKey: .values) ?? [:]
         tabs = try c.decodeIfPresent([ShellTab].self, forKey: .tabs) ?? []
+        tabsHidden = (try? c.decodeIfPresent(Bool.self, forKey: .tabsHidden)) ?? false
         header = try c.decodeIfPresent(ShellHeader.self, forKey: .header)
         menu = (try? c.decodeIfPresent([ShellMenuGroup].self, forKey: .menu)) ?? []
         height = try? c.decodeIfPresent(Double.self, forKey: .height)
