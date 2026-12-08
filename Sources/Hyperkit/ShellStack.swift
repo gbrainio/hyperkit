@@ -1842,7 +1842,7 @@ public struct ShellStack: View {
         // sheet, like a push, has no page-drawn way back (the drag
         // indicator and Done are the ways out).
         .sheet(item: $model.sheet) { screen in
-            SheetFit.Sheet(screen: screen, limit: sheetLimit) {
+            SheetFit.Sheet(screen: screen, limit: sheetLimit, wide: model.wideLayout, leaving: model.sheet !== screen) {
                 ShellScreenView(screen: screen, fallbackColor: model.themeColor)
                     // Behind its wash while a document is on its way and
                     // while the landing loads beneath: the landing never
@@ -2946,46 +2946,174 @@ enum SheetFit {
         #endif
     }
 
-    /// The sheet's bar as last measured: a sheet opened later starts at
-    /// its page's height at once rather than full and then fitting.
-    @MainActor static var lastBar: CGFloat?
+    /// What stands around the page in a sheet: `top` is the inset above
+    /// the page (the grabber and the sheet's bar), and `bottom` the room
+    /// for the home indicator, the window's. Neither is the keyboard's, nor moves with the sheet:
+    /// a sheet's bottom safe area grows with the keyboard and as the sheet
+    /// slides away, and a page shrinks by the keyboard, so a height read
+    /// from those followed them (a fit sheet stood 659pt tall while it
+    /// closed, and changed four times while it opened over a keyboard).
+    static func chrome(top: CGFloat, bottom: CGFloat) -> CGFloat {
+        max(top, 0) + max(bottom, 0)
+    }
+
+    /// Where the page started in the last sheet shown: a sheet opened later
+    /// starts at its page's height at once rather than full and then fitting.
+    @MainActor static var lastTop: CGFloat?
+
+    /// The height a sheet stands at, and when it may change. A sheet that
+    /// is given a new height while it is still arriving, while the
+    /// keyboard is coming or going, or while it leaves, is moved by UIKit
+    /// in the middle of its own animation: over a keyboard, a phone's
+    /// sheet stood the whole screen tall with the page at its top, and an
+    /// empty sheet showed while the page was drawn above it. So the sheet
+    /// opens at the height already known (the full sheet when none is),
+    /// and takes the height its page asks for only once it stands still,
+    /// once, and again only when the page's own height changes.
+    struct Settle: Equatable {
+        /// The sheet's height now; nil is the full sheet.
+        private(set) var height: CGFloat?
+        /// The height the page asks for now; nil is the full sheet.
+        private(set) var target: CGFloat?
+        /// Whether the sheet stands still: it has arrived, and no keyboard
+        /// and no dismissal is moving it.
+        private(set) var still = false
+
+        /// A sheet opening, at the height its page has already asked for.
+        init(opening target: CGFloat?) {
+            height = target
+            self.target = target
+        }
+
+        /// The page asks for a height. True when the sheet takes it now.
+        @discardableResult
+        mutating func ask(_ target: CGFloat?) -> Bool {
+            self.target = target
+            return apply()
+        }
+
+        /// The sheet stands still (it has arrived, the keyboard has done
+        /// moving). True when it takes the height asked for meanwhile.
+        @discardableResult
+        mutating func stand() -> Bool {
+            still = true
+            return apply()
+        }
+
+        /// Something is moving the sheet (the keyboard, its dismissal):
+        /// it keeps the height it has until it stands still again.
+        mutating func move() { still = false }
+
+        private mutating func apply() -> Bool {
+            guard still else { return false }
+            switch (height, target) {
+            case (nil, nil): return false
+            case let (now?, wanted?) where abs(now - wanted) < 2: return false
+            default:
+                height = target
+                return true
+            }
+        }
+    }
+
+    /// How long a sheet takes to arrive, after which it may take its page's
+    /// height; and how long the keyboard's last move is let settle.
+    static let arrival: Duration = .milliseconds(550)
+    static let calm: Duration = .milliseconds(150)
+
+    /// The room under a sheet's page: the window's home indicator for a
+    /// sheet at the bottom of the screen, none for a form in the middle of
+    /// a wide window. Read from the window, which the keyboard never
+    /// changes.
+    @MainActor static func bottom(wide: Bool) -> CGFloat {
+        #if os(iOS)
+        guard !wide else { return 0 }
+        return UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?.safeAreaInsets.bottom ?? 0
+        #else
+        return 0
+        #endif
+    }
 
     /// A sheet's navigation stack, sized: detents and the drag indicator
-    /// on iOS, the sheet window's frame on a Mac. The sheet's bar is what
-    /// stands above the page: the stack's height less the page's. The two
-    /// are laid out apart (the page's lags while the sheet moves), so the
-    /// bar is read once both have stood still; a sheet sized by every
-    /// reading resizes again by the next, without end.
+    /// on iOS, the sheet window's frame on a Mac (`Settle` says when).
     struct Sheet<Page: View>: View {
         @ObservedObject var screen: ShellScreen
         let limit: CGFloat
+        /// A form in the middle of a wide window, not a sheet at the bottom.
+        let wide: Bool
+        /// The sheet is going away: it keeps its height while it goes.
+        let leaving: Bool
         @ViewBuilder let page: Page
-        @State private var whole: CGFloat = 0
-        @State private var below: CGFloat = 0
-        @State private var bottom: CGFloat = 0
-        @State private var bar: CGFloat? = SheetFit.lastBar
+        @State private var top: CGFloat? = SheetFit.lastTop
+        @State private var settle: Settle
+        @State private var arrived = false
+        @State private var keyboardMoving = false
+
+        init(screen: ShellScreen, limit: CGFloat, wide: Bool, leaving: Bool, @ViewBuilder page: () -> Page) {
+            self.screen = screen
+            self.limit = limit
+            self.wide = wide
+            self.leaving = leaving
+            self.page = page()
+            _settle = State(initialValue: Settle(opening: SheetFit.lastTop.flatMap {
+                SheetFit.height(sheet: screen.state?.sheet, content: screen.state?.height,
+                                chrome: SheetFit.chrome(top: $0, bottom: SheetFit.bottom(wide: wide)), limit: limit)
+            }))
+        }
+
+        private var target: CGFloat? {
+            top.flatMap {
+                SheetFit.height(sheet: screen.state?.sheet, content: screen.state?.height,
+                                chrome: SheetFit.chrome(top: $0, bottom: SheetFit.bottom(wide: wide)), limit: limit)
+            }
+        }
 
         var body: some View {
-            let height = bar.flatMap {
-                SheetFit.height(sheet: screen.state?.sheet, content: screen.state?.height, chrome: $0 + bottom, limit: limit)
-            }
             NavigationStack {
-                page.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { below = $0 }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { whole = $0 }
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom.rounded() } action: { bottom = $0 }
-            .task(id: [whole, below]) {
-                guard whole > 0, below > 0, whole >= below else { return }
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                let now = whole - below
-                if bar.map({ abs(now - $0) >= 2 }) ?? true {
-                    bar = now
-                    SheetFit.lastBar = now
+                // What stands above the page: the inset of a view under it
+                // that runs up under the bar, in the same layout pass as
+                // the page, so the sheet's slide and the keyboard (which
+                // only ever take room at the bottom) do not enter it.
+                page.background {
+                    Color.clear
+                        .ignoresSafeArea(.container, edges: .top)
+                        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top.rounded() } action: { now in
+                            guard now > 0 else { return }
+                            top = now
+                            SheetFit.lastTop = now
+                        }
                 }
             }
-            .sized(height)
-            .animation(.smooth(duration: 0.3), value: height)
+            .onChange(of: target, initial: true) { _, wanted in settle.ask(wanted) }
+            // Still once it has arrived and the keyboard is not moving, and
+            // again each time the keyboard has done moving; never while it
+            // leaves.
+            .task {
+                try? await Task.sleep(for: SheetFit.arrival)
+                guard !Task.isCancelled else { return }
+                arrived = true
+            }
+            .task(id: [arrived, keyboardMoving]) {
+                guard arrived, !keyboardMoving, !leaving else { return }
+                try? await Task.sleep(for: SheetFit.calm)
+                guard !Task.isCancelled, !leaving else { return }
+                settle.stand()
+            }
+            .onChange(of: leaving) { _, gone in if gone { settle.move() } }
+            #if os(iOS)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { _ in
+                settle.move()
+                keyboardMoving = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { _ in
+                keyboardMoving = false
+            }
+            #endif
+            .sized(settle.height)
+            .animation(.smooth(duration: 0.3), value: settle.height)
         }
     }
 }

@@ -2255,4 +2255,61 @@ final class SheetFitTests: XCTestCase {
         XCTAssertNotNil(ShellQuery.defaults["sheet"])
         XCTAssertTrue(ShellBridge.source(queries: ShellQuery.defaults).contains(#"shell:sheet"#))
     }
+
+    // What stands around the page is the sheet's bar and the home
+    // indicator, never the keyboard or the sheet's own slide.
+    func testTheChromeIsTheBarAndTheHomeIndicator() {
+        XCTAssertEqual(SheetFit.chrome(top: 74, bottom: 34), 108)
+        XCTAssertEqual(SheetFit.chrome(top: 74, bottom: -12), 74)
+        XCTAssertEqual(SheetFit.height(sheet: "fit", content: 191, chrome: SheetFit.chrome(top: 74, bottom: 34), limit: 820), 299)
+    }
+
+    func testASheetWhoseHeightIsKnownOpensAtItAndStaysThere() {
+        var settle = SheetFit.Settle(opening: 299)
+        XCTAssertEqual(settle.height, 299, "from its first frame: nothing to change while it arrives")
+        XCTAssertFalse(settle.ask(299))
+        XCTAssertFalse(settle.stand(), "standing still changes nothing it already has")
+        XCTAssertEqual(settle.height, 299)
+    }
+
+    // Measured in the simulator, a page that reported while its sheet
+    // arrived over a keyboard was given 265, 324, 327 and 299 within half
+    // a second, and UIKit stood the sheet the whole screen tall with the
+    // page at its top. The sheet stays as it opened until it stands still,
+    // then changes once.
+    func testAPageThatReportsWhileItsSheetArrivesMovesItOnceItHasArrived() {
+        var settle = SheetFit.Settle(opening: nil)
+        for asked: CGFloat in [265, 324, 327, 299] {
+            XCTAssertFalse(settle.ask(asked), "\(asked) asked while arriving")
+            XCTAssertNil(settle.height, "the full sheet it opened as")
+        }
+        XCTAssertTrue(settle.stand())
+        XCTAssertEqual(settle.height, 299)
+        XCTAssertFalse(settle.ask(299.5), "less than two points is the same height")
+        XCTAssertFalse(settle.stand())
+        XCTAssertEqual(settle.height, 299)
+    }
+
+    // The same sheet closing was asked for 589 and 659 as it slid away.
+    func testTheKeyboardOrTheSheetLeavingHoldsItsHeight() {
+        var settle = SheetFit.Settle(opening: 299)
+        settle.stand()
+        settle.move()
+        XCTAssertFalse(settle.ask(589))
+        XCTAssertFalse(settle.ask(659))
+        XCTAssertEqual(settle.height, 299)
+        XCTAssertFalse(settle.ask(299))
+        XCTAssertFalse(settle.stand(), "back where it was: no change once still")
+        XCTAssertEqual(settle.height, 299)
+    }
+
+    func testAStillSheetFollowsItsPage() {
+        var settle = SheetFit.Settle(opening: 299)
+        settle.stand()
+        XCTAssertTrue(settle.ask(379), "a progress row appeared")
+        XCTAssertEqual(settle.height, 379)
+        XCTAssertTrue(settle.ask(nil), "a page that stops asking gets the full sheet")
+        XCTAssertNil(settle.height)
+        XCTAssertFalse(settle.ask(nil))
+    }
 }
