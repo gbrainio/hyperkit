@@ -577,6 +577,48 @@ This holds for every pushed screen, not only a restored one, by the same rule
 as a sheet's or popover's landing. A build of 0.3.0 or earlier shows the page
 where it landed, over the screens beneath.
 
+### How a screen performs
+
+A page can ask the app to measure how its screen performs and send it the
+numbers, so whoever works on the page (a person or an agent) can see where it
+drags instead of guessing:
+
+```html
+<meta name="shell:probe" content="/perf/reports">
+<meta name="shell:probe-heat" content="on">  <!-- optional: draw the hotspots -->
+```
+
+While a screen shows such a page, the app counts the frames it draws and, every
+ten seconds and when the page goes away, the page posts one JSON report to that
+path with `navigator.sendBeacon` (same origin, the page's own cookies, no CSRF
+token: accept it without one, and only from people you trust). A path of
+another origin is not sent to. The report:
+
+| Key | Says |
+|---|---|
+| `v` | 1 |
+| `url`, `at`, `viewport`, `dpr` | the page, the time, the window in CSS pixels, the device pixel ratio |
+| `native.frames` | the app's frames while the screen was on show: `frames`, `fps`, `expectedMs` (the display's frame), `p95Ms`, `maxMs`, `hitches` (frames twice the display's or longer), `hitchMsPerSecond` (time late per second: under 5 is good, over 10 is felt) |
+| `native.scrolling` | the same, for frames while the screen's own scroll view moved |
+| `native.thermal`, `native.memoryWarnings`, `native.platform` | `nominal` to `critical` (a hot phone slows itself down), memory warnings since the last report, `ios` or `macos` |
+| `page.scrolling` | the same frame numbers measured in the page, while anything in it scrolled. A page that scrolls an inner element (a chat's list) moves no native scroll view, so this is where its scrolling shows |
+| `dom.nodes`, `dom.images`, `dom.megapixels` | elements on the page; pictures and the pixels they decode to |
+| `dom.layers` | elements that make a layer of their own (`backdrop-filter`, `filter`, `position: fixed` or `sticky`, `will-change`): each costs memory and is drawn again when what is under it moves |
+| `dom.changesPerSecond` | DOM changes a second (added and removed nodes, text, attributes) |
+| `hotspots` | the ten costliest parts of the page, each the nearest element with an `id`: its `nodes`, `megapixels`, `changesPerSecond`, `layers`, a `score`, whether it is `onScreen` and its `rect` |
+| `oversizedImages` | pictures decoded at more than twice the pixels they are shown at, worst first |
+
+With `shell:probe-heat` set to `on` the page also draws its hotspots over itself,
+red as they cost, each labelled with its numbers; take it out when done.
+
+Nothing is measured on a page without `shell:probe`, and the page's frames are
+timed only while it scrolls: a frame loop that never stops keeps a phone drawing
+and warm. An app can turn probes off (`ShellConfiguration.probes = false`). A
+browser has no app and sends nothing; an app of 0.12.5 or earlier sends nothing.
+The app cannot see tiles WebKit failed to draw in time (blank blocks while
+scrolling); they come from what the report does show: too many nodes, too many
+pixels, too many layers.
+
 ## 6. When something is wrong
 
 - An unknown attribute, value or header is ignored. The page loads as a page.

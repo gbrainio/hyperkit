@@ -1464,6 +1464,88 @@ final class BottomInsetTests: XCTestCase {
     }
 }
 
+/// A screen's performance probe: on only while the page names a path for
+/// its reports, frames measured as Apple counts hitches, and the page's own
+/// script reporting the DOM's hotspots.
+@MainActor
+final class ProbeTests: XCTestCase {
+    func testFrameStatsCountHitchesAndLateTime() throws {
+        let expected = 1.0 / 60
+        let stats = try XCTUnwrap(FrameStats.from(intervals: Array(repeating: expected, count: 58) + [expected * 3, expected * 2], expected: expected))
+        XCTAssertEqual(stats.frames, 60)
+        XCTAssertEqual(stats.hitches, 2, "a frame twice the display's or longer is a hitch")
+        XCTAssertEqual(stats.maxMs, 50, accuracy: 0.01)
+        // 3 frames' worth of lateness over 63 frames' worth of time.
+        XCTAssertEqual(stats.hitchMsPerSecond, 3 * expected * 1000 / (63 * expected), accuracy: 0.01)
+        XCTAssertNil(FrameStats.from(intervals: [], expected: expected))
+    }
+
+    func testAProbeRunsOnlyWhileThePageNamesAPathAndTheAppAllowsIt() {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        screen.receive(["kind": "state", "url": "https://x.test/a", "values": ["probe": "/perf"], "tabs": [], "header": NSNull()])
+        XCTAssertNotNil(screen.probe)
+        XCTAssertEqual(screen.state?.probe, "/perf")
+        screen.receive(["kind": "state", "url": "https://x.test/b", "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertNil(screen.probe, "a page that names no path runs nothing")
+
+        let off = ShellScreen(origin: URL(string: "https://x.test")!, probes: false)
+        off.receive(["kind": "state", "url": "https://x.test/a", "values": ["probe": "/perf"], "tabs": [], "header": NSNull()])
+        XCTAssertNil(off.probe, "an app that turns probes off gets none")
+    }
+
+    func testThePagesScriptReportsTheDOMAndItsHotspots() async throws {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        let rows = (0..<300).map { "<p>row \($0)</p>" }.joined()
+        screen.webView.loadHTMLString("""
+        <!doctype html><html><head><meta name="shell:probe" content="/perf"></head>
+        <body><div id="list">\(rows)</div><div id="quiet"><p>one</p></div></body></html>
+        """, baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let json = try await screen.webView.evaluateJavaScript("JSON.stringify(window.__shellProbe.snapshot())") as? String
+        let report = try XCTUnwrap(json.flatMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] })
+        XCTAssertEqual(report["v"] as? Int, 1)
+        let dom = try XCTUnwrap(report["dom"] as? [String: Any])
+        XCTAssertGreaterThan(dom["nodes"] as? Int ?? 0, 300)
+        let spots = try XCTUnwrap(report["hotspots"] as? [[String: Any]])
+        XCTAssertEqual(spots.first?["id"] as? String, "div#list", "the heaviest part of the page leads")
+    }
+
+    #if os(macOS)
+    func testTheAppHandsThePageItsNumbersWhileTheScreenIsOnShow() async throws {
+        ShellProbe.interval = 0.5
+        ShellProbe.onShowOverride = true
+        defer { ShellProbe.interval = 10; ShellProbe.onShowOverride = nil }
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        screen.webView.frame = window.contentView!.bounds
+        window.contentView!.addSubview(screen.webView)
+        window.orderFront(nil)
+        screen.webView.loadHTMLString("""
+        <!doctype html><html><head><meta name="shell:probe" content="/perf"></head><body><p>hi</p></body></html>
+        """, baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where screen.probe == nil { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertNotNil(screen.probe)
+        var native: [String: Any]?
+        for _ in 0..<60 where native == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            let json = try await screen.webView.evaluateJavaScript("JSON.stringify(window.__shellProbe.snapshot().native)") as? String
+            native = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        }
+        XCTAssertEqual(native?["platform"] as? String, "macos")
+        XCTAssertNotNil(native?["thermal"] as? String)
+        window.orderOut(nil)
+    }
+    #endif
+
+    func testThePagesScriptDoesNothingWithoutTheDeclaration() async throws {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        screen.webView.loadHTMLString("<!doctype html><html><body><p>plain</p></body></html>", baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let sent = try await screen.webView.evaluateJavaScript("window.__shellProbe.report(null) === null")
+        XCTAssertEqual(sent as? Bool, true, "no path, no report")
+    }
+}
+
 /// A sheet's ✕ is never beside the page's own action: alone it trails, and
 /// with an action in the bar it leads.
 final class SheetCloseTests: XCTestCase {

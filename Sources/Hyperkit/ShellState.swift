@@ -42,6 +42,9 @@ public struct ShellState: Codable, Equatable {
     public var accentColor: String? { values["accentColor"] ?? nil }
     /// From the "present" query: `meta[name="shell:present"]`.
     public var present: String? { values["present"] ?? nil }
+    /// From the "probe" query: `meta[name="shell:probe"]`, the path a
+    /// screen's performance reports go to.
+    public var probe: String? { values["probe"] ?? nil }
 
     public init(
         url: String, values: [String: String?] = [:], tabs: [ShellTab] = [], header: ShellHeader? = nil,
