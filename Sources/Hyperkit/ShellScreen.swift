@@ -231,6 +231,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// Speech to text for the page, in an app that can use the microphone
     /// (`ShellDictation.supported`, protocol: "Dictation").
     private(set) var dictation: ShellDictation?
+    /// The address of the document last committed, which a session
+    /// outlives only by being loaded again.
+    private var dictationAddress: URL?
 
     public init(
         userAgentSuffix: String = "Hyperkit/0",
@@ -604,9 +607,16 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// LiveSocket; the document stays warm. Resume reconnects → LiveView
     /// rejoins → fresh render, so staleness is structurally impossible.
     public func setSuspended(_ suspended: Bool) {
-        // A covered screen, or an app put away, stops hearing: what was
-        // said so far is the page's to keep.
-        if suspended { endDictation() }
+        setSuspended(suspended, keepsDictation: false)
+    }
+
+    /// `keepsDictation`: the whole app is going to the background, not this
+    /// screen out of view. A person who looks something up in another app
+    /// keeps talking, and the words are waiting when they come back
+    /// (`ShellDictation`); a screen covered or put aside stops hearing, and
+    /// what was said so far is the page's to keep.
+    func setSuspended(_ suspended: Bool, keepsDictation: Bool) {
+        if suspended, !keepsDictation { endDictation() }
         let js = suspended
             ? "window.liveSocket && window.liveSocket.disconnect()"
             : "window.liveSocket && window.liveSocket.connect()"
@@ -798,8 +808,15 @@ extension ShellScreen: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        // A new document: the page that asked to be heard is gone.
-        dictation?.cancel(reason: "navigated")
+        // A new document at another address: the page that asked to be
+        // heard is gone. The same page loaded again (WebKit lets a page's
+        // process go while the app is away, and loads it afresh) keeps the
+        // session, and can take it up (`status()` says `listening`).
+        let committed = webView.url
+        if committed?.absoluteString != dictationAddress?.absoluteString {
+            dictation?.cancel(reason: "navigated")
+        }
+        dictationAddress = committed
         restoring = false
         acked = false
         committedSinceLoad = true

@@ -725,7 +725,17 @@ naming its `type`:
 | `transcript` | `final`, `volatile`, `text` (the two together), `isFinal` | words were heard. `final` is all the session has settled on; `volatile` is the model's guess at what follows, which it will revise. Show both, the guess lighter |
 | `level` | `level`, from 0 (quiet) to 1 | about twenty times a second while listening: draw a microphone that moves with the voice |
 | `error` | `code`, `message` | `denied` (no microphone), `unavailable` (no model for the language, or no microphone), `busy` (already listening), `failed` |
-| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `hidden` (its screen was covered or put aside, or the app was), `navigated` (its document went), `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
+| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `hidden` (its screen was covered or put aside), `navigated` (its page went to another address), `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
+
+A session goes on while the app is in the background or the screen is
+locked (an iOS app needs the `audio` background mode for the microphone to
+stay open); the page is handed what it missed when the app comes back: the
+newest transcript, and every state, error and end, without the levels. The
+same page loaded again (WebKit may let a page's process go while the app is
+away) keeps the session: `status()` answers `state: "listening"`, and the
+page can listen for its events again without starting one. A build of
+0.18.0 or earlier ended a session when the app went to the background, and
+on any new document.
 
 `engine` is `speech` where the device has the newer transcriber and
 `dictation` (the keyboard's) where it does not. One session runs in the whole
