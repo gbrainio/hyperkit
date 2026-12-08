@@ -947,6 +947,32 @@ private final class UISink: NSObject, WKUIDelegate {
         return nil
     }
 
+    #if os(macOS)
+    /// A page's file input (`<input type=file>`) asks the UI delegate for a
+    /// panel on macOS; with no answer WebKit does nothing, so a page's file
+    /// button was dead in a Mac shell. This is the system's Open panel, on
+    /// the window as a sheet. (iOS shows its own picker with no delegate.)
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        let done: (NSApplication.ModalResponse) -> Void = { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+        if let window = webView.window {
+            panel.beginSheetModal(for: window, completionHandler: done)
+        } else {
+            panel.begin(completionHandler: done)
+        }
+    }
+    #endif
+
     #if os(iOS)
     /// The preview on screen and the link it is of.
     private var peeking: (screen: ShellScreen, link: ShellScreen.PressedLink)?
