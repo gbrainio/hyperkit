@@ -277,6 +277,12 @@ window, choosing several files when the input says `multiple`. Nothing is
 needed from the page. A Mac build of 0.12.3 or earlier opened nothing when
 one was clicked.
 
+The app's Info.plist must carry `NSCameraUsageDescription`, and
+`NSMicrophoneUsageDescription` for a video with sound: iOS's menu offers the
+camera for any file input, and iOS ends an app that reaches the camera without
+them, every time, with no message (a TCC privacy violation in the crash
+report). A page with a file input is enough to need them.
+
 **A new window.** A same-origin link with `target="_blank"` (or any target
 that names a new window), and a same-origin `window.open`, open as a new
 screen pushed over this one, as a browser opens a new tab over the page you
