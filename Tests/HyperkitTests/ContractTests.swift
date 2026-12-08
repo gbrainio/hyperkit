@@ -1945,6 +1945,95 @@ final class AuthenticationChallengeTests: XCTestCase {
     }
 }
 
+/// The certificate the app's own origin presents over https is the app's
+/// to judge when it sets `trustServer` (a self-hosted server known by its
+/// key): trusted, refused, or left to the system. Any other host, port or
+/// scheme, and every origin with no hook, is the system's, as before.
+@MainActor
+final class ServerTrustTests: XCTestCase {
+    /// A protection space as a TLS connection makes one: it carries the
+    /// server's trust, which only a real connection can set.
+    final class TrustSpace: URLProtectionSpace, @unchecked Sendable {
+        let trust: SecTrust
+        init(host: String, port: Int, trust: SecTrust) {
+            self.trust = trust
+            super.init(host: host, port: port, protocol: "https", realm: nil,
+                       authenticationMethod: NSURLAuthenticationMethodServerTrust)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override var serverTrust: SecTrust? { trust }
+    }
+
+    // A self-signed P-256 certificate for x.test, made for this test.
+    private static let certificate = "MIIBdjCCAR2gAwIBAgIULP6+rS5NJHO163CUczeZCbWk2qowCgYIKoZIzj0EAwIwETEPMA0GA1UEAwwGeC50ZXN0MB4XDTI2MTIwODIxMzQxMVoXDTM2MTIwNTIxMzQxMVowETEPMA0GA1UEAwwGeC50ZXN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdroym6e1nT3Ccw5I7EwXYR637RwilNrZw6OIeBnoL5MaK3naPjcyGl92t2SpI66Lc29dqX9nuMdIh/CclJ9ysKNTMFEwHQYDVR0OBBYEFDYQF3HUDWF7bWmUknEWzChNRjuuMB8GA1UdIwQYMBaAFDYQF3HUDWF7bWmUknEWzChNRjuuMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgTMLWNc3KVUv5aBGeVvYyZl6Rm+k0u1VM6TGUzKKayCQCIAhBw3+mPyVrGfeVLAyfAIx2ZSq8Mxvi5EhcCg9f33hX"
+
+    private func challenge(host: String = "x.test", port: Int = 8443) -> URLAuthenticationChallenge {
+        let certificate = SecCertificateCreateWithData(nil, Data(base64Encoded: Self.certificate)! as CFData)!
+        var trust: SecTrust?
+        SecTrustCreateWithCertificates(certificate, SecPolicyCreateSSL(true, host as CFString), &trust)
+        return URLAuthenticationChallenge(protectionSpace: TrustSpace(host: host, port: port, trust: trust!),
+                                          proposedCredential: nil, previousFailureCount: 0,
+                                          failureResponse: nil, error: nil,
+                                          sender: AuthenticationChallengeTests.Sender())
+    }
+
+    private func model(_ origin: String, _ answer: Bool?, asked: @escaping (URL) -> Void = { _ in }) -> ShellStackModel {
+        var configuration = ShellConfiguration()
+        configuration.trustServer = { _, origin in asked(origin); return answer }
+        return ShellStackModel(origin: URL(string: origin)!, configuration: configuration)
+    }
+
+    func testWithNoHookTheSystemJudges() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test:8443")!)
+        let (disposition, _) = await model.root.answer(challenge())
+        XCTAssertEqual(disposition, .performDefaultHandling)
+    }
+
+    func testTheHookTrustsRefusesOrDefersForTheOriginOnly() async {
+        var asked: [URL] = []
+        let trusting = model("https://x.test:8443", true) { asked.append($0) }
+        let ours = await trusting.root.answer(challenge())
+        XCTAssertEqual(ours.0, .useCredential)
+        XCTAssertNotNil(ours.1, "the answer carries the server's own trust")
+        XCTAssertEqual(asked, [URL(string: "https://x.test:8443")!])
+
+        let elsewhere = await trusting.root.answer(challenge(host: "evil.test"))
+        XCTAssertEqual(elsewhere.0, .performDefaultHandling, "another host's certificate is the system's")
+        let otherPort = await trusting.root.answer(challenge(port: 443))
+        XCTAssertEqual(otherPort.0, .performDefaultHandling)
+        XCTAssertEqual(asked.count, 1, "the hook is never asked about another origin")
+
+        let plain = model("http://x.test:8443", true)
+        let notTLS = await plain.root.answer(challenge())
+        XCTAssertEqual(notTLS.0, .performDefaultHandling, "an http origin trusts no certificate")
+
+        let refused = await model("https://x.test:8443", false).root.answer(challenge())
+        XCTAssertEqual(refused.0, .cancelAuthenticationChallenge)
+        XCTAssertNil(refused.1)
+
+        let deferred = await model("https://x.test:8443", nil).root.answer(challenge())
+        XCTAssertEqual(deferred.0, .performDefaultHandling)
+
+        trusting.present(URL(string: "https://x.test:8443/settings")!, as: .sheet)
+        let sheet = await trusting.sheet!.answer(challenge())
+        XCTAssertEqual(sheet.0, .useCredential, "every screen the stack makes carries the hook")
+    }
+
+    func testTheDefaultPortIsTheOrigins() async {
+        let model = model("https://x.test", true)
+        let ours = await model.root.answer(challenge(port: 443))
+        XCTAssertEqual(ours.0, .useCredential)
+    }
+
+    func testABasicHookDoesNotJudgeCertificates() async {
+        var configuration = ShellConfiguration()
+        configuration.authenticate = { _ in (.useCredential, nil) }
+        let model = ShellStackModel(origin: URL(string: "https://x.test:8443")!, configuration: configuration)
+        let (disposition, _) = await model.root.answer(challenge())
+        XCTAssertEqual(disposition, .performDefaultHandling)
+    }
+}
+
 /// The chrome's tint is the page's CSS `accent-color`, read off the root
 /// element as computed (so it follows the page's own media queries); a
 /// page that sets none, or says `auto`, leaves the app's accent.

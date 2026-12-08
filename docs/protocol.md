@@ -554,6 +554,17 @@ challenges from the app's own origin and nothing else. With none set, and in
 a build of 0.1.2 or earlier, WebKit's default handling stands: with no stored
 credential the page shows the server's 401. A browser shows its own prompt.
 
+A server known by its key rather than by a certificate authority (a
+self-hosted server with a self-signed certificate, whose key's pin the person
+was given) is trusted only if the app sets `configuration.trustServer`. It is
+asked for the server trust of the app's own origin over https (scheme, host
+and port) and nothing else, for every connection a screen's web view makes
+there: the document, fetches, WebSockets and downloads. It answers true
+(trust it), false (refuse the connection) or nil (the system's evaluation).
+With none set, and in an older app, the system judges every certificate, as a
+browser does: a self-signed one fails to load. The server says nothing for
+this; what the app pins is the app's business.
+
 A person with more than one account (switching is a link into the other
 account's pages) says whose pages these are:
 

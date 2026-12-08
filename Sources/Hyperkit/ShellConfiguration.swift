@@ -94,6 +94,18 @@ public struct ShellConfiguration {
     /// before. Challenges from any other host never reach it.
     public var authenticate: (@MainActor (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?))?
 
+    /// Whether to trust the certificate the app's own origin presents over
+    /// https, for a server that is known by its key rather than by a
+    /// certificate authority (a self-hosted server with a self-signed
+    /// certificate, recognised by a pin the person was given). Asked with
+    /// the server's `SecTrust` and the origin, for every TLS connection a
+    /// screen's web view makes to that scheme, host and port (pages,
+    /// fetches, WebSockets, downloads). True trusts it, false refuses the
+    /// connection, nil is the system's own evaluation. Nil, the default
+    /// hook, is the system's evaluation everywhere, as before. Any other
+    /// host is never asked about: its certificate is the system's to judge.
+    public var trustServer: (@MainActor (SecTrust, URL) -> Bool?)?
+
     /// Whether the keyboard keeps WebKit's bar of previous, next and done
     /// over it when a field in a page is being typed in (iPhone and iPad).
     /// It is a browser's furniture: an app whose pages are conversations or

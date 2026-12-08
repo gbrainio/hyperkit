@@ -1,6 +1,6 @@
 ---
 name: hyperkit-self-hosted
-description: Use when a Hyperkit app has no fixed origin because each person runs their own server and types its address (a self-hosted tool on a LAN, a tailnet, or the internet). Covers asking for the address, changing it, plain http, HTTP authentication, and App Review.
+description: Use when a Hyperkit app has no fixed origin because each person runs their own server and types its address (a self-hosted tool on a LAN, a tailnet, or the internet). Covers asking for the address, changing it, plain http, HTTP authentication, a self-signed certificate known by its key, and App Review.
 ---
 
 # A server whose address the person types
@@ -73,6 +73,21 @@ Digest challenges from the origin. Answer from `URLCredentialStorage` when a
 credential is saved; otherwise show a native sign-in, save the credential, and
 answer with it. Return `.performDefaultHandling` to decline. Never send a
 credential to another host.
+
+## A server with a certificate of its own
+
+A self-hosted server on a LAN or a tailnet often has no certificate from an
+authority. Give it its own long-lived key and a self-signed certificate, and
+let the app know it by the key's pin (the SHA-256 of the certificate's
+SubjectPublicKeyInfo), handed over in a link or QR code the person opens on
+the device. Set `configuration.trustServer` to compare the leaf's pin with the
+one kept for the origin; return nil when none is kept so a real certificate
+still works. `SecKeyCopyExternalRepresentation` gives the bare EC point, not
+the SPKI: put the curve's DER header in front before hashing, and check the
+result against the server's own printed pin. A mismatch is a refusal, never a
+"continue anyway". Keep the pin where a page cannot change it, and check it in
+the app's own address probe too (a `URLSession` delegate), or the probe calls
+a pinned server unreachable.
 
 ## App Review
 

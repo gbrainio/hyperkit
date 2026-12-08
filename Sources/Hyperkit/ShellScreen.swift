@@ -178,11 +178,26 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// WebKit's default handling.
     public var authenticate: (@MainActor (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?))?
 
+    /// The app's answer to whether this screen's origin's certificate is
+    /// trusted (`ShellConfiguration.trustServer`). Nil is the system's.
+    public var trustServer: (@MainActor (SecTrust, URL) -> Bool?)?
+
     /// Asks `authenticate` only for HTTP Basic or Digest on this screen's
-    /// own origin (scheme, host and port); anything else, and everything
-    /// when no hook is set, is WebKit's default handling.
+    /// own origin (scheme, host and port), and `trustServer` only for the
+    /// server trust of that origin over https; anything else, and
+    /// everything when no hook is set, is WebKit's default handling.
     func answer(_ challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
+        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+            guard let trustServer, let origin, origin.scheme?.lowercased() == "https",
+                  space.protocol?.lowercased() == "https",
+                  space.host.lowercased() == origin.host?.lowercased(),
+                  space.port == (origin.port ?? 443),
+                  let trust = space.serverTrust,
+                  let trusted = trustServer(trust, origin)
+            else { return (.performDefaultHandling, nil) }
+            return trusted ? (.useCredential, URLCredential(trust: trust)) : (.cancelAuthenticationChallenge, nil)
+        }
         guard let authenticate, let origin,
               [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest].contains(space.authenticationMethod),
               let scheme = origin.scheme?.lowercased(), space.protocol?.lowercased() == scheme,
@@ -990,6 +1005,14 @@ extension ShellScreen: WKDownloadDelegate {
     public func downloadDidFinish(_ download: WKDownload) {
         guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         handOver(file)
+    }
+
+    /// A file from the origin is the origin's: its password and its
+    /// certificate are answered as a page's are.
+    public func download(
+        _ download: WKDownload, respondTo challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        await answer(challenge)
     }
 
     public func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {

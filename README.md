@@ -143,6 +143,19 @@ configuration.authenticate = { challenge in
 }
 ```
 
+A self-hosted server with a certificate of its own (self-signed, known by a
+pin of its key) is trusted by `configuration.trustServer`, asked only for the
+origin's certificate over https: true trusts it, false refuses the
+connection, nil leaves it to the system. Pages, fetches, WebSockets and
+downloads from the origin are all asked:
+
+```swift
+configuration.trustServer = { trust, origin in
+    guard let pin = keptPin(for: origin) else { return nil } // a CA's certificate
+    return pinOfLeafKey(trust) == pin
+}
+```
+
 `stop()` is the mirror of `start()`: the network monitor stops, every screen stops
 loading and lets go of its connection, and any sheet or popover closes. A stopped
 model is done. To point the app at another origin, stop the model and make a new
