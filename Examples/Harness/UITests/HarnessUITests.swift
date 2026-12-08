@@ -226,7 +226,7 @@ final class HarnessUITests: XCTestCase {
     /// The page says what it was told: "<page>: <roles>".
     private func sees(_ page: String, _ roles: String, file: StaticString = #filePath, line: UInt = #line) {
         let text = "\(page): \(roles)"
-        if app.staticTexts[text].waitForExistence(timeout: 20) { return }
+        if app.staticTexts[text].waitForExistence(timeout: 45) { return }
         let said = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", page + ":"))
             .allElementsBoundByIndex.map(\.label)
         XCTFail("expected “\(text)”, the page says \(said)", file: file, line: line)

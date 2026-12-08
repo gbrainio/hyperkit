@@ -1,3 +1,4 @@
 Harness.xcodeproj/
 Generated/
 build/
+build-*/
