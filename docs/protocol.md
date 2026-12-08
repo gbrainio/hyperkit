@@ -666,13 +666,13 @@ Nothing is measured on a page without `shell:probe`, and the page's frames are
 timed only while it scrolls: a frame loop that never stops keeps a phone drawing
 and warm. Probes are for whoever works on the pages: an app runs them only in a
 Debug build unless it sets `ShellConfiguration.probes = true`, so a TestFlight
-or App Store build sends nothing whatever the page says (a build of 0.15.0 or
+or App Store build sends nothing whatever the page says (a build of 0.16.0 or
 earlier ran them in any build). Serve the meta from development servers.
 
 Each frame is judged by the frame the display promised for it. A ProMotion
 screen runs at 120 Hz while something moves and drops to 60 or less when nothing
 does, so `expectedMs` is the median promised frame and a still page is not
-"late". A build of 0.15.0 or earlier judged every frame by the fastest rate and
+"late". A build of 0.16.0 or earlier judged every frame by the fastest rate and
 reported a still page on a 120 Hz screen as half its frames late. The app itself
 is held to 60 Hz unless its Info.plist sets `CADisableMinimumFrameDurationOnPhone`. A
 browser has no app and sends nothing; an app of 0.12.5 or earlier sends nothing.
