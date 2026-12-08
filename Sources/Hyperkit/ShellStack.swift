@@ -32,6 +32,17 @@ public struct ShellLane: Identifiable {
     /// its page has drawn. The root in view stays until then, so a new page
     /// never shows blank, half drawn, or jumping to where it scrolls to.
     public var arriving: ShellScreen?
+    /// The pages this lane's root showed before the one in view, most
+    /// recent last: a root that loads another page in place (a link that
+    /// stays in place, a sidebar row on a wide window, a flow's landing)
+    /// wears ‹, which goes back through these. WebKit's own history is
+    /// off, so this is the root's. A tab or a drawer's pick starts afresh.
+    public internal(set) var history: [URL] = []
+    /// The address the root last reported, which the next one is compared to.
+    var shown: URL?
+    /// The root is on its way back through `history`: what it reports next
+    /// is not a page to go back to.
+    var returning = false
 }
 
 /// The screen orchestrator (design doc §3–§5): LANES of screens (one per
@@ -58,7 +69,11 @@ public final class ShellStackModel: ObservableObject {
     private func laneIndex(_ id: UUID) -> Int? { lanes.firstIndex(where: { $0.id == id }) }
 
     @Published public var sheet: ShellScreen? {
-        didSet { if oldValue !== sheet, let old = oldValue { warmReturned(old) } }
+        didSet {
+            if oldValue !== sheet, let old = oldValue { warmReturned(old) }
+            if sheet == nil { landingDeadline?.cancel() }
+            scheduleDrawn()
+        }
     }
     @Published public var popover: ShellScreen? {
         didSet {
@@ -66,14 +81,18 @@ public final class ShellStackModel: ObservableObject {
                 popoverPending = nil
                 popoverTitle?.titlePopover = nil
                 popoverTitle = nil
+                popoverPresenter = nil
             }
             if oldValue !== popover, let old = oldValue { warmReturned(old) }
+            scheduleDrawn()
         }
     }
     /// The screen whose bar's title opened the popover: the popover stands
     /// under that title, a popover on a phone too, sized to its page. Nil
     /// for any other popover, which keeps today's form (a sheet on a phone).
-    @Published public internal(set) var popoverTitle: ShellScreen?
+    @Published public internal(set) var popoverTitle: ShellScreen? {
+        didSet { scheduleDrawn() }
+    }
 
     // MARK: - Warm screens
 
@@ -516,8 +535,54 @@ public final class ShellStackModel: ObservableObject {
         false
         #endif
     }() {
-        didSet { broadcastChromeInset() }
+        didSet {
+            broadcastChromeInset()
+            if oldValue != wideLayout { scheduleDrawn() }
+        }
     }
+
+    /// The stack's width, as the view measures it: the bar's budget is
+    /// read from it (`ShellChrome`). Zero, before it is measured, keeps
+    /// every item.
+    @Published public internal(set) var barWidth: CGFloat = 0
+
+    /// The view's measure of its width. Told again only when it moves by
+    /// a few points, so a window being resized redraws the bar's items in
+    /// steps, not every frame.
+    public func measured(width: CGFloat) {
+        guard abs(width - barWidth) >= 4 else { return }
+        barWidth = width
+        scheduleDrawn()
+    }
+
+    // MARK: - What was drawn
+
+    private var drawnScheduled = false
+
+    /// Tells each screen's page, once this turn is over, what the app draws
+    /// for it (`data-shell-drawn`). Asked after anything the chrome is read
+    /// from changes; the screen sends only what changed.
+    func scheduleDrawn() {
+        guard !drawnScheduled, !stopped else { return }
+        drawnScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.drawnScheduled = false
+            self.refreshDrawn()
+        }
+    }
+
+    /// Tells every screen in the stack what was drawn for it, now.
+    func refreshDrawn() {
+        guard !stopped else { return }
+        var screens = lanes.flatMap { [$0.root] + $0.path } + lanes.compactMap(\.drawer)
+        if let sheet { screens.append(sheet) }
+        if let popover { screens.append(popover) }
+        for screen in screens { screen.setDrawn(chrome(for: screen).roles) }
+    }
+
+    /// The tabs the bar keeps while a fresh lane's first page loads.
+    var fallbackTabsForChrome: [ShellTab] { fallbackTabs }
 
     /// Whether the page's own account item is redundant: a phone's bar has
     /// an Account tab; a wide window keeps the web's masthead, with you
@@ -703,9 +768,13 @@ public final class ShellStackModel: ObservableObject {
         case .push, .inline, .root:
             // The list stays until the page is ready to be seen: it slides
             // away onto a page already drawn.
+            // A pick from the list switches what the root is, as a tab
+            // does: the new root is the first of its own history.
             showRoot(url, in: i) { [weak self] in
                 guard let self, let i = self.laneIndex(laneID) else { return }
                 self.lanes[i].path.removeAll()
+                self.lanes[i].history = []
+                self.lanes[i].shown = self.lanes[i].root.address
                 self.closeDrawer()
             }
         default:
@@ -766,6 +835,8 @@ public final class ShellStackModel: ObservableObject {
         lanes[i].kept.append(lanes[i].root)
         while lanes[i].kept.count > Self.keptLimit { lanes[i].kept.removeFirst().stop() }
         lanes[i].root = next
+        if let url = next.address { noteRoot(url, in: i) }
+        scheduleDrawn()
         // What the stack derives from the root in view, said again for a
         // root that spoke while it was kept or on its way.
         if let state = next.state {
@@ -773,6 +844,65 @@ public final class ShellStackModel: ObservableObject {
             rememberThemeColors(state.themeColors)
         }
         broadcastChromeInset()
+    }
+
+    /// How many earlier pages a root keeps to go back to.
+    public static var historyLimit = 50
+
+    /// A lane's root shows `url`: the page it showed before is one to go
+    /// back to, unless this is that page again (the page's own way back,
+    /// or ‹ itself), the same page with another query (a filter, a sort),
+    /// or the root coming back through its history.
+    func noteRoot(_ url: URL, in i: Int) {
+        guard let shown = lanes[i].shown else {
+            lanes[i].shown = url
+            return
+        }
+        guard !Self.sameAddress(shown, url) else { return }
+        defer {
+            lanes[i].shown = url
+            scheduleDrawn()
+        }
+        if lanes[i].returning {
+            lanes[i].returning = false
+            return
+        }
+        if let last = lanes[i].history.last, Self.samePage(last, url) {
+            lanes[i].history.removeLast()
+            return
+        }
+        if Self.samePage(shown, url) { return }
+        lanes[i].history.append(shown)
+        if lanes[i].history.count > Self.historyLimit { lanes[i].history.removeFirst() }
+    }
+
+    /// Whether two URLs are one page: the same origin and path, whatever
+    /// the query.
+    static func samePage(_ a: URL, _ b: URL) -> Bool {
+        guard a.isSameOrigin(as: b) else { return false }
+        func path(_ u: URL) -> String { u.path.hasSuffix("/") && u.path.count > 1 ? String(u.path.dropLast()) : (u.path.isEmpty ? "/" : u.path) }
+        return path(a) == path(b)
+    }
+
+    /// ‹ on a root that loaded another page in place: the page it showed
+    /// before comes back, kept and connected if it still is, else loaded
+    /// off screen and shown once drawn.
+    public func goBack(onRootOf laneID: UUID) {
+        guard let i = laneIndex(laneID), let previous = lanes[i].history.popLast() else { return }
+        lanes[i].returning = true
+        showRoot(previous, in: i)
+        scheduleDrawn()
+    }
+
+    /// The way back from the screen in view, whatever it is: the screen to
+    /// the left, a popover, a sheet, a pushed screen, then a root's own
+    /// history. False when there is none.
+    @discardableResult
+    public func goBack() -> Bool {
+        if dismissTop() { return true }
+        guard !visible.history.isEmpty else { return false }
+        goBack(onRootOf: visibleLaneID)
+        return true
     }
 
     /// Whether a screen is a kept root that is not in view: it stays
@@ -1008,8 +1138,10 @@ public final class ShellStackModel: ObservableObject {
                   let i = laneIndex(visibleLaneID), lanes[i].boundTab == id
             else { return }
             lanes[i].path.removeAll()
+            lanes[i].history = []
             if lanes[i].root.state.flatMap({ URL(string: $0.url)?.path }) != url.path,
                lanes[i].root.requestedURL?.path != url.path {
+                lanes[i].returning = true
                 lanes[i].root.load(url)
             }
             return
@@ -1024,6 +1156,9 @@ public final class ShellStackModel: ObservableObject {
             if existing.id == visibleLaneID {
                 if let i = laneIndex(existing.id) {
                     lanes[i].path.removeAll()
+                    // Tapped again: the top of the section, with nothing
+                    // behind it, as a tab tapped again pops to its root.
+                    lanes[i].history = []
                     // The tab names a root and the lane sits on the list
                     // instead (a launch restored it): the tap opens the
                     // root, the list goes to its left.
@@ -1031,6 +1166,7 @@ public final class ShellStackModel: ObservableObject {
                        let url = URL(string: root, relativeTo: origin)?.absoluteURL,
                        url.isSameOrigin(as: origin), drawerURL(for: lanes[i]) == nil,
                        lanes[i].root.state.flatMap({ URL(string: $0.url)?.path }) != url.path {
+                        lanes[i].returning = true
                         lanes[i].root.load(url)
                     }
                 }
@@ -1083,6 +1219,7 @@ public final class ShellStackModel: ObservableObject {
         unfoldBar() // the fold belonged to the lane just left
         broadcastChromeInset()
         reconcileWarm()
+        scheduleDrawn()
     }
 
     /// Lane ↔ tab binding: when a lane ROOT's document declares tabs and its
@@ -1166,6 +1303,9 @@ public final class ShellStackModel: ObservableObject {
             carried.path.removeAll()
         }
         carried.boundTab = nil
+        // The old account's pages are not somewhere ‹ should go.
+        carried.history = []
+        carried.shown = reporter.state.flatMap { URL(string: $0.url) }
         for lane in lanes { (lane.path.last ?? lane.root).setSuspended(true) }
         parked[was] = lanes
         parkedMain[was] = mainLaneID
@@ -1293,7 +1433,20 @@ public final class ShellStackModel: ObservableObject {
             // (sheet/popover) stay live — that's the PubSub payoff.
             (visible.path.last ?? visible.root).setSuspended(true)
             if let i = laneIndex(visibleLaneID) { lanes[i].path.append(screen) }
+            scheduleDrawn()
         case .sheet:
+            // A popover is up (a sheet link in a switcher): it goes first,
+            // and the sheet rises once it has. Presented at once, the sheet
+            // was a sheet the model held and the window never showed.
+            if popover != nil {
+                popover = nil
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: Self.presentationGap)
+                    guard let self, !self.stopped, self.popover == nil else { return }
+                    self.present(url, as: .sheet, under: under)
+                }
+                return
+            }
             let screen: ShellScreen
             if let seen = takePeeked(url) {
                 screen = seen // the preview becomes the sheet
@@ -1335,8 +1488,16 @@ public final class ShellStackModel: ObservableObject {
         }
     }
 
-    /// Where a popover was opened from: where its flow lands.
-    private weak var popoverPresenter: ShellScreen?
+    /// Where a popover was opened from: where its flow lands, and, when
+    /// it is the sheet, what the popover stands over.
+    private(set) weak var popoverPresenter: ShellScreen?
+
+    /// Whether the popover was opened from the sheet's page, and so stands
+    /// over the sheet.
+    public var popoverOverSheet: Bool { popover != nil && sheet != nil && popoverPresenter === sheet }
+
+    /// How long one presentation takes to go before the next may rise.
+    static var presentationGap: Duration = .milliseconds(450)
     /// Whether one of the popover's pages has declared `popover`, which
     /// makes its flow one that lands (see the state handler).
     private var popoverDeclared = false
@@ -1348,6 +1509,24 @@ public final class ShellStackModel: ObservableObject {
     /// loads in place, so choosing another item never grows the stack.
     /// `holdingUp` keeps the sheet up, behind its wash, until the landing
     /// reports.
+    /// How long a sheet waits behind its wash for the screen beneath to
+    /// report its landing. A landing that never reports (its load failed,
+    /// its answer was not a page) closes the sheet anyway: before, the
+    /// sheet stayed up, blank.
+    public static var landingLimit: Duration = .seconds(10)
+    private var landingDeadline: Task<Void, Never>?
+
+    private func holdForLanding(_ presenter: ShellScreen) {
+        landingPresenter = presenter
+        landingDeadline?.cancel()
+        landingDeadline = Task { @MainActor [weak self, weak presenter] in
+            try? await Task.sleep(for: Self.landingLimit)
+            guard let self, !Task.isCancelled, let presenter, self.landingPresenter === presenter else { return }
+            self.landingPresenter = nil
+            self.sheet = nil
+        }
+    }
+
     private func land(_ url: URL, declared: String?, beneath presenter: ShellScreen, holdingUp: Bool) {
         // The landing was fetched by the presentation's web view, so the
         // cookies it set (the session, a closed target's gate pass) are in
@@ -1376,7 +1555,7 @@ public final class ShellStackModel: ObservableObject {
            let i = lanes.firstIndex(where: { $0.root === presenter || $0.path.contains(where: { $0 === presenter }) }) {
             let laneID = lanes[i].id
             let landing = makeScreen()
-            if holdingUp { landingPresenter = landing }
+            if holdingUp { holdForLanding(landing) }
             Task { @MainActor in
                 await settle()
                 landing.load(url)
@@ -1388,7 +1567,7 @@ public final class ShellStackModel: ObservableObject {
                 self.lanes[j].path.append(landing)
             }
         } else {
-            if holdingUp { landingPresenter = presenter }
+            if holdingUp { holdForLanding(presenter) }
             Task { @MainActor in
                 await settle()
                 presenter.load(url)
@@ -1441,6 +1620,7 @@ public final class ShellStackModel: ObservableObject {
         // pages pad by it again.
         broadcastChromeInset()
         reconcileWarm() // the page popped asked for its own
+        scheduleDrawn()
     }
 
     /// Whether this platform leaves a wide window's chrome to the page
@@ -1624,6 +1804,12 @@ public final class ShellStackModel: ObservableObject {
                 }
                 self.remember(state, of: s)
                 self.rememberThemeColors(state.themeColors)
+                // A root that shows another page in place keeps the one it
+                // showed before, to go back to.
+                if let i = self.lanes.firstIndex(where: { $0.root === s }), let url = URL(string: state.url) {
+                    self.noteRoot(url, in: i)
+                }
+                self.scheduleDrawn()
                 // A lane root left the section its lanes belonged to (‹ out
                 // of a workspace to the hub, from whichever tab): a document
                 // with no tabs. The other lanes are that section's tab
@@ -1803,6 +1989,10 @@ public struct ShellStack: View {
         }
         #endif
         .environment(\.shellContainerSize, container.size)
+        // The bar's budget is read from the stack's width.
+        .onGeometryChange(for: CGFloat.self) { _ in container.size.width } action: { width in
+            model.measured(width: width)
+        }
         .onGeometryChange(for: CGFloat.self) { _ in
             SheetFit.limit(container: container.size.height)
         } action: { limit in
@@ -1876,19 +2066,24 @@ public struct ShellStack: View {
             // A presentation is a tree of its own: the accent set on the
             // shell does not reach it.
             .tint(model.accentColor)
+            // A popover opened from the sheet's page stands over the sheet:
+            // from the stack beneath, which the sheet covers, it was never
+            // shown.
+            .popover(item: Binding(
+                get: { model.popoverTitle == nil && model.popoverOverSheet ? model.popover : nil },
+                set: { model.popover = $0 }
+            )) { screen in
+                PresentedPopover(screen: screen, model: model)
+            }
         }
         // A popover the bar's title opened stands under that title
-        // (ScreenChrome); this one is every other.
+        // (ScreenChrome); one opened from a sheet stands over the sheet
+        // (below); this one is every other.
         .popover(item: Binding(
-            get: { model.popoverTitle == nil ? model.popover : nil },
+            get: { model.popoverTitle == nil && !model.popoverOverSheet ? model.popover : nil },
             set: { model.popover = $0 }
         )) { screen in
-            NavigationStack {
-                ShellScreenView(screen: screen, fallbackColor: model.themeColor)
-                    .opacity(model.conceals(screen) ? 0 : 1)
-                    .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
-            }
-            .tint(model.accentColor)
+            PresentedPopover(screen: screen, model: model)
         }
         // SwiftUI honors ONE .sheet per view — a second silently shadows the
         // first (cost us the sign-in sheet in loop v4/v5, while the external
@@ -1935,7 +2130,9 @@ struct LaneView: View {
             NavigationStack(path: $lane.path) {
                 // Lazy lanes inherit the current theme while loading —
                 // never a foreign black flash.
-                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChrome || model.pageUnderBar, underBar: model.pageUnderBar)
+                // A root that wears ‹ for its history has the bar it stands
+                // in, so its page does not run to the top under it.
+                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: (model.pageChrome && lane.history.isEmpty) || model.pageUnderBar, underBar: model.pageUnderBar)
                     // A root swapped for a kept one is another web view.
                     .id(ObjectIdentifier(lane.root))
                     .modifier(ScreenChrome(screen: lane.root, model: model, pushed: false, active: lane.id == model.visibleLaneID))
@@ -2172,15 +2369,21 @@ struct ScreenChrome: ViewModifier {
     @ObservedObject var screen: ShellScreen
     let model: ShellStackModel
     let pushed: Bool
-    /// In a sheet or popover: the page's ‹ (its way back to the screen
-    /// beneath) is drawn as ✕, which dismisses, since a sheet wears ✕
-    /// only. A page that declares its own close keeps it.
+    /// In a sheet or popover: no way back (a sheet's flow loads its pages
+    /// in place), and a way out instead: ✕, or the page's own close where
+    /// the bar draws it.
     var presented: Bool = false
     /// Whether this screen's lane is the visible one: a hidden lane's
     /// chrome puts nothing in the bar (a Mac has one window toolbar for
     /// every lane).
     var active: Bool = true
     @Environment(\.shellConfiguration) private var type
+
+    /// What the bar draws: the one plan the page is told about too
+    /// (`data-shell-drawn`), so the two never disagree.
+    private var plan: ShellChrome {
+        model.chrome(for: screen, pushed: pushed, presented: presented, platform: .current)
+    }
 
     /// Whether the bar is a wide window's. A sheet is a narrow thing on any
     /// screen: on an iPad it is titled as a phone's is, by its own header,
@@ -2194,33 +2397,6 @@ struct ScreenChrome: ViewModifier {
     }
 
     private var header: ShellHeader? { screen.state?.header }
-
-    private var title: String {
-        // A wide window is titled by its page's document, as a Mac window
-        // is; the phone header names the place a phone is in.
-        if wideBar { return model.wideTitle(document: screen.state?.title, header: header?.title) }
-        if let name = header?.title, !name.isEmpty { return model.titleTransform(name) }
-        // A pushed screen is titled by its page.
-        return pushed ? model.titleTransform(screen.state?.title ?? "") : ""
-    }
-
-    /// On a Mac the toolbar is the window's top edge: the title bar is
-    /// hidden under it (the app, `.hiddenTitleBar`), so a page with no
-    /// header (sign-in) still needs it, or the window has nothing to drag
-    /// by. On a phone a root with no header is full screen.
-    private var alwaysBar: Bool {
-        #if os(macOS)
-        true
-        #else
-        false
-        #endif
-    }
-
-    private var barShown: Bool {
-        // A wide window whose chrome is the page's: a root has no bar.
-        if model.pageChrome, !pushed, !presented { return false }
-        return pushed || alwaysBar || header != nil
-    }
 
     /// The toolbar's type: a phone's headline and body; a Mac's 13pt, the
     /// size its own window titles and toolbar words come in.
@@ -2242,7 +2418,7 @@ struct ScreenChrome: ViewModifier {
 
     /// The page's large title is on screen and says what the bar would:
     /// the bar's title steps aside for its own words only.
-    private var headingShown: Bool {
+    private func headingShown(_ title: String) -> Bool {
         // The bar's title is HIDDEN until the page has spoken for its
         // heading, on every platform: shown on a guess, the old page's
         // title flashed in the bar on every sidebar click while the new
@@ -2272,16 +2448,6 @@ struct ScreenChrome: ViewModifier {
         return screen.sidebarEdge + 20
     }
 
-    /// Where a phone's sheet's ✕ stands: at the trailing edge alone, and
-    /// at the leading edge when the page puts its own action there
-    /// (`ShellHeader.closeLeads`): ✕ beside Share was one slip from the
-    /// other. A Mac sheet draws its own bar (`SheetBar`).
-    #if os(iOS)
-    private var closePlacement: ToolbarItemPlacement {
-        (header?.closeLeads ?? false) ? .topBarLeading : .primaryAction
-    }
-    #endif
-
     private var titleAlignment: HorizontalAlignment { titleLeads ? .leading : .center }
 
     @Environment(\.shellContainerSize) private var container
@@ -2298,8 +2464,8 @@ struct ScreenChrome: ViewModifier {
     /// The bar's title: a native menu when the page declares one, which
     /// is in memory and opens with no load; a button when the title is a
     /// link; else words. Either way a choice clicks the page's own link.
-    @ViewBuilder private var titleControl: some View {
-        titleButton
+    @ViewBuilder private func titleControl(_ title: String) -> some View {
+        titleButton(title)
             // The popover this title opened, under it: a popover on a
             // phone too, not a sheet.
             .popover(isPresented: Binding(
@@ -2312,30 +2478,34 @@ struct ScreenChrome: ViewModifier {
             }
     }
 
-    @ViewBuilder private var titleButton: some View {
+    @ViewBuilder private func titleButton(_ title: String) -> some View {
         if !menu.isEmpty {
             Menu {
                 TitleMenu(groups: menu, screen: screen)
             } label: {
-                titleLabel(chevron: true)
+                titleLabel(title, chevron: true)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("shell.title")
         } else if header?.titleHref != nil {
             Button {
                 screen.activateTitle()
             } label: {
                 // A title that opens a sheet or popover says so, as a
                 // menu's does; one that goes somewhere does not.
-                titleLabel(chevron: header?.titleOpens == true)
+                titleLabel(title, chevron: header?.titleOpens == true)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("shell.title")
         } else {
-            titleLabel(chevron: false)
+            titleLabel(title, chevron: false)
+                .accessibilityIdentifier("shell.title")
         }
     }
 
-    private func titleLabel(chevron: Bool) -> some View {
-        HStack(spacing: 7) {
+    private func titleLabel(_ title: String, chevron: Bool) -> some View {
+        let headingShown = headingShown(title)
+        return HStack(spacing: 7) {
             // The place's mark beside its name, as the page draws
             // it (a logo, an avatar, a lettered badge), floated up
             // with the title as the App Store floats an app's icon.
@@ -2384,11 +2554,12 @@ struct ScreenChrome: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
+        let plan = plan
+        return content
             // Nothing in the bar for a load or a dropped socket, ever: no
             // spinner and no
             // "Reconnecting…" in the title's place. The page's own reconnect pill is the one word on it.
-            .navigationTitle(title)
+            .navigationTitle(plan.title)
             // The divider under the bar, as a Mac window's title bar has it:
             // none at the page's top, drawn once content scrolls under
             // (the page reports its edge; the shell cannot see inside a
@@ -2408,9 +2579,9 @@ struct ScreenChrome: ViewModifier {
             // the line in the app's face, and the bar drew its own on top
             // of it (two "Not set up"s, one over the other, 2026-10-21).
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(barShown ? .visible : .hidden, for: .navigationBar)
+            .toolbar(plan.bar ? .visible : .hidden, for: .navigationBar)
             #else
-            .toolbar(barShown ? .visible : .hidden, for: .windowToolbar)
+            .toolbar(plan.bar ? .visible : .hidden, for: .windowToolbar)
             #endif
             #if os(macOS)
             // A Mac window has ONE toolbar, and every lane's NavigationStack
@@ -2424,32 +2595,85 @@ struct ScreenChrome: ViewModifier {
             #endif
             .toolbar {
                 if active {
-                    chromeItems
+                    chromeItems(plan)
                 }
             }
     }
 
-    @ToolbarContentBuilder private var chromeItems: some ToolbarContent {
+    /// The way back the shell draws itself: a Mac's for a pushed screen,
+    /// and a root's own history on every platform. ⌘[ is the same move.
+    private func backButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("Back", systemImage: ShellIconMap.symbol(for: "back"))
+        }
+        .help("Back")
+        .keyboardShortcut("[", modifiers: .command)
+        .accessibilityIdentifier("shell.back")
+    }
+
+    private func itemLabel(_ item: ShellHeaderItem) -> some View {
+        Group {
+            if item.id == "account", !pushed {
+                // The switcher, worded, where the Mac's masthead
+                // showed the email.
+                Text(item.label).font(itemFont)
+            } else if item.id == "action", let icon = item.icon {
+                // The page's action is its picture alone, as Notes
+                // and Mail draw theirs; its words are its
+                // accessible name and, on a Mac, its tooltip.
+                Image(systemName: ShellIconMap.symbol(for: icon))
+                    .accessibilityLabel(item.label)
+                    .help(item.label)
+            } else if let icon = item.icon {
+                Label(item.label, systemImage: ShellIconMap.symbol(for: icon))
+            } else {
+                Text(item.label).font(itemFont)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder private func chromeItems(_ plan: ShellChrome) -> some ToolbarContent {
+        leadingItems(plan)
+        middleItems(plan)
+        trailingItems(plan)
+    }
+
+    @ToolbarContentBuilder private func leadingItems(_ plan: ShellChrome) -> some ToolbarContent {
+                // The way back, at the far leading edge. A pushed screen's
+                // on iOS is the stack's own.
                 #if os(macOS)
-                // A pushed screen's ‹, in place of the stack's own (see
-                // `body`): it pops what the stack would have, and ⌘[ is the
-                // same move from the Navigate menu.
-                if pushed, !presented {
+                if plan.back == .pop {
+                    // In place of the stack's own (see `body`): it pops what
+                    // the stack would have.
                     ToolbarItem(placement: .navigation) {
-                        Button {
-                            _ = model.dismissTop()
-                        } label: {
-                            Label("Back", systemImage: ShellIconMap.symbol(for: "back"))
-                        }
-                        .help("Back")
+                        backButton { _ = model.dismissTop() }
                     }
                 }
                 #endif
+                if plan.back == .history {
+                    ToolbarItem(placement: .navigation) {
+                        backButton {
+                            if let lane = model.lanes.first(where: { $0.root === screen }) {
+                                model.goBack(onRootOf: lane.id)
+                            }
+                        }
+                    }
+                }
+                if case .page(let back) = plan.back {
+                    ToolbarItem(placement: .navigation) {
+                        Button {
+                            screen.activate(item: back.id)
+                        } label: {
+                            Label(back.label, systemImage: ShellIconMap.symbol(for: "back"))
+                        }
+                        .accessibilityIdentifier("shell.back")
+                    }
+                }
                 // The sidebar's show/hide at the far leading edge, where the
                 // HIG puts it: a tap clicks the page's own fold, which the
                 // page hides under this one. Declared
                 // before the title, which stands after it on a wide window.
-                if model.wideLayout, let fold = header?.sidebar {
+                if let fold = plan.sidebar {
                     ToolbarItem(placement: .navigation) {
                         Button {
                             screen.activate(item: fold.id)
@@ -2457,12 +2681,13 @@ struct ScreenChrome: ViewModifier {
                             Label(fold.label, systemImage: ShellIconMap.symbol(for: "sidebar"))
                         }
                         .help(fold.label)
+                        .accessibilityIdentifier("shell.sidebar")
                     }
                 }
                 // A root with a screen to its left wears the switcher's
-                // button where ‹ would stand: neither ‹ nor ⋯, drawn as the thing you switch among and named
+                // button: neither ‹ nor ⋯, drawn as the thing you switch among and named
                 // for the section.
-                if !pushed, !presented, model.hasDrawer(screen) {
+                if plan.drawer {
                     ToolbarItem(placement: .navigation) {
                         Button {
                             model.openDrawer(for: screen)
@@ -2474,16 +2699,12 @@ struct ScreenChrome: ViewModifier {
                                 .foregroundStyle(.tint)
                         }
                         .help(model.drawerLabel(screen))
-                    }
-                } else if !pushed, model.pageBackInBar, let back = header?.back {
-                    ToolbarItem(placement: .navigation) {
-                        Button {
-                            screen.activate(item: back.id)
-                        } label: {
-                            Label(back.label, systemImage: ShellIconMap.symbol(for: "back"))
-                        }
+                        .accessibilityIdentifier("shell.drawer")
                     }
                 }
+    }
+
+    @ToolbarContentBuilder private func middleItems(_ plan: ShellChrome) -> some ToolbarContent {
                 // The title drawn as an item of our own, on both platforms:
                 // it is the one way the title and its line come out in the
                 // app's face (ShellConfiguration.fontFamily), since the
@@ -2492,7 +2713,7 @@ struct ScreenChrome: ViewModifier {
                 // no items is not made, and then a window with its title
                 // bar hidden has nothing to drag by.
                 ToolbarItem(placement: titlePlacement) {
-                    titleControl.modifier(StartsAt(lead: titleLead))
+                    titleControl(plan.title).modifier(StartsAt(lead: titleLead))
                 }
                 // A Mac's toolbar wraps each item in a glass capsule; a title
                 // is not a button and wears none (2026-10-22).
@@ -2501,7 +2722,7 @@ struct ScreenChrome: ViewModifier {
                 // With nothing in the middle a Mac's bar stands the page's
                 // items right after the title: the middle is held, so they
                 // go to the trailing edge, where a window's actions are.
-                if wideBar, !presented, model.sectionTabs.count <= 1 {
+                if wideBar, !presented, !plan.sections {
                     ToolbarItem(placement: .principal) {
                         Color.clear.frame(width: 1, height: 1)
                     }
@@ -2512,12 +2733,7 @@ struct ScreenChrome: ViewModifier {
                 // web's masthead hides under this one, which carries what the
                 // masthead did, natively. Its middle is the section switch,
                 // Workspaces | Tools, the platform's own segmented control; the wordmark is not carried.
-                // Each section is its picture and its word, as the masthead
-                // draws them, in the platform's own
-                // segmented control, the lit one the section in view. A
-                // group of bordered toggles was tried first and was not
-                // glass.
-                if model.wideLayout, !presented, model.sectionTabs.count > 1 {
+                if model.wideLayout, plan.sections {
                     ToolbarItem(placement: .principal) {
                         #if os(macOS)
                         // AppKit's own segmented control: SwiftUI's draws a
@@ -2525,9 +2741,7 @@ struct ScreenChrome: ViewModifier {
                         // A click on the section already lit opens that
                         // section's own list (the workspaces, the Tools
                         // overview): what the web's masthead tab does, and
-                        // what a phone's re-tapped tab does. A segmented control's own convention
-                        // is a no-op there; this is the one way from inside
-                        // a workspace back to the list without the rail.
+                        // what a phone's re-tapped tab does.
                         SectionSwitch(tabs: model.sectionTabs, active: model.activeSection) { id in
                             model.activateTab(id, page: id == model.activeSection)
                         }
@@ -2548,11 +2762,13 @@ struct ScreenChrome: ViewModifier {
                         #endif
                     }
                 }
+    }
+
+    @ToolbarContentBuilder private func trailingItems(_ plan: ShellChrome) -> some ToolbarContent {
                 // You, at the trailing edge, on every screen of a wide
                 // window: the email, opening the switcher as the web's
                 // corner does.
-                if model.wideLayout, !presented, !model.accountDetail.isEmpty,
-                   let you = model.accountTab {
+                if plan.account, let you = model.accountTab {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             model.activateTab(you.id, page: true)
@@ -2565,31 +2781,45 @@ struct ScreenChrome: ViewModifier {
                                 .padding(.horizontal, 8)
                         }
                         .help("Accounts")
+                        .accessibilityIdentifier("shell.account")
                     }
                 }
                 // A presented screen always has a way out: ✕, and Escape,
-                // unless the page declares its own close. A Mac page has no
-                // phone header to take ✕ from, and a Mac sheet has no swipe,
-                // so the store's sheet could not be closed at all.
-                // A Mac sheet draws its own bar, with Done (`SheetBar`): its
-                // stack's bar holds no toolbar items, and a close there
-                // stood at the sheet's foot.
+                // or the page's own close where the bar draws it. A Mac
+                // sheet or popover draws its own bar, with Done
+                // (`SheetBar`): its stack's bar holds no toolbar items.
                 #if os(iOS)
-                if presented, header?.close == nil {
-                    ToolbarItem(placement: closePlacement) {
+                if plan.close == .app {
+                    ToolbarItem(placement: plan.closeLeads ? .topBarLeading : .primaryAction) {
                         Button {
                             _ = model.dismissTop()
                         } label: {
                             Label("Close", systemImage: ShellIconMap.symbol(for: "close"))
                         }
                         .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("shell.close")
+                    }
+                }
+                if case .page(let own) = plan.close {
+                    ToolbarItem(placement: plan.closeLeads ? .topBarLeading : .primaryAction) {
+                        Button {
+                            screen.activate(item: own.id)
+                        } label: {
+                            if let icon = own.icon {
+                                Label(own.label.isEmpty ? "Close" : own.label, systemImage: ShellIconMap.symbol(for: icon))
+                            } else {
+                                Text(own.label.isEmpty ? "Close" : own.label).font(itemFont)
+                            }
+                        }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("shell.close")
                     }
                 }
                 #endif
                 // The trailing column's show/hide (an inspector, a detail
                 // column), at the far trailing edge of a wide window: a tap
                 // clicks the page's own fold, as the sidebar's does.
-                if model.wideLayout, !presented, let fold = header?.inspector {
+                if let fold = plan.inspector {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             screen.activate(item: fold.id)
@@ -2597,40 +2827,25 @@ struct ScreenChrome: ViewModifier {
                             Label(fold.label, systemImage: ShellIconMap.symbol(for: "inspector"))
                         }
                         .help(fold.label)
+                        .accessibilityIdentifier("shell.inspector")
                     }
                 }
+                // The page's items the bar has room for (`ShellChrome`'s
+                // budget): a tap clicks the page's own control. One role the
+                // bar stands in for: `account`, when the bar has an Account
+                // tab. The `menu` role is a tap like any other: ⋯ opens the
+                // web's own menu page, with everything on it. A wide window
+                // draws only the items that ask for its toolbar
+                // (`data-shell-toolbar`): its masthead and rails are on the
+                // page, as in a browser.
                 ToolbarItemGroup(placement: .primaryAction) {
-                    // One role the bar stands in for: `account`, when the
-                    // bar has an Account tab (the app's way to the
-                    // switcher; the web keeps you top right). The `menu`
-                    // role is a tap like any other: ⋯ opens the web's own
-                    // menu page, with everything on it.
-                    // A wide window draws only the items that ask for its
-                    // toolbar (`data-shell-toolbar`): its masthead and rails
-                    // are on the page, as in a browser.
-                    ForEach((header?.trailing ?? []).filter { item in
-                        (model.wideLayout ? item.toolbar == true : item.wideOnly != true) && !(item.id == "account" && model.barPresent)
-                    }) { item in
+                    ForEach(plan.items) { item in
                         Button {
                             screen.activate(item: item.id)
                         } label: {
-                            if item.id == "account", !pushed {
-                                // The switcher, worded, where the Mac's masthead
-                                // showed the email.
-                                Text(item.label).font(itemFont)
-                            } else if item.id == "action", let icon = item.icon {
-                                // The page's action is its picture alone, as Notes
-                                // and Mail draw theirs; its words are its
-                                // accessible name and, on a Mac, its tooltip.
-                                Image(systemName: ShellIconMap.symbol(for: icon))
-                                    .accessibilityLabel(item.label)
-                                    .help(item.label)
-                            } else if let icon = item.icon {
-                                Label(item.label, systemImage: ShellIconMap.symbol(for: icon))
-                            } else {
-                                Text(item.label).font(itemFont)
-                            }
+                            itemLabel(item)
                         }
+                        .accessibilityIdentifier("shell.item." + item.id)
                     }
                 }
     }
@@ -2664,7 +2879,42 @@ struct TitlePopover: View {
             .opacity(concealed ? 0 : 1)
             .frame(width: size.width, height: size.height)
             .onChange(of: concealed, initial: true) { _, now in held = now ? (held ?? fresh) : nil }
+            // No bar of its own, so no close drawn: a tap outside closes
+            // it, and so does Escape (a keyboard on an iPad, a Mac).
+            .background {
+                Button("Close") { model.popover = nil }
+                    .keyboardShortcut(.cancelAction)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .presentationCompactAdaptation(.popover)
+    }
+}
+
+/// Any popover but the title's: on iOS a stack of its own with the
+/// screen's bar and ✕ (a phone draws it as a sheet); on a Mac the sheet's
+/// own bar, with Done, since a popover's stack there holds no toolbar
+/// items and it had no way out but a click outside.
+struct PresentedPopover: View {
+    @ObservedObject var screen: ShellScreen
+    @ObservedObject var model: ShellStackModel
+
+    var body: some View {
+        #if os(macOS)
+        ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+            .opacity(model.conceals(screen) ? 0 : 1)
+            .safeAreaInset(edge: .top, spacing: 0) { SheetBar(screen: screen, model: model) }
+            .frame(minWidth: 360, idealWidth: 400, minHeight: 280, idealHeight: 520)
+            .tint(model.accentColor)
+        #else
+        NavigationStack {
+            ShellScreenView(screen: screen, fallbackColor: model.themeColor)
+                .opacity(model.conceals(screen) ? 0 : 1)
+                .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
+        }
+        .tint(model.accentColor)
+        #endif
     }
 }
 
@@ -2791,8 +3041,9 @@ struct SheetBar: View {
     let model: ShellStackModel
     @Environment(\.shellConfiguration) private var type
 
-    private var header: ShellHeader? { screen.state?.header }
-    private var title: String { model.sheetTitle(document: screen.state?.title, header: header?.title) }
+    /// What the bar draws, as the page is told it (`data-shell-drawn`).
+    private var plan: ShellChrome { model.chrome(for: screen, pushed: true, presented: true, platform: .macOS) }
+    private var title: String { plan.title }
 
     /// The page's large heading is on screen and says what the bar would
     /// (the rule a phone's bar has): the title steps aside for it.
@@ -2802,8 +3053,9 @@ struct SheetBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(header?.sheetItems ?? []) { item in
+        let plan = plan
+        return HStack(spacing: 8) {
+            ForEach(plan.items) { item in
                 Button {
                     screen.activate(item: item.id)
                 } label: {
@@ -2816,6 +3068,7 @@ struct SheetBar: View {
                 }
                 .help(item.label)
                 .fixedSize()
+                .accessibilityIdentifier("shell.item." + item.id)
             }
             Text(title)
                 .font(type.font(size: 13, weight: .semibold, relativeTo: .headline))
@@ -2825,7 +3078,7 @@ struct SheetBar: View {
                 .opacity(headingShown ? 0 : 1)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if let close = header?.close {
+            if case .page(let close) = plan.close {
                 Button {
                     screen.activate(item: close.id)
                 } label: {
@@ -2833,12 +3086,14 @@ struct SheetBar: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 .fixedSize()
+                .accessibilityIdentifier("shell.close")
             } else {
                 Button("Done") {
                     _ = model.dismissTop()
                 }
                 .keyboardShortcut(.cancelAction)
                 .fixedSize()
+                .accessibilityIdentifier("shell.close")
             }
         }
         .buttonStyle(.glass)

@@ -2363,3 +2363,512 @@ final class SheetFitTests: XCTestCase {
         XCTAssertFalse(settle.ask(nil))
     }
 }
+
+// MARK: - The seam: what was drawn, a way out, the toolbar's budget
+
+/// A header as a bridge reports it, for the chrome's tests.
+private func headerDict(title: String? = "Inbox", items: [[String: Any]] = [], menu: Bool = false) -> [String: Any] {
+    ["title": title as Any, "items": items]
+}
+
+private func item(_ id: String, icon: String? = nil, toolbar: Bool = false, only: Bool = false, priority: Int? = nil, label: String? = nil) -> [String: Any] {
+    var d: [String: Any] = ["id": id, "label": label ?? id.capitalized]
+    if let icon { d["icon"] = icon }
+    if toolbar || only { d["toolbar"] = true }
+    if only { d["wideOnly"] = true }
+    if let priority { d["priority"] = priority }
+    return d
+}
+
+private let twoTabs: [[String: Any]] = [
+    ["id": "inbox", "label": "Inbox", "href": "https://x.test/inbox", "active": true],
+    ["id": "lists", "label": "Lists", "href": "https://x.test/lists", "active": false]
+]
+
+@MainActor
+private func report(_ screen: ShellScreen, url: String, header: [String: Any]? = nil, tabs: [[String: Any]] = [],
+                    values: [String: Any] = [:], menu: [[String: Any]] = [], folds: [[String: Any]] = []) {
+    screen.receive(["kind": "state", "url": url, "values": values, "tabs": tabs,
+                    "header": header ?? NSNull(), "menu": menu, "folds": folds])
+}
+
+/// Rule 2: the app tells the page what it drew. The bar is drawn from one
+/// plan (`ShellChrome`) and the page is told that plan's roles, so a page
+/// can hide a control of its own exactly when the app drew its counterpart.
+/// Each case is asked of an iPhone, an iPad's wide window and a Mac.
+@MainActor
+final class DrawnTests: XCTestCase {
+    private let origin = URL(string: "https://x.test")!
+
+    /// Phone, iPad wide, Mac: the three bars a screen can stand under.
+    private func each(_ model: ShellStackModel, _ body: (String, ShellChrome.Platform) -> Void) {
+        model.wideLayout = false; body("phone", .iOS)
+        model.wideLayout = true; body("iPad", .iOS)
+        model.wideLayout = true; body("Mac", .macOS)
+    }
+
+    private func rootWithHeader() -> ShellStackModel {
+        let model = ShellStackModel(origin: origin)
+        report(model.root, url: "https://x.test/inbox",
+               header: headerDict(items: [item("add", icon: "plus", toolbar: true), item("action", icon: "gear"),
+                                          item("find", icon: "magnifyingglass", only: true)]),
+               tabs: twoTabs)
+        return model
+    }
+
+    func testARootWithAHeaderAndTabs() {
+        let model = rootWithHeader()
+        each(model) { size, platform in
+            let roles = model.chrome(for: model.root, platform: platform).roles
+            switch size {
+            case "phone":
+                XCTAssertEqual(roles, ["bar", "title", "tabs", "add", "action"],
+                               "a phone draws every item but a window's only one, and the tab bar")
+            default:
+                XCTAssertEqual(roles, ["bar", "title", "tabs", "add", "find"],
+                               "\(size): only the items that ask for a wide window's toolbar, and the section switch")
+            }
+        }
+    }
+
+    func testARootWithNoHeaderDrawsNoBarOnAPhoneAndTheToolbarOnAMac() {
+        let model = ShellStackModel(origin: origin)
+        report(model.root, url: "https://x.test/welcome", values: ["title": "Welcome"])
+        each(model) { size, platform in
+            let roles = model.chrome(for: model.root, platform: platform).roles
+            switch size {
+            case "phone", "iPad": XCTAssertEqual(roles, [], "\(size): nothing of the app's over a headerless root")
+            default: XCTAssertEqual(roles, ["bar", "title"], "a Mac window always has its toolbar and title")
+            }
+        }
+    }
+
+    func testAPageChromeRootOnAnIPadIsToldNothingIsDrawn() {
+        var config = ShellConfiguration()
+        config.widePageChrome = true
+        let model = ShellStackModel(origin: origin, configuration: config)
+        report(model.root, url: "https://x.test/inbox", header: headerDict(items: [item("add", icon: "plus", toolbar: true)]), tabs: twoTabs)
+        model.wideLayout = true
+        XCTAssertEqual(model.chrome(for: model.root, platform: .iOS).roles, [], "the page is its own chrome there")
+        model.wideLayout = false
+        XCTAssertEqual(model.chrome(for: model.root, platform: .iOS).roles, ["bar", "title", "tabs", "add"])
+    }
+
+    func testAPushedScreenAlwaysHasItsBack() {
+        let model = rootWithHeader()
+        model.present(URL(string: "https://x.test/inbox/1")!, as: .push)
+        let pushed = model.visible.path.last!
+        report(pushed, url: "https://x.test/inbox/1", header: headerDict(title: "One", items: [item("action", icon: "gear", toolbar: true)]), tabs: twoTabs)
+        each(model) { size, platform in
+            let c = model.chrome(for: pushed, platform: platform)
+            XCTAssertEqual(c.back, .pop, size)
+            XCTAssertTrue(c.roles.starts(with: ["bar", "title", "back"]), "\(size): \(c.roles)")
+            XCTAssertTrue(c.roles.contains("action"), size)
+        }
+        // A pushed page with no header at all still has the bar and its ‹.
+        model.present(URL(string: "https://x.test/inbox/1/raw")!, as: .push)
+        let bare = model.visible.path.last!
+        report(bare, url: "https://x.test/inbox/1/raw", values: ["title": "Raw"])
+        each(model) { size, platform in
+            XCTAssertEqual(model.chrome(for: bare, platform: platform).roles, ["bar", "title", "back"], size)
+        }
+    }
+
+    func testASheetAlwaysHasItsCloseAndItsItemsAtEverySize() {
+        let model = rootWithHeader()
+        model.present(URL(string: "https://x.test/compose")!, as: .sheet)
+        let sheet = model.sheet!
+        report(sheet, url: "https://x.test/compose", header: headerDict(title: "New", items: [item("action", icon: "square.and.arrow.up")]),
+               values: ["present": "sheet"])
+        each(model) { size, platform in
+            let c = model.chrome(for: sheet, platform: platform)
+            XCTAssertEqual(c.close, .app, size)
+            XCTAssertEqual(c.roles, ["bar", "title", "close", "action"],
+                           "\(size): a sheet draws its page's items with no data-shell-toolbar, and never the sections")
+        }
+        model.wideLayout = false
+        XCTAssertTrue(model.chrome(for: sheet, platform: .iOS).closeLeads, "beside the page's action ✕ leads")
+    }
+
+    /// Dead end: a sheet's own close was filtered out of an iPad's bar
+    /// (no `data-shell-toolbar`) while the app's ✕ stood aside for it, and
+    /// the sheet had no way out.
+    func testAPagesOwnCloseStandsInOnlyWhereItIsDrawn() {
+        let model = rootWithHeader()
+        model.present(URL(string: "https://x.test/compose")!, as: .sheet)
+        let sheet = model.sheet!
+        report(sheet, url: "https://x.test/compose", header: headerDict(title: "New", items: [item("close", icon: "close", label: "Cancel")]),
+               values: ["present": "sheet"])
+        each(model) { size, platform in
+            let c = model.chrome(for: sheet, platform: platform)
+            XCTAssertEqual(c.close, .page(ShellHeaderItem(id: "close", label: "Cancel", icon: "close")), size)
+            XCTAssertEqual(c.roles, ["bar", "title", "close"], size)
+        }
+        // A close that is a window's only item is not drawn in a sheet: the app's stays.
+        report(sheet, url: "https://x.test/compose", header: headerDict(title: "New", items: [item("close", icon: "close", only: true)]),
+               values: ["present": "sheet"])
+        each(model) { size, platform in
+            XCTAssertEqual(model.chrome(for: sheet, platform: platform).close, .app, size)
+        }
+    }
+
+    func testAPopoverHasAWayOutAndOneUnderTheTitleHasNoBar() {
+        let model = rootWithHeader()
+        model.present(URL(string: "https://x.test/pick")!, as: .popover)
+        let pop = model.popover!
+        report(pop, url: "https://x.test/pick", header: headerDict(title: "Pick"), values: ["present": "popover"])
+        each(model) { size, platform in
+            XCTAssertEqual(model.chrome(for: pop, platform: platform).roles, ["bar", "title", "close"], size)
+        }
+        model.popoverTitle = model.root
+        XCTAssertEqual(model.chrome(for: pop).roles, [], "a popover under the title has no bar; a tap outside and Escape close it")
+    }
+
+    func testATitleMenuTheFoldsAndYouAreReported() {
+        let model = ShellStackModel(origin: origin)
+        var tabs = twoTabs
+        tabs.append(["id": "me", "label": "Me", "href": "https://x.test/me", "active": false, "account": "true", "detail": "ada@x.test"])
+        tabs[2]["account"] = true
+        report(model.root, url: "https://x.test/inbox", header: headerDict(), tabs: tabs,
+               menu: [["label": NSNull(), "items": [["label": "A", "href": "/a", "current": true]]]],
+               folds: [["id": "sidebar", "label": "Sidebar", "icon": "sidebar"], ["id": "inspector", "label": "Details", "icon": "inspector"]])
+        model.wideLayout = true
+        XCTAssertEqual(model.chrome(for: model.root, platform: .macOS).roles,
+                       ["bar", "title", "title-menu", "sidebar", "inspector", "tabs", "account"])
+        model.wideLayout = false
+        XCTAssertEqual(model.chrome(for: model.root, platform: .iOS).roles, ["bar", "title", "title-menu", "tabs"],
+                       "a phone draws no folds and no you: its tab bar has the account tab")
+    }
+
+    /// A page with no header still has its folds: they were read only from
+    /// inside a header.
+    func testTheFoldsAreReadFromAnywhere() async throws {
+        let state = try await bridgeState(#"<aside data-shell-sidebar><button data-shell-item="sidebar" aria-label="Rail">≡</button></aside>"#)
+        XCTAssertNil(state?.header)
+        XCTAssertEqual(state?.sidebarFold?.label, "Rail")
+        let model = ShellStackModel(origin: origin)
+        model.root.state = state
+        model.wideLayout = true
+        XCTAssertEqual(model.chrome(for: model.root, platform: .macOS).roles, ["bar", "title", "sidebar"])
+    }
+
+    func testTheScreenToTheLeftAndAStoppedStackAreToldNothing() {
+        let model = rootWithHeader()
+        let drawer = ShellScreen(origin: origin)
+        XCTAssertEqual(model.chrome(for: drawer).roles, [], "a screen outside the stack")
+    }
+
+    /// Every place a screen stands maps to the arguments its view draws it with.
+    func testThePlaceOfAScreenIsWhereItsViewDrawsIt() {
+        let model = rootWithHeader()
+        XCTAssertEqual(model.place(of: model.root), .root)
+        model.present(URL(string: "https://x.test/inbox/1")!, as: .push)
+        XCTAssertEqual(model.place(of: model.visible.path.last!), .pushed)
+        model.present(URL(string: "https://x.test/compose")!, as: .sheet)
+        XCTAssertEqual(model.place(of: model.sheet!), .sheet)
+    }
+
+    /// The page itself is told: the attribute on `<html>` is the plan's
+    /// roles, it follows a change of size, and a new document is told again.
+    func testThePageIsToldWhatWasDrawnAndFollowsAChange() async throws {
+        let model = ShellStackModel(origin: origin)
+        model.wideLayout = false
+        let screen = model.root
+        screen.webView.loadHTMLString("""
+            <!doctype html><html><head><title>Inbox</title></head><body>
+            <header data-shell-chrome="header" data-shell-title="Inbox">
+              <a href="/new" data-shell-item="add" data-shell-icon="plus" data-shell-toolbar>New</a>
+              <a href="/s" data-shell-item="action" data-shell-icon="gear">Settings</a>
+            </header></body></html>
+            """, baseURL: URL(string: "https://x.test/inbox")!)
+        func attribute() async -> String? {
+            try? await screen.webView.evaluateJavaScript("document.documentElement.getAttribute('data-shell-drawn')") as? String
+        }
+        var told: String?
+        for _ in 0..<200 {
+            told = await attribute()
+            if told != nil { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #if os(macOS)
+        // The test host is a Mac: the platform's own plan.
+        XCTAssertEqual(told, model.chrome(for: screen).roles.joined(separator: " "))
+        XCTAssertEqual(told, "bar title add action")
+        model.wideLayout = true
+        var wide: String?
+        for _ in 0..<100 {
+            wide = await attribute()
+            if wide == "bar title add" { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(wide, "bar title add", "a wide window draws only the toolbar's item; the page is told again")
+        #endif
+        XCTAssertEqual(screen.drawn, model.chrome(for: screen).roles)
+    }
+
+    func testRolesAreTokens() {
+        var c = ShellChrome()
+        c.bar = true
+        c.items = [ShellHeaderItem(id: "two words", label: ""), ShellHeaderItem(id: "add", label: ""), ShellHeaderItem(id: "add", label: "")]
+        XCTAssertEqual(c.roles, ["bar", "add"], "a word with a space is not a token; each role once")
+    }
+
+    func testAStateFromAnOlderBridgeHasNoFoldsAndNoPriority() throws {
+        let json = #"{"url":"https://x.test/a","header":{"title":"A","items":[{"id":"add","label":"New"}]}}"#
+        let state = try JSONDecoder().decode(ShellState.self, from: Data(json.utf8))
+        XCTAssertEqual(state.folds, [])
+        XCTAssertNil(state.header?.items.first?.priority)
+        let odd = #"{"url":"https://x.test/a","header":{"title":"A","items":[{"id":"add","label":"New","priority":"high"}]}}"#
+        XCTAssertNil(try JSONDecoder().decode(ShellState.self, from: Data(odd.utf8)).header?.items.first?.priority,
+                     "a value that is not an integer says nothing")
+    }
+}
+
+/// Rule 1: every screen has a way out the app draws.
+@MainActor
+final class WayOutTests: XCTestCase {
+    private let origin = URL(string: "https://x.test")!
+
+    override func setUp() async throws {
+        ShellStackModel.arrivalLimit = .milliseconds(100)
+        ShellStackModel.presentationGap = .milliseconds(50)
+    }
+
+    override func tearDown() async throws {
+        ShellStackModel.arrivalLimit = .milliseconds(900)
+        ShellStackModel.presentationGap = .milliseconds(450)
+        ShellStackModel.landingLimit = .seconds(10)
+    }
+
+    /// Dead end: a root that loaded another page in place (a sidebar row on
+    /// a wide window, a link that stays in place) had no way back on a wide
+    /// window, and WebKit's own history is off.
+    func testARootThatLoadsAnotherPageInPlaceWearsBackAtEverySize() async throws {
+        let model = ShellStackModel(origin: origin)
+        report(model.root, url: "https://x.test/inbox", header: headerDict(), tabs: twoTabs)
+        for platform in [ShellChrome.Platform.iOS, .macOS] {
+            for wide in [false, true] {
+                model.wideLayout = wide
+                XCTAssertEqual(model.chrome(for: model.root, platform: platform).back, .none, "the first page of a root has nowhere to go back to")
+            }
+        }
+        report(model.root, url: "https://x.test/inbox/archive", header: headerDict(title: "Archive"), tabs: twoTabs)
+        XCTAssertEqual(model.visible.history.map(\.path), ["/inbox"])
+        for platform in [ShellChrome.Platform.iOS, .macOS] {
+            for wide in [false, true] {
+                model.wideLayout = wide
+                let c = model.chrome(for: model.root, platform: platform)
+                XCTAssertEqual(c.back, .history, "\(platform) wide=\(wide)")
+                XCTAssertTrue(c.roles.contains("back"))
+            }
+        }
+        // ‹ brings the page before back, and the root has nothing behind it.
+        model.goBack(onRootOf: model.visibleLaneID)
+        let back = await eventually { model.root.requestedURL?.path == "/inbox" }
+        XCTAssertTrue(back)
+        report(model.root, url: "https://x.test/inbox", header: headerDict(), tabs: twoTabs)
+        XCTAssertEqual(model.visible.history, [], "going back is not a page to go back to")
+        XCTAssertEqual(model.chrome(for: model.root).back, .none)
+    }
+
+    func testARootWithNoHeaderGetsABarForItsBack() {
+        let model = ShellStackModel(origin: origin)
+        model.wideLayout = false
+        report(model.root, url: "https://x.test/welcome")
+        report(model.root, url: "https://x.test/terms")
+        let c = model.chrome(for: model.root, platform: .iOS)
+        XCTAssertTrue(c.bar)
+        XCTAssertEqual(c.roles, ["bar", "back"])
+    }
+
+    func testThePagesOwnWayBackAndAnotherQueryDoNotGrowTheHistory() {
+        let model = ShellStackModel(origin: origin)
+        report(model.root, url: "https://x.test/a")
+        report(model.root, url: "https://x.test/b")
+        report(model.root, url: "https://x.test/a")
+        XCTAssertEqual(model.visible.history, [], "the page's own link back to /a is a way back, not a step forward")
+        report(model.root, url: "https://x.test/a?sort=new")
+        XCTAssertEqual(model.visible.history, [], "the same page with another query is the same page")
+        report(model.root, url: "https://x.test/c")
+        XCTAssertEqual(model.visible.history.map(\.absoluteString), ["https://x.test/a?sort=new"])
+    }
+
+    func testATabTappedAgainStartsItsRootAfresh() {
+        let model = ShellStackModel(origin: origin)
+        report(model.root, url: "https://x.test/inbox", header: headerDict(), tabs: twoTabs)
+        report(model.root, url: "https://x.test/inbox/archive", header: headerDict(), tabs: twoTabs)
+        XCTAssertFalse(model.visible.history.isEmpty)
+        model.activateTab("inbox")
+        XCTAssertEqual(model.visible.history, [])
+    }
+
+    /// A phone root's own declared ‹ is still the server's word there.
+    func testAPhoneRootsDeclaredBackStillStands() {
+        let model = ShellStackModel(origin: origin)
+        model.wideLayout = false
+        report(model.root, url: "https://x.test/a", header: headerDict(items: [item("back", label: "Up")]))
+        XCTAssertEqual(model.chrome(for: model.root, platform: .iOS).back, .page(ShellHeaderItem(id: "back", label: "Up")))
+    }
+
+    /// A sheet link followed from a popover (a switcher's New) closed
+    /// nothing and showed nothing: the sheet rises once the popover is gone.
+    func testASheetAskedForWhileAPopoverIsUpRisesOnceItHasGone() async {
+        let model = ShellStackModel(origin: origin)
+        model.present(URL(string: "https://x.test/pick")!, as: .popover)
+        XCTAssertNotNil(model.popover)
+        model.present(URL(string: "https://x.test/new")!, as: .sheet)
+        XCTAssertNil(model.popover, "the popover goes first")
+        let risen = await eventually { model.sheet?.requestedURL?.path == "/new" }
+        XCTAssertTrue(risen)
+    }
+
+    func testAPopoverFromASheetStandsOverTheSheet() {
+        let model = ShellStackModel(origin: origin)
+        model.present(URL(string: "https://x.test/new")!, as: .sheet)
+        model.present(URL(string: "https://x.test/pick")!, as: .popover)
+        XCTAssertTrue(model.popoverOverSheet, "from the stack beneath it was never shown")
+        XCTAssertEqual(model.chrome(for: model.popover!).close, .app)
+        model.popover = nil
+        XCTAssertFalse(model.popoverOverSheet)
+    }
+
+    /// A click with Command held on a link that says how it opens, in an
+    /// app that opens no windows, opens as the link says (it loaded in place).
+    func testAModifiedClickWithNoWindowsOpensAsTheLinkSays() {
+        let model = ShellStackModel(origin: origin)
+        model.root.receive(["kind": "navigate", "href": "https://x.test/new", "present": "sheet", "newWindow": true])
+        XCTAssertEqual(model.sheet?.requestedURL?.path, "/new")
+        model.sheet = nil
+        var opened: [URL] = []
+        model.configuration.openWindow = { opened.append($0) }
+        model.root.receive(["kind": "navigate", "href": "https://x.test/new", "present": "sheet", "newWindow": true])
+        XCTAssertEqual(opened.map(\.path), ["/new"])
+        XCTAssertNil(model.sheet, "with windows, a window")
+    }
+
+    /// Dead end: a sheet's landing that never reported kept the sheet up,
+    /// blank, behind its wash.
+    func testALandingThatNeverReportsClosesTheSheet() async {
+        ShellStackModel.landingLimit = .milliseconds(200)
+        let model = ShellStackModel(origin: origin)
+        model.configuration.settleCookies = {}
+        model.present(URL(string: "https://x.test/new")!, as: .sheet)
+        let sheet = model.sheet!
+        report(sheet, url: "https://x.test/new", values: ["present": "sheet"])
+        report(sheet, url: "https://x.test/done")
+        XCTAssertTrue(model.sheetConcealed)
+        let closed = await eventually(.seconds(3)) { model.sheet == nil }
+        XCTAssertTrue(closed)
+    }
+
+    /// Dead end: an outdated build with nowhere to update from showed a
+    /// card with no button. It opens the page in the browser.
+    func testAnOutdatedScreenWithNowhereToUpdateOpensTheBrowser() {
+        let model = ShellStackModel(origin: origin)
+        var opened: [URL] = []
+        model.configuration.openExternally = { opened.append($0) }
+        model.configuration.externalLinks = .systemBrowser
+        model.root.load(URL(string: "https://x.test/inbox")!)
+        model.root.openInBrowser()
+        XCTAssertEqual(opened.map(\.path), ["/inbox"])
+    }
+
+    /// Every screen a walk reaches, at every size, has a way out the app
+    /// drew, except a root, whose way around is its sections.
+    func testEveryScreenOfAWalkHasAWayOut() {
+        let model = ShellStackModel(origin: origin)
+        report(model.root, url: "https://x.test/inbox", header: headerDict(), tabs: twoTabs)
+        report(model.root, url: "https://x.test/inbox/all")
+        model.present(URL(string: "https://x.test/inbox/all/1")!, as: .push)
+        model.present(URL(string: "https://x.test/inbox/all/1/2")!, as: .push)
+        report(model.visible.path.last!, url: "https://x.test/inbox/all/1/2")
+        model.present(URL(string: "https://x.test/new")!, as: .sheet)
+        report(model.sheet!, url: "https://x.test/new", header: headerDict(items: [item("close", only: true)]), values: ["present": "sheet"])
+        let screens = [model.root] + model.visible.path + [model.sheet!]
+        for platform in [ShellChrome.Platform.iOS, .macOS] {
+            for wide in [false, true] {
+                model.wideLayout = wide
+                for screen in screens {
+                    XCTAssertTrue(model.chrome(for: screen, platform: platform).hasWayOut,
+                                  "\(platform) wide=\(wide) \(screen.address?.path ?? "?")")
+                }
+            }
+        }
+    }
+}
+
+/// Rule 4: the toolbar has a budget. Items it has no room for are dropped,
+/// lowest priority first, never buried in an overflow menu; the way back,
+/// the close and the folds always stand.
+@MainActor
+final class ToolbarBudgetTests: XCTestCase {
+    private let origin = URL(string: "https://x.test")!
+
+    func testHigherStaysAndEqualsKeepThePagesOrder() {
+        let items = (1...5).map { ShellHeaderItem(id: "i\($0)", label: "", icon: "circle") }
+        var ranked = items
+        ranked[4].priority = 10
+        let fitted = ShellToolbarBudget.fit(ranked, room: 100) { _ in 44 }
+        XCTAssertEqual(fitted.kept.map(\.id), ["i1", "i5"], "the declared one, then the first in the page's order")
+        XCTAssertEqual(fitted.dropped.map(\.id), ["i2", "i3", "i4"])
+        XCTAssertEqual(ShellToolbarBudget.fit(items, room: .infinity) { _ in 44 }.kept.count, 5)
+    }
+
+    private func crowded(_ model: ShellStackModel) {
+        let items = [item("a", icon: "circle", toolbar: true), item("b", icon: "circle", toolbar: true), item("c", icon: "circle", toolbar: true),
+                     item("d", icon: "circle", toolbar: true), item("e", icon: "circle", toolbar: true),
+                     item("keep", icon: "star", toolbar: true, priority: 5)]
+        report(model.root, url: "https://x.test/inbox", header: headerDict(title: "Inbox", items: items),
+               folds: [["id": "sidebar", "label": "Sidebar", "icon": "sidebar"]])
+    }
+
+    func testAPhonesBarKeepsWhatFitsAndTheDeclaredFirst() {
+        let model = ShellStackModel(origin: origin)
+        model.wideLayout = false
+        model.measured(width: 390)
+        crowded(model)
+        let c = model.chrome(for: model.root, platform: .iOS)
+        XCTAssertLessThanOrEqual(c.items.count, 3, "\(c.items.map(\.id))")
+        XCTAssertTrue(c.items.contains { $0.id == "keep" }, "the declared priority stays")
+        XCTAssertFalse(c.roles.contains("e"), "a dropped item is not reported drawn, so the page keeps its own")
+        XCTAssertEqual(c.items.count + c.dropped.count, 6)
+    }
+
+    func testAMacWindowDropsAsItNarrowsAndKeepsEverythingWhenWide() {
+        let model = ShellStackModel(origin: origin)
+        model.wideLayout = true
+        crowded(model)
+        model.measured(width: 1600)
+        XCTAssertEqual(model.chrome(for: model.root, platform: .macOS).items.count, 6)
+        model.measured(width: 400)
+        let narrow = model.chrome(for: model.root, platform: .macOS)
+        XCTAssertLessThan(narrow.items.count, 6)
+        XCTAssertTrue(narrow.items.contains { $0.id == "keep" })
+        XCTAssertNotNil(narrow.sidebar, "the fold is never in the budget")
+    }
+
+    func testTheWayOutIsNeverInTheBudget() {
+        let model = ShellStackModel(origin: origin)
+        model.wideLayout = false
+        model.measured(width: 200)
+        model.present(URL(string: "https://x.test/new")!, as: .sheet)
+        let sheet = model.sheet!
+        report(sheet, url: "https://x.test/new", header: headerDict(title: "A very long title for a narrow sheet",
+                                                                    items: [item("close", icon: "close"), item("share", icon: "square.and.arrow.up")]),
+               values: ["present": "sheet"])
+        let c = model.chrome(for: sheet, platform: .iOS)
+        XCTAssertEqual(c.close, .page(ShellHeaderItem(id: "close", label: "Close", icon: "close")))
+        XCTAssertTrue(c.roles.contains("close"))
+    }
+
+    func testTheBridgeReadsAnIntegerPriorityAndNothingElse() async throws {
+        let state = try await bridgeState("""
+            <header data-shell-chrome="header" data-shell-title="A">
+              <a href="/1" data-shell-item="one" data-shell-priority="3">1</a>
+              <a href="/2" data-shell-item="two" data-shell-priority="high">2</a>
+              <a href="/3" data-shell-item="three" data-shell-priority="-1">3</a>
+            </header>
+            """)
+        XCTAssertEqual(state?.header?.items.map(\.priority), [3, nil, -1])
+    }
+}

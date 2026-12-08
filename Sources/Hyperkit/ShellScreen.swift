@@ -595,6 +595,37 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         webView.evaluateJavaScript(js)
     }
 
+    /// What the app drew for this screen, as the page was last told it
+    /// (`data-shell-drawn` on `<html>`): the roles of `ShellChrome`. Nil
+    /// until the stack has said.
+    public private(set) var drawn: [String]?
+    /// Whether the document in view has been told `drawn`: a new document
+    /// starts without the attribute and is told on its first report.
+    private var drawnTold = false
+
+    /// Tells the page what the app drew for it, as `data-shell-drawn` on
+    /// `<html>`: the roles, space-separated, so a page hides a control of
+    /// its own only when its native counterpart is on screen
+    /// (`[data-shell-drawn~="add"] .web-add { display: none }`). Sent when
+    /// the set changes, and again to each new document once it reports.
+    func setDrawn(_ roles: [String]) {
+        if roles == drawn, drawnTold { return }
+        drawn = roles
+        // A document that has not reported may still be the last one.
+        guard state != nil else { return }
+        drawnTold = true
+        webView.evaluateJavaScript(
+            "document.documentElement.setAttribute(\"data-shell-drawn\", \(jsString(roles.joined(separator: " "))));"
+        )
+    }
+
+    /// The outdated card's way out when the app has nowhere to update from:
+    /// the page in the system's browser, which the server still serves.
+    func openInBrowser() {
+        guard let url = requestedURL ?? origin else { return }
+        onEvent?(self, .navigate(url, .external, nil))
+    }
+
     /// One bridge message, as the script sink hands it over (internal so
     /// the contract tests can feed one).
     func receive(_ body: Any) {
@@ -610,6 +641,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
                 URL(string: $0, relativeTo: origin)?.absoluteURL
             }
             navigatedFromTitle = (dict["anchor"] as? String) == "title"
+            // Asked for in a new window (a modifier held): the app's window,
+            // when it opens one for this URL; else the link as declared.
+            if dict["newWindow"] as? Bool == true, let url, openWindow?(url) == true { return }
             onEvent?(self, .navigate(url, present, under))
             return
         }
@@ -680,12 +714,15 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
               let data = try? JSONSerialization.data(withJSONObject: dict),
               let state = try? JSONDecoder().decode(ShellState.self, from: data)
         else { return }
-        let previousURL = self.state?.url
         documentPending = false
         navigating = false
         self.state = state
         updateProbe(state)
         onEvent?(self, .state(state))
+        // A new document is told what was drawn as soon as it speaks,
+        // whether or not the set changed (the stack says it again above
+        // when it did).
+        if !drawnTold, let drawn { setDrawn(drawn) }
         // Ack per state delivery, not via SwiftUI onChange — two successive
         // documents can produce EQUAL states (assume-redirect back to the same
         // URL), and onChange won't fire on equality. `acked` resets in
@@ -772,6 +809,7 @@ extension ShellScreen: WKNavigationDelegate {
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         restoring = false
         acked = false
+        drawnTold = false
         committedSinceLoad = true
         loadWatchdog?.cancel()
         // A committed document answers "why is this screen blank": ours →

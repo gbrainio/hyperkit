@@ -33,10 +33,20 @@ public struct ShellState: Codable, Equatable {
     public var warm: [ShellWarmLink]
     /// The page's `<meta name="theme-color">` tags, each with its media.
     public var themeColors: [ShellThemeColor]
+    /// The sidebar's fold, wherever the page put it.
+    public var sidebarFold: ShellHeaderItem? { header?.sidebar ?? folds.first(where: { $0.id == "sidebar" }) }
+    /// The trailing column's fold, wherever the page put it.
+    public var inspectorFold: ShellHeaderItem? { header?.inspector ?? folds.first(where: { $0.id == "inspector" }) }
+
     /// The page's content height (its body's, with its margins), in CSS
     /// pixels: a popover under the title and a sheet that fits are sized
     /// to it.
     public var height: Double?
+    /// The page's folds (`data-shell-item="sidebar"` and `"inspector"`),
+    /// read from anywhere in the page, header or not: a wide window draws
+    /// them at its toolbar's edges. A header carries them among its items
+    /// too, as it always has.
+    public var folds: [ShellHeaderItem]
 
     /// From the "title" query: `meta[name="shell:title"]`, else `<title>`.
     public var title: String? { values["title"] ?? nil }
@@ -63,6 +73,7 @@ public struct ShellState: Codable, Equatable {
         self.tabsHidden = tabsHidden
         self.warm = warm
         self.themeColors = []
+        self.folds = []
         self.url = url
         self.values = values
         self.tabs = tabs
@@ -72,7 +83,7 @@ public struct ShellState: Codable, Equatable {
 
     // Keys a snapshot may lack (an older bridge, a test fixture) decode to
     // nothing rather than failing (design doc §9).
-    enum CodingKeys: String, CodingKey { case url, values, tabs, tabsHidden, header, menu, warm, height, themeColors }
+    enum CodingKeys: String, CodingKey { case url, values, tabs, tabsHidden, header, menu, warm, height, themeColors, folds }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -84,6 +95,7 @@ public struct ShellState: Codable, Equatable {
         menu = (try? c.decodeIfPresent([ShellMenuGroup].self, forKey: .menu)) ?? []
         height = try? c.decodeIfPresent(Double.self, forKey: .height)
         themeColors = (try? c.decodeIfPresent([ShellThemeColor].self, forKey: .themeColors)) ?? []
+        folds = (try? c.decodeIfPresent([ShellHeaderItem].self, forKey: .folds)) ?? []
         // An entry with a presentation this build does not know is dropped.
         warm = ((try? c.decodeIfPresent([ShellWarmLink].self, forKey: .warm)) ?? []).filter {
             $0.presentation == .popover || $0.presentation == .sheet
@@ -160,14 +172,35 @@ public struct ShellHeaderItem: Codable, Equatable, Identifiable {
     /// The item stands in a wide window's toolbar and nowhere else
     /// (`data-shell-toolbar="only"`): a phone's bar leaves it out.
     public var wideOnly: Bool?
+    /// How much the item matters when the bar has no room for all of them
+    /// (`data-shell-priority`, an integer; higher stays). Nil is 0. The
+    /// bar drops the lowest rather than let the system bury items in an
+    /// overflow menu (`ShellChrome`, the toolbar's budget).
+    public var priority: Int?
 
-    public init(id: String, label: String, icon: String? = nil, href: String? = nil, toolbar: Bool? = nil, wideOnly: Bool? = nil) {
+    public init(id: String, label: String, icon: String? = nil, href: String? = nil, toolbar: Bool? = nil, wideOnly: Bool? = nil, priority: Int? = nil) {
         self.id = id
         self.label = label
         self.icon = icon
         self.href = href
         self.toolbar = toolbar
         self.wideOnly = wideOnly
+        self.priority = priority
+    }
+
+    enum CodingKeys: String, CodingKey { case id, label, icon, href, toolbar, wideOnly, priority }
+
+    // An item's optional keys may be missing or the wrong shape (an older
+    // bridge, a page's odd value): each decodes to nothing on its own.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
+        icon = try? c.decodeIfPresent(String.self, forKey: .icon)
+        href = try? c.decodeIfPresent(String.self, forKey: .href)
+        toolbar = try? c.decodeIfPresent(Bool.self, forKey: .toolbar)
+        wideOnly = try? c.decodeIfPresent(Bool.self, forKey: .wideOnly)
+        priority = try? c.decodeIfPresent(Int.self, forKey: .priority)
     }
 }
 

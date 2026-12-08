@@ -43,6 +43,18 @@ struct OfflineView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .padding(.top, 8)
+                } else {
+                    // Nowhere to update from: the same page in the
+                    // system's browser, which the server still serves, so
+                    // the card is never a full stop.
+                    Button(action: { screen.openInBrowser() }) {
+                        Text("Open in Browser")
+                            .font(type.font(.body, weight: .semibold))
+                            .padding(.horizontal, 28)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 8)
                 }
             } else {
                 Button(action: { screen.retry() }) {

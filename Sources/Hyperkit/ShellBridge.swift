@@ -149,6 +149,26 @@ public enum ShellBridge {
         return null;
       }
 
+      // How much an item matters when the bar has no room for all
+      // (data-shell-priority, an integer; higher stays). Anything that is
+      // not an integer says nothing.
+      function priorityOf(a) {
+        var raw = a.getAttribute("data-shell-priority");
+        if (raw == null || !/^\\s*-?\\d+\\s*$/.test(raw)) { return null; }
+        return parseInt(raw, 10);
+      }
+
+      // The page's folds, the sidebar's and the trailing column's, from
+      // anywhere in the page: a page with no header still has them.
+      function readFolds() {
+        var out = [];
+        [["sidebar", "Sidebar"], ["inspector", "Inspector"]].forEach(function(role) {
+          var el = document.querySelector('[data-shell-item="' + role[0] + '"]');
+          if (el) { out.push({ id: role[0], label: el.getAttribute("aria-label") || el.getAttribute("data-shell-label") || role[1], icon: role[0], href: null }); }
+        });
+        return out;
+      }
+
       function readHeader() {
         var h = document.querySelector('[data-shell-chrome="header"]');
         if (!h) { return null; }
@@ -166,7 +186,8 @@ public enum ShellBridge {
               icon: a.getAttribute("data-shell-icon"),
               href: a.getAttribute("href"),
               toolbar: a.hasAttribute("data-shell-toolbar") ? true : null,
-              wideOnly: a.getAttribute("data-shell-toolbar") === "only" ? true : null
+              wideOnly: a.getAttribute("data-shell-toolbar") === "only" ? true : null,
+              priority: priorityOf(a)
             };
           }
         );
@@ -380,6 +401,7 @@ public enum ShellBridge {
           menu: readMenu(),
           warm: readWarm(),
           themeColors: readThemeColors(),
+          folds: readFolds(),
           height: (reportedHeight = pageHeight()),
           nav: nav || null
         });
@@ -510,7 +532,14 @@ public enum ShellBridge {
       window.addEventListener("click", function(e) {
         var a = e.target && e.target.closest && e.target.closest("a[href]");
         if (!a) { return; }
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { return; }
+        if (e.button !== 0) { return; }
+        // A click with a modifier held (Command, a browser's "new
+        // window") on a link that says how it opens: the app opens a
+        // window when it opens windows, and otherwise honours the link as
+        // a plain click would. Left to WebKit, it loaded the link in
+        // place, whatever it declared: a sheet's page on a root with no
+        // way back. A link that says nothing is WebKit's, as before.
+        var modified = e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
         var present = a.getAttribute("data-shell") || (deeper(a) ? "push" : null);
         if (present === "push" && inPlaceOnWide(a)) { present = null; }
         if (["push", "sheet", "popover", "dismiss", "external"].indexOf(present) === -1) { return; }
@@ -524,7 +553,8 @@ public enum ShellBridge {
           href: a.href || null,
           present: present,
           under: a.getAttribute("data-shell-under") || null,
-          anchor: fromTitle ? "title" : null
+          anchor: fromTitle ? "title" : null,
+          newWindow: modified ? true : null
         });
       }, true);
 
