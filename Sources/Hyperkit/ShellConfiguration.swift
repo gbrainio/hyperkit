@@ -133,6 +133,11 @@ public struct ShellConfiguration {
     /// ahead of the build: the one thing a server reads to know a request
     /// comes from the app and not a browser. An app names its own
     /// (`MyAppShell`), and its server looks for that.
+    /// Whether a page may turn on a screen's performance probe with
+    /// `<meta name="shell:probe" content="/path">` (protocol: "How a screen
+    /// performs"). On by default: a page that says nothing runs nothing.
+    public var probes: Bool = true
+
     public var userAgentProduct: String = "Hyperkit"
 
     /// The user agent's suffix: the product token and the build.
@@ -270,6 +275,10 @@ public struct ShellQuery: Codable, Equatable {
         "present": ShellQuery([
             .init("[data-shell-present]", attribute: "data-shell-present"),
             .init(#"meta[name="shell:present"]"#, attribute: "content"),
+        ]),
+        // Where the screen's performance reports go (`ShellProbe`).
+        "probe": ShellQuery([
+            .init(#"meta[name="shell:probe"]"#, attribute: "content"),
         ]),
     ]
 }

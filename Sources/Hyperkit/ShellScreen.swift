@@ -224,16 +224,22 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// This app's build, compared against the line a server draws
     /// (`X-Shell-Minimum-Build`). Zero says nothing and is never outdated.
     public let build: Int
+    /// Whether the app lets pages turn on a performance probe.
+    let probesAllowed: Bool
+    /// The probe running while the page asks for one (`ShellProbe`).
+    private(set) var probe: ShellProbe?
 
     public init(
         userAgentSuffix: String = "Hyperkit/0",
         build: Int = 0,
         queries: [String: ShellQuery] = ShellQuery.defaults,
         origin: URL? = nil,
-        widePageChrome: Bool = false
+        widePageChrome: Bool = false,
+        probes: Bool = true
     ) {
         self.origin = origin
         self.build = build
+        self.probesAllowed = probes
         let config = WKWebViewConfiguration()
         // Cookie/session sharing comes from the shared default data store;
         // WKProcessPool has been an inert deprecation since iOS 15.
@@ -258,6 +264,13 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         ))
+        if probes {
+            controller.addUserScript(WKUserScript(
+                source: ShellProbe.script,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: true
+            ))
+        }
         config.userContentController = controller
 
         webView = WKWebView(frame: .zero, configuration: config)
@@ -671,6 +684,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         documentPending = false
         navigating = false
         self.state = state
+        updateProbe(state)
         onEvent?(self, .state(state))
         // Ack per state delivery, not via SwiftUI onChange — two successive
         // documents can produce EQUAL states (assume-redirect back to the same
@@ -685,6 +699,18 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // is the link's word (or the server's, on the response); the
         // page's word only keeps a sheet already up. Redirect chains into sign-in say sheet on
         // the response, which is what presents them.
+    }
+
+    /// A page that names a path for reports gets a probe; one that stops
+    /// naming it (or a document without it) stops it.
+    func updateProbe(_ state: ShellState) {
+        let wanted = probesAllowed && !(state.probe ?? "").isEmpty
+        if wanted, probe == nil {
+            probe = ShellProbe(webView: webView)
+        } else if !wanted, let running = probe {
+            running.stop()
+            probe = nil
+        }
     }
 
     private func jsString(_ s: String) -> String {

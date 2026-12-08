@@ -295,6 +295,7 @@ the page keeps its own sidebar. The full rules are in
 - `hyperkit-mac-windows`: several windows, one model each.
 - `hyperkit-verify`: the check in a simulator and a browser before calling it done.
 - `hyperkit-debug`: finding whether a fault is the page's or the frame's.
+- `hyperkit-perf`: a screen that drags: the probe's reports, its heat map, and what fixes each kind of cost.
 - `hyperkit-ship`: TestFlight builds with Xcode Cloud.
 
 Copy or link the folders into your agent's skills folder (for Claude Code,
