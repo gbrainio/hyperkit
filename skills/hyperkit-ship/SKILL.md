@@ -27,6 +27,10 @@ An agent cannot do these; ask the person who holds the developer account:
 - Set `ITSAppUsesNonExemptEncryption` to `NO` in each target's Info.plist if
   the app only uses the system's https. Without it every build waits for an
   export-compliance answer.
+- Carry `NSCameraUsageDescription` and `NSMicrophoneUsageDescription` in the
+  iOS Info.plist if any page has a file input: WebKit's menu offers the
+  camera, and without them iOS ends the app the moment it is chosen. A crash
+  report with `__TCC_CRASHING_DUE_TO_PRIVACY_VIOLATION__` names the missing key.
 - A sandboxed Mac target needs the outgoing network entitlement
   (`com.apple.security.network.client`), or every page fails to load.
 - Build numbers: let them be Xcode Cloud's run number (`CI_BUILD_NUMBER`),
