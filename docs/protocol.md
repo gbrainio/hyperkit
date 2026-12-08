@@ -635,6 +635,13 @@ markup: LiveView fires all four events and keeps its socket at
 `window.liveSocket` in a generated app. Use `push_event(socket, "shell-action",
 %{name: "..."})` for a native action. See the [guide](../README.md).
 
+The [Elixir package](../elixir/README.md) in this repository does the server's
+few parts that are code: `Hyperkit.Shell.app?/2` and `build/2` read section 2's
+user agent from a request or a LiveView socket (list `:user_agent` in the
+endpoint's `connect_info`), `Hyperkit.Probe.Plug` takes and keeps the reports of
+"How a screen performs", and `Hyperkit.Images` serves pictures at the size they
+are shown. None of it is needed to speak the protocol.
+
 ### Rails
 
 Not yet run. Full page loads need only the markup. With Turbo Drive, add an
