@@ -71,3 +71,18 @@ is built.
 - No tap tool on the simulator: a test page can click its own link after a
   delay (`a.click()` goes through the app as a finger's tap does), started
   from a query string the app's launch URL carries.
+- A page's `focus()` does not raise the keyboard (no user gesture, and the
+  simulator has a hardware keyboard attached). For anything with the
+  keyboard up, give the throwaway host app a UI test target and tap the
+  field and the link there. Record with `simctl io <device> recordVideo` and
+  tile the frames with ffmpeg: a screenshot takes over a second and misses
+  what happens while a sheet rises.
+- A new web view in the simulator takes seconds to report, so a page reports
+  long after its sheet has arrived; on a phone it reports while the sheet is
+  still rising. To catch that timing, warm the page and have it make its
+  declaration on its first resize.
+- A sheet's safe area takes in the keyboard and the sheet's own slide, and
+  a page in it shrinks by the keyboard: size nothing from them. A sheet
+  given a new height while it rises, while the keyboard moves or while it
+  closes was stood the whole screen tall by UIKit; change it only once it
+  is still (`SheetFit.Settle`).

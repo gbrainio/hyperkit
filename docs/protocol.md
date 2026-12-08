@@ -188,10 +188,18 @@ the app drops a `shell:sheet` meta there as it drops `shell:present`).
 | anything else, or nothing | the full sheet, as before |
 
 The sheet is sized from what its page reports: until the page has reported it
-is the full sheet, and it settles to the page's height once it has. A warm
+is the full sheet, and it settles to the page's height once it has, in one
+move. It changes height only while it stands still: not while it is still
+rising, not while the keyboard comes or goes (a link tapped from a field
+that has the keyboard up), not while it closes. A page that reports in the
+middle of any of those gets its height when the movement is over. A warm
 page (`data-shell-warm`) has reported before the tap, so its sheet opens at
 its height at once (from the second sheet the app shows: the first is where
-the app measures the sheet's bar).
+the app measures the sheet's bar). A build of 0.15.0 to 0.17.0 resized the
+sheet as soon as the page reported, even mid-rise over a leaving keyboard,
+where the sheet could stand the whole screen tall with its page at the top;
+a page opened from a field with the keyboard up is safest without `fit`
+there.
 The page decides its height from its content alone: a body sized by the
 window (`min-height: 100vh`, `height: 100%`) is as tall as the sheet it is in,
 and fits nothing. Each page of a flow speaks for itself: going on in the sheet
