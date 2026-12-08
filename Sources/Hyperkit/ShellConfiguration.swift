@@ -135,8 +135,16 @@ public struct ShellConfiguration {
     /// (`MyAppShell`), and its server looks for that.
     /// Whether a page may turn on a screen's performance probe with
     /// `<meta name="shell:probe" content="/path">` (protocol: "How a screen
-    /// performs"). On by default: a page that says nothing runs nothing.
-    public var probes: Bool = true
+    /// performs"). On in a Debug build, off in a release one (TestFlight,
+    /// the App Store): a probe is for whoever is working on the pages.
+    /// Set it to turn one on in a release build too.
+    public var probes: Bool = {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }()
 
     public var userAgentProduct: String = "Hyperkit"
 

@@ -28,18 +28,30 @@ public struct FrameStats: Codable, Equatable, Sendable {
     /// The stats of a run of frame intervals (seconds), on a display whose
     /// frame is `expected` seconds. Nil with no frames.
     public static func from(intervals: [Double], expected: Double) -> FrameStats? {
-        guard !intervals.isEmpty, expected > 0 else { return nil }
-        let total = intervals.reduce(0, +)
-        let sorted = intervals.sorted()
+        from(intervals: intervals, expecteds: Array(repeating: expected, count: intervals.count))
+    }
+
+    /// The same, each frame judged by the frame the display promised for it
+    /// (`expecteds[i]`). A ProMotion screen runs at 120 Hz only while
+    /// something moves and drops to 60 or less when nothing does; judged
+    /// against its fastest frame, every frame of a still page was "late".
+    /// `expectedMs` is the median promised frame.
+    public static func from(intervals: [Double], expecteds: [Double]) -> FrameStats? {
+        let pairs = zip(intervals, expecteds).filter { $0.1 > 0 }
+        guard !pairs.isEmpty else { return nil }
+        let gaps = pairs.map(\.0)
+        let total = gaps.reduce(0, +)
+        let sorted = gaps.sorted()
+        let promised = pairs.map(\.1).sorted()
         let p95 = sorted[min(sorted.count - 1, Int((Double(sorted.count) * 0.95).rounded(.down)))]
-        let late = intervals.reduce(0) { $0 + max(0, $1 - expected) }
+        let late = pairs.reduce(0) { $0 + max(0, $1.0 - $1.1) }
         return FrameStats(
-            frames: intervals.count,
-            fps: total > 0 ? Double(intervals.count) / total : 0,
-            expectedMs: expected * 1000,
+            frames: gaps.count,
+            fps: total > 0 ? Double(gaps.count) / total : 0,
+            expectedMs: promised[promised.count / 2] * 1000,
             p95Ms: p95 * 1000,
             maxMs: (sorted.last ?? 0) * 1000,
-            hitches: intervals.filter { $0 >= expected * 2 }.count,
+            hitches: pairs.filter { $0.0 >= $0.1 * 2 }.count,
             hitchMsPerSecond: total > 0 ? late * 1000 / total : 0
         )
     }
@@ -78,7 +90,11 @@ final class ShellProbe: NSObject {
     private var intervals: [Double] = []
     private var scrollIntervals: [Double] = []
     private var lastTimestamp: CFTimeInterval = 0
-    private var expected: Double = 1.0 / 60
+    /// The frame the display promised at the last callback (its rate then),
+    /// and what each gap was promised.
+    private var promised: Double = 1.0 / 60
+    private var expecteds: [Double] = []
+    private var scrollExpecteds: [Double] = []
     private var memoryWarnings = 0
     private var observer: NSObjectProtocol?
     private var link: CADisplayLink?
@@ -137,16 +153,23 @@ final class ShellProbe: NSObject {
         let now = link.timestamp
         defer { lastTimestamp = now }
         guard onShow else { lastTimestamp = 0; return }
-        if link.duration > 0 { expected = link.duration }
+        // What this gap was promised: the frame at the rate the display ran
+        // at when the last frame went (`targetTimestamp - timestamp`), not
+        // its fastest. Then this frame's promise, for the next gap.
+        let wasPromised = promised
+        let next = link.targetTimestamp - link.timestamp
+        promised = next > 0 ? next : (link.duration > 0 ? link.duration : promised)
         guard lastTimestamp > 0 else { return }
         let gap = now - lastTimestamp
         // A gap over a second is the app pausing (a sheet over it, the
         // screen locked), not a frame.
         guard gap < 1 else { return }
         intervals.append(gap)
+        expecteds.append(wasPromised)
         #if os(iOS)
         if let scroll = webView?.scrollView, scroll.isDragging || scroll.isDecelerating {
             scrollIntervals.append(gap)
+            scrollExpecteds.append(wasPromised)
         }
         #endif
     }
@@ -155,11 +178,13 @@ final class ShellProbe: NSObject {
         guard onShow, let webView else {
             intervals.removeAll()
             scrollIntervals.removeAll()
+            expecteds.removeAll()
+            scrollExpecteds.removeAll()
             return
         }
         let report = NativeProbeReport(
-            frames: FrameStats.from(intervals: intervals, expected: expected),
-            scrolling: FrameStats.from(intervals: scrollIntervals, expected: expected),
+            frames: FrameStats.from(intervals: intervals, expecteds: expecteds),
+            scrolling: FrameStats.from(intervals: scrollIntervals, expecteds: scrollExpecteds),
             thermal: Self.thermal(ProcessInfo.processInfo.thermalState),
             memoryWarnings: memoryWarnings,
             platform: {
@@ -172,6 +197,8 @@ final class ShellProbe: NSObject {
         )
         intervals.removeAll()
         scrollIntervals.removeAll()
+        expecteds.removeAll()
+        scrollExpecteds.removeAll()
         memoryWarnings = 0
         guard let data = try? JSONEncoder().encode(report),
               let json = String(data: data, encoding: .utf8) else { return }

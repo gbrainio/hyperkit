@@ -1480,6 +1480,20 @@ final class ProbeTests: XCTestCase {
         XCTAssertNil(FrameStats.from(intervals: [], expected: expected))
     }
 
+    func testAProMotionScreenAtRestIsJudgedByTheRateItRanAt() throws {
+        // A 120 Hz screen drops to 60 Hz when nothing moves: 16.7 ms frames
+        // the display promised are on time, not late.
+        let still = Array(repeating: 1.0 / 60, count: 60)
+        let atRest = try XCTUnwrap(FrameStats.from(intervals: still, expecteds: still))
+        XCTAssertEqual(atRest.hitches, 0)
+        XCTAssertEqual(atRest.hitchMsPerSecond, 0, accuracy: 0.001)
+        XCTAssertEqual(atRest.expectedMs, 1000.0 / 60, accuracy: 0.01)
+        // While it moves at 120 Hz, a frame of 25 ms is a hitch.
+        let moving = Array(repeating: 1.0 / 120, count: 59) + [0.025]
+        let stats = try XCTUnwrap(FrameStats.from(intervals: moving, expecteds: Array(repeating: 1.0 / 120, count: 60)))
+        XCTAssertEqual(stats.hitches, 1)
+    }
+
     func testAProbeRunsOnlyWhileThePageNamesAPathAndTheAppAllowsIt() {
         let screen = ShellScreen(origin: URL(string: "https://x.test")!)
         screen.receive(["kind": "state", "url": "https://x.test/a", "values": ["probe": "/perf"], "tabs": [], "header": NSNull()])

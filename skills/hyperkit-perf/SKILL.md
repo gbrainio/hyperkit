@@ -10,6 +10,10 @@ the protocol, "How a screen performs": read it for the report's keys.
 
 ## Turn it on
 
+Probes run only in a Debug build of the app (or one that sets
+`ShellConfiguration.probes = true`), so run the app from Xcode, or set it for
+a test build. Serve the metas from a development server only.
+
 1. Give the server a route that takes a POSTed JSON report and keeps the last
    few per page (a file, a table, memory). No CSRF token comes with it.
 2. Put `<meta name="shell:probe" content="/that/route">` on the pages in
