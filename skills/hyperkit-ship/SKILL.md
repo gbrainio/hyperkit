@@ -27,6 +27,9 @@ An agent cannot do these; ask the person who holds the developer account:
 - Set `ITSAppUsesNonExemptEncryption` to `NO` in each target's Info.plist if
   the app only uses the system's https. Without it every build waits for an
   export-compliance answer.
+- Set `CADisableMinimumFrameDurationOnPhone` to `true` in the iOS Info.plist.
+  Without it iOS holds the app to 60 Hz on a ProMotion iPhone, where Apple's
+  own apps scroll and present sheets at 120 Hz; the difference is felt.
 - Carry `NSCameraUsageDescription` and `NSMicrophoneUsageDescription` in the
   iOS Info.plist if any page has a file input: WebKit's menu offers the
   camera, and without them iOS ends the app the moment it is chosen. A crash
