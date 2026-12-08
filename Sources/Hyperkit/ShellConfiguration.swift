@@ -148,6 +148,7 @@ public struct ShellConfiguration {
 
     public var userAgentProduct: String = "Hyperkit"
 
+
     /// The user agent's suffix: the product token and the build.
     public var userAgentSuffix: String { "\(userAgentProduct)/\(build)" }
 

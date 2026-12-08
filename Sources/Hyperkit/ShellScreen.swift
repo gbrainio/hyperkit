@@ -228,6 +228,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     let probesAllowed: Bool
     /// The probe running while the page asks for one (`ShellProbe`).
     private(set) var probe: ShellProbe?
+    /// Speech to text for the page, in an app that can use the microphone
+    /// (`ShellDictation.supported`, protocol: "Dictation").
+    private(set) var dictation: ShellDictation?
 
     public init(
         userAgentSuffix: String = "Hyperkit/0",
@@ -235,7 +238,8 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         queries: [String: ShellQuery] = ShellQuery.defaults,
         origin: URL? = nil,
         widePageChrome: Bool = false,
-        probes: Bool = true
+        probes: Bool = true,
+        dictation: Bool? = nil
     ) {
         self.origin = origin
         self.build = build
@@ -264,6 +268,16 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         ))
+        let dictation = dictation ?? ShellDictation.supported
+        if dictation {
+            // At the document's start: a page's own scripts find
+            // `window.shellDictation` already there, and can offer it at once.
+            controller.addUserScript(WKUserScript(
+                source: ShellDictation.script,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+        }
         if probes {
             controller.addUserScript(WKUserScript(
                 source: ShellProbe.script,
@@ -298,6 +312,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // account's pages. The native pop of a pushed
         // screen is untouched.
         webView.allowsBackForwardNavigationGestures = false
+        if dictation { self.dictation = ShellDictation(webView: webView) }
         // A link held down previews where it goes, in a screen of the
         // stack's own (`UISink`, `peek`). WebKit's own preview is never
         // shown: it renders in a web view that shares this configuration,
@@ -589,16 +604,29 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// LiveSocket; the document stays warm. Resume reconnects → LiveView
     /// rejoins → fresh render, so staleness is structurally impossible.
     public func setSuspended(_ suspended: Bool) {
+        // A covered screen, or an app put away, stops hearing: what was
+        // said so far is the page's to keep.
+        if suspended { endDictation() }
         let js = suspended
             ? "window.liveSocket && window.liveSocket.disconnect()"
             : "window.liveSocket && window.liveSocket.connect()"
         webView.evaluateJavaScript(js)
     }
 
+    /// Stops a dictation this screen's page started, keeping what it heard.
+    public func endDictation() {
+        guard let dictation else { return }
+        Task { await dictation.stop(reason: "hidden") }
+    }
+
     /// One bridge message, as the script sink hands it over (internal so
     /// the contract tests can feed one).
     func receive(_ body: Any) {
         guard let dict = body as? [String: Any] else { return }
+        if dict["kind"] as? String == "dictation" {
+            dictation?.handle(dict)
+            return
+        }
         if dict["kind"] as? String == "navigate",
            let raw = dict["present"] as? String {
             // Unknown presentations degrade to inline = drop (design doc §9).
@@ -770,6 +798,8 @@ extension ShellScreen: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // A new document: the page that asked to be heard is gone.
+        dictation?.cancel(reason: "navigated")
         restoring = false
         acked = false
         committedSinceLoad = true

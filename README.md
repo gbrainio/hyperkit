@@ -284,6 +284,17 @@ toggle. Today a wide window shows the popover under the title, like a phone, and
 the page keeps its own sidebar. The full rules are in
 [docs/protocol.md](docs/protocol.md), under "Keeping a destination ready".
 
+## Dictation
+
+In an app whose Info.plist has `NSMicrophoneUsageDescription`, a page can turn
+speech into text with the device's own speech models: `window.shellDictation.start()`, and the words
+arrive as `shell:dictation` window events while the person talks, with how loud
+they are for a microphone that moves. A browser has no `window.shellDictation`,
+so a page offers it only where it is. A Mac app also needs the audio-input
+entitlement. The
+events and what each says are in [docs/protocol.md](docs/protocol.md), under
+"Dictation".
+
 ## Phoenix helpers
 
 [`elixir/`](elixir/README.md) is a small Elixir package for the server's side:

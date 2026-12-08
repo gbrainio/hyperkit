@@ -750,6 +750,7 @@ public final class ShellStackModel: ObservableObject {
     }
 
     private func setRoot(_ next: ShellScreen, in i: Int) {
+        lanes[i].root.endDictation() // kept, not on show: it stops hearing
         lanes[i].kept.append(lanes[i].root)
         while lanes[i].kept.count > Self.keptLimit { lanes[i].kept.removeFirst().stop() }
         lanes[i].root = next

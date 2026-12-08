@@ -1507,6 +1507,50 @@ final class ProbeTests: XCTestCase {
         XCTAssertNil(off.probe, "an app that turns probes off gets none")
     }
 
+    func testAPageFindsDictationOnlyWhereTheAppCanUseTheMicrophone() async throws {
+        let page = "<!doctype html><html><head></head><body><p>hi</p></body></html>"
+        let off = ShellScreen(origin: URL(string: "https://x.test")!, dictation: false)
+        off.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where off.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let none = try await off.webView.evaluateJavaScript("typeof window.shellDictation") as? String
+        XCTAssertEqual(none, "undefined", "a page in an app that cannot use the microphone sees nothing, as in a browser")
+        XCTAssertNil(off.dictation)
+
+        let on = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        on.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where on.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let found = try await on.webView.evaluateJavaScript(
+            "[window.shellDictation.available, window.shellDictation.state, document.documentElement.classList.contains('shell-dictation')].join()"
+        ) as? String
+        XCTAssertEqual(found, "true,idle,true")
+    }
+
+    func testDictationIsOfferedByAnAppThatExplainsTheMicrophone() {
+        // The test bundle says nothing of a microphone; an app that does gets it.
+        XCTAssertFalse(ShellDictation.supported(in: Bundle(for: Self.self)))
+        XCTAssertEqual(ShellScreen(origin: URL(string: "https://x.test")!).dictation != nil, ShellDictation.supported)
+    }
+
+    func testThePageHearsDictationAsWindowEventsAndItsStatusAsAnAnswer() async throws {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        screen.webView.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        // What native says arrives as `shell:dictation`, and keeps `state`.
+        let heard = try await screen.webView.callAsyncJavaScript("""
+            var seen = [];
+            addEventListener("shell:dictation", function(e) { seen.push(e.detail.type + ":" + (e.detail.state || e.detail.text)); });
+            window.__shellDictation({type: "state", state: "listening"});
+            window.__shellDictation({type: "transcript", final: "Hello", volatile: " there", text: "Hello there"});
+            return seen.join("|") + "|" + window.shellDictation.state;
+            """, contentWorld: .page) as? String
+        XCTAssertEqual(heard, "state:listening|transcript:Hello there|listening")
+        // A status asked for is answered, through the bridge and back.
+        let status = try await screen.webView.callAsyncJavaScript(
+            "var s = await window.shellDictation.status(); return [s.type, typeof s.available, typeof s.permission].join();",
+            contentWorld: .page) as? String
+        XCTAssertEqual(status, "status,boolean,string")
+    }
+
     func testThePagesScriptReportsTheDOMAndItsHotspots() async throws {
         let screen = ShellScreen(origin: URL(string: "https://x.test")!)
         let rows = (0..<300).map { "<p>row \($0)</p>" }.joined()
