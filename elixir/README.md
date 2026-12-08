@@ -1,0 +1,246 @@
+# Hyperkit for Phoenix
+
+The server's side of [Hyperkit](../README.md), for Phoenix apps and any Plug app.
+
+Hyperkit's protocol is attributes, meta tags and headers, and a server needs no
+library to speak it. This package holds the few things a server does with code
+rather than markup:
+
+- `Hyperkit.Shell`: whether a request or a LiveView is from the app, and which
+  build of it.
+- `Hyperkit.Probe`: taking and keeping the reports the app's performance probe
+  sends, and giving them back to whoever works on the page.
+- `Hyperkit.Components`: the probe's meta tags, as a function component.
+- `Hyperkit.Images`: a picture at the size the screen needs, made once and kept
+  beside the original, and the `srcset` that asks for it.
+
+## Install
+
+```elixir
+def deps do
+  [
+    {:hyperkit, github: "gbrainio/hyperkit", sparse: "elixir", tag: "0.14.0"}
+  ]
+end
+```
+
+The package lives in the `elixir/` folder of the Swift package's repository and
+takes its version from the same release tag. It needs `plug` and `jason`.
+`Hyperkit.Shell` reads LiveView sockets and `Hyperkit.Components` is compiled
+only when your app has `phoenix_live_view`; everything else works in a plain
+Plug app.
+
+## Is this the app?
+
+The app adds `<Product>/<build>` to its web views' user agent
+(`configuration.userAgentProduct` and `configuration.build` in Swift):
+
+```
+Mozilla/5.0 (iPhone; ...) Mobile/15E148 MyAppShell/14
+```
+
+Name the product once:
+
+```elixir
+# config/config.exs
+config :hyperkit, product: "MyAppShell"
+```
+
+or pass it to each call. With neither, it is `"Hyperkit"`, the Swift default.
+
+```elixir
+Hyperkit.Shell.app?(conn)                  # true in the app's web views
+Hyperkit.Shell.build(conn)                 # 14, or nil in a browser
+Hyperkit.Shell.app?(conn, "OtherShell")    # another product
+Hyperkit.Shell.app?(user_agent_string)     # a string works too
+```
+
+Use it to leave something out of the app's pages, or to give a newer build
+something an older one draws wrong: `(Hyperkit.Shell.build(socket) || 0) > 24`.
+Do not use it to decide whether to send declarations; send them always.
+
+**A LiveView** asks with its socket, in `mount/3`, the only place LiveView gives
+out the user agent:
+
+```elixir
+def mount(_params, _session, socket) do
+  {:ok, assign(socket, app?: Hyperkit.Shell.app?(socket))}
+end
+```
+
+The endpoint must pass the user agent to the socket, or a connected LiveView
+never knows it is in the app (its first, disconnected render still does, from
+the request):
+
+```elixir
+# endpoint.ex
+socket "/live", Phoenix.LiveView.Socket,
+  websocket: [connect_info: [:user_agent, session: @session_options]]
+```
+
+## How a screen performs
+
+A page that carries `<meta name="shell:probe" content="/probe">` is measured by
+the app while it shows, and every ten seconds the page posts one JSON report to
+that path. The report's keys are in [the protocol](../docs/protocol.md), "How a
+screen performs"; [`skills/hyperkit-perf`](../skills/hyperkit-perf/SKILL.md) says
+how to read them and what fixes each kind of cost.
+
+Mount the plug that takes the reports:
+
+```elixir
+# router.ex
+pipeline :probe do
+  plug :accepts, ["json"]
+  plug :fetch_session
+  plug :require_signed_in   # your own sign-in check, the same as your pages'
+end
+
+scope "/" do
+  pipe_through :probe
+
+  forward "/probe", Hyperkit.Probe.Plug,
+    store: {Hyperkit.Probe.FileStore, path: "tmp/probes/reports.jsonl"},
+    who: &MyAppWeb.Probe.who/1
+end
+```
+
+```elixir
+defmodule MyAppWeb.Probe do
+  # Who sent the report, kept with it as "by".
+  def who(conn), do: conn.assigns.current_user.email
+end
+```
+
+- `POST /probe` keeps the report: `204` when kept, `422` when the store dropped
+  it, `400` when the body is not a JSON object.
+- `GET /probe` gives back a JSON list: the newest report for each page, newest
+  first. Point an agent at it.
+
+**No forgery check.** The report comes by `navigator.sendBeacon`, which sends the
+page's cookies but cannot send a CSRF token. Mount the plug in a pipeline
+without `:protect_from_forgery`, or every report is refused.
+
+**Your own sign-in.** Do keep the route behind the sign-in your pages have. The
+reports describe your pages, and the route takes writes; without the forgery
+check, a forged report can at most add a line to the log, which is why the
+protocol says to take reports only from people you trust.
+
+**`who:`** is a captured function (`&MyAppWeb.Probe.who/1`) or
+`{module, function, args}`, called with the conn first. Not an anonymous `fn`:
+a Phoenix router keeps its options at compile time and cannot keep one.
+
+The plug reads the body either way: decoded by `Plug.Parsers` (the endpoint
+Phoenix generates parses JSON) or raw when nothing read it.
+
+### Where reports are kept
+
+`Hyperkit.Probe.FileStore` keeps them as lines of a JSON file, each with who
+sent it (`"by"`) and when it came (`"received"`). Its options go with the store,
+as above, or in config:
+
+```elixir
+config :hyperkit, Hyperkit.Probe.FileStore, path: "/var/lib/my_app/probes.jsonl"
+```
+
+| Option | Default | |
+|---|---|---|
+| `:path` | (required) | the file; its folder is made when the first report comes |
+| `:max_bytes` | 5 MB | past this the file starts again; the old one is kept as `reports.1.jsonl`, one only |
+| `:max_report` | 200 KB | a longer report is dropped |
+| `:lines` | 2000 | how many of the newest lines `latest/1` reads |
+
+Anything but a version-1 report is dropped. A page is its URL's path, so one
+page with any query is one page.
+
+Another store (a table, memory) is a module with the two callbacks of
+`Hyperkit.Probe`, `put(report, by, opts)` and `latest(opts)`, given as
+`store: MyStore` or `store: {MyStore, opts}`.
+
+### The meta tags
+
+```heex
+<%!-- root.html.heex, in <head> --%>
+<Hyperkit.Components.probe :if={@probe?} path={~p"/probe"} />
+<Hyperkit.Components.probe :if={@probe?} path={~p"/probe"} heat />
+```
+
+`heat` adds `<meta name="shell:probe-heat" content="on">`: the page draws its
+costliest parts over itself, red as they cost. A browser ignores both tags.
+Take them out when the measuring is done, or keep them behind a setting.
+
+## Pictures at the size they are shown
+
+A page draws a picture a few hundred points wide, but a browser decodes every
+picture at its full size. A phone's screenshot is about 4 megapixels; thirty of
+them in a conversation are 120 megapixels to decode and hold, and a phone doing
+that while it scrolls drops frames and draws blank blocks. The probe shows it as
+`dom.megapixels` in the hundreds and as `oversizedImages`.
+
+The page names the sizes it could use; the browser asks for the one that fits:
+
+```heex
+<img
+  src={"/files/#{@id}?s=960"}
+  srcset={Hyperkit.Images.srcset("/files/#{@id}")}
+  sizes="(max-width: 767px) 100vw, 28rem"
+  loading="lazy"
+  decoding="async"
+  alt="..."
+/>
+```
+
+`srcset/2` writes `"/files/7?s=480 480w, /files/7?s=960 960w"` (other sides:
+`srcset(url, [160, 480])`). `sizes` says how wide the picture is drawn: the
+whole width on a phone and 28rem on a wide window, above; a square in a grid is
+`sizes="8rem"`. Without `sizes` the browser takes the screen's width. It
+multiplies by the pixel ratio itself: a 390-point phone at 3x takes the 960
+copy for a picture across the screen.
+
+The server makes the copy once and keeps it:
+
+```elixir
+def show(conn, %{"id" => id} = params) do
+  original = MyApp.Files.path!(id)
+  path = Hyperkit.Images.sized(original, Hyperkit.Images.side(params["s"]))
+
+  conn
+  |> put_resp_content_type(MIME.from_path(path))
+  |> put_resp_header("cache-control", "private, max-age=31536000, immutable")
+  |> send_file(200, path)
+end
+```
+
+- `sized(path, side, opts)` gives the path of a copy at most `side` pixels on its
+  longer side, `photo.480.png` beside `photo.png`. It is made the first time and
+  found after that, written under a temporary name and moved into place. PNG
+  stays PNG (a screenshot keeps its edges), JPEG stays JPEG. The original comes
+  back, and nothing is written, for anything but PNG and JPEG, a picture no
+  larger than the side, a `nil` side, or no way to resize. The original's folder
+  must be writable.
+- `side(value, sides \\ [160, 480, 960])` takes `?s=` only when it is on the
+  list, else `nil`, so a stranger cannot fill the disk by asking for every size.
+
+What resizes is a driver: ImageMagick when it is on the `PATH` (version 7's
+`magick`, or version 6's `convert` and `identify`), else `sips` on a Mac, else
+none and every picture is served as it is. Install ImageMagick in the image you
+deploy. Pin one:
+
+```elixir
+config :hyperkit, Hyperkit.Images, driver: Hyperkit.Images.Sips
+# or per call: Hyperkit.Images.sized(path, 480, driver: Hyperkit.Images.Magick)
+```
+
+A driver of your own is a module with the `Hyperkit.Images.Driver` callbacks:
+`available?/0`, `resize(source, side, dest)` and `dimensions(path)`.
+
+## Tests
+
+```bash
+cd elixir
+mix deps.get
+mix test
+```
+
+The picture tests make their PNGs in the test and run with each driver the
+machine has; with neither `magick` nor `sips` they are skipped.

@@ -283,6 +283,17 @@ toggle. Today a wide window shows the popover under the title, like a phone, and
 the page keeps its own sidebar. The full rules are in
 [docs/protocol.md](docs/protocol.md), under "Keeping a destination ready".
 
+## Phoenix helpers
+
+[`elixir/`](elixir/README.md) is a small Elixir package for the server's side:
+whether a request or a LiveView is from the app and which build, a plug that
+keeps the performance probe's reports, the probe's meta tags as a component,
+and pictures served at the size the screen needs. The markup needs none of it.
+
+```elixir
+{:hyperkit, github: "gbrainio/hyperkit", sparse: "elixir", tag: "0.14.0"}
+```
+
 ## Agent skills
 
 [`skills/`](skills/) holds procedures for a coding agent, one folder each with a
@@ -319,6 +330,7 @@ published yet.
 
 ```bash
 swift test
+cd elixir && mix test   # the Phoenix helpers
 ```
 
 The contract tests pin what the bridge reports and how the stack resolves it.

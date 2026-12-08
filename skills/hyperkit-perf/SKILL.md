@@ -19,6 +19,12 @@ the protocol, "How a screen performs": read it for the report's keys.
    heavy page, wait while it updates). A report arrives every ten seconds.
 4. Read the reports. Take both metas out when done.
 
+In a Phoenix app, the `elixir/` package in the Hyperkit repository is steps 1
+and 2: `forward "/probe", Hyperkit.Probe.Plug` in a pipeline with your sign-in
+and no forgery check, `<Hyperkit.Components.probe path="/probe" />` in the
+root layout, and `GET /probe` for the newest report of each page. Its
+README says how.
+
 ## Read it
 
 - `native.frames.hitchMsPerSecond` over 10, or `fps` well under the display's
@@ -39,6 +45,9 @@ the protocol, "How a screen performs": read it for the report's keys.
 - **Pixels** (`dom.megapixels` in the hundreds, `oversizedImages`): serve
   pictures at the size they are shown, by `srcset` and a server that resizes
   and caches. A phone screenshot is 4 MP; thirty of them decoded is 120 MP.
+  In Phoenix, `Hyperkit.Images.srcset/2` and `sized/3` from the `elixir/`
+  package; give the `<img>` a `sizes` too, or the browser asks for the
+  screen's width.
 - **Layers** (`dom.layers`, a blurred bar or box over a scrolling list): every
   frame of the scroll draws what is under it again. Make it solid on a phone.
 - **Changes** (`changesPerSecond` in the hundreds): something rewrites the page
