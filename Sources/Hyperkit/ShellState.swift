@@ -118,6 +118,11 @@ public struct ShellHeader: Codable, Equatable {
     /// Everything but the way back, in the page's order: the screen's
     /// action, the menu, you.
     public var trailing: [ShellHeaderItem] { items.filter { $0.id != "back" && $0.id != "sidebar" && $0.id != "inspector" } }
+    /// Whether a sheet's ✕ stands at the leading edge. Alone it stands at
+    /// the trailing one; beside the page's own action (Share, Save) it
+    /// moves across, as a sheet's Cancel does, so a tap meant for one is
+    /// never the other.
+    public var closeLeads: Bool { !trailing.isEmpty }
     /// The sidebar's show/hide, which a wide layout draws at the leading edge.
     public var sidebar: ShellHeaderItem? { items.first(where: { $0.id == "sidebar" }) }
     /// The trailing column's show/hide, which a wide layout draws at the trailing edge.

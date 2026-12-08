@@ -112,7 +112,7 @@ and going back to a page without it brings the bar back. A push still
 loading keeps the bar of the page beneath until it speaks. Prefer it to
 leaving the tabs out: a page with no tabs also loses a wide window's section
 switch and, as a tab's root, ends the other tabs' stacks. Any other value is
-the bar as usual. A browser ignores the value; a build of 0.12.3 or earlier
+the bar as usual. A browser ignores the value; a build of 0.12.5 or earlier
 shows the bar.
 
 A tab with `data-shell-root` has two pages: its `href` is the list you
@@ -280,6 +280,13 @@ is needed from the page; a browser downloads the same link. For Save Image to
 work the app's Info.plist must carry `NSPhotoLibraryAddUsageDescription`. A
 build of 0.8.0 or earlier does nothing when such a link is tapped.
 
+**A file to send.** A page's file input (`<input type="file">`) opens the
+system's own picker, as in a browser: on iOS, WebKit's menu of the photo
+library, the camera and Files; on a Mac, the Open panel, as a sheet on the
+window, choosing several files when the input says `multiple`. Nothing is
+needed from the page. A Mac build of 0.12.3 or earlier opened nothing when
+one was clicked.
+
 **A new window.** A same-origin link with `target="_blank"` (or any target
 that names a new window), and a same-origin `window.open`, open as a new
 screen pushed over this one, as a browser opens a new tab over the page you
@@ -313,6 +320,12 @@ The app draws the bar. The page says what goes in it.
 
 A tap on a native toolbar button clicks the real element in the page. The
 server decides what a button does by what that element is.
+
+A sheet on a phone always has a ✕ unless its page declares its own close. Alone
+it stands at the bar's trailing edge. When the page puts an item of its own in
+the bar (Share, Save), the ✕ moves to the leading edge and the item keeps the
+trailing one, so the way out is never beside the action. A build of 0.12.4 or
+earlier drew the ✕ beside the item.
 
 ### Where the title leads
 

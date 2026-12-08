@@ -1,5 +1,6 @@
 import SwiftUI
 import XCTest
+import WebKit
 @testable import Hyperkit
 
 /// The bar's tabs, which make a root a place (a document with tabs).
@@ -1462,6 +1463,39 @@ final class BottomInsetTests: XCTestCase {
         XCTAssertEqual(model.root.chromeInset, 0, "a wide window draws no bar")
     }
 }
+
+/// A sheet's ✕ is never beside the page's own action: alone it trails, and
+/// with an action in the bar it leads.
+final class SheetCloseTests: XCTestCase {
+    func testCloseLeadsOnlyBesideThePagesOwnAction() {
+        XCTAssertFalse(ShellHeader().closeLeads, "alone, ✕ trails")
+        XCTAssertFalse(
+            ShellHeader(items: [ShellHeaderItem(id: "back", label: "Back")]).closeLeads,
+            "the way back is not an action beside it"
+        )
+        XCTAssertTrue(
+            ShellHeader(items: [ShellHeaderItem(id: "action", label: "Share", icon: "square.and.arrow.up")]).closeLeads
+        )
+    }
+}
+
+#if os(macOS)
+/// A page's file input (`<input type=file>`) opens the system's Open panel on
+/// a Mac. WebKit asks the UI delegate for it and does nothing without an
+/// answer, so a page's file button was dead in a Mac app.
+@MainActor
+final class FileInputTests: XCTestCase {
+    func testAMacScreenAnswersAFileInput() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: ShellConfiguration())
+        let delegate = model.root.webView.uiDelegate
+        XCTAssertNotNil(delegate)
+        XCTAssertTrue(
+            delegate?.responds(to: #selector(WKUIDelegate.webView(_:runOpenPanelWith:initiatedByFrame:completionHandler:))) ?? false,
+            "with no answer WebKit opens no panel"
+        )
+    }
+}
+#endif
 
 /// `<nav data-shell-tabs="hidden">`: a screen that hides the bar while it is
 /// on top (UIKit's hidesBottomBarWhenPushed), a chat whose composer is the

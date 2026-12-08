@@ -2246,11 +2246,14 @@ struct ScreenChrome: ViewModifier {
     /// Where a sheet's ✕ stands: a Mac sheet's toolbar drops a
     /// `.primaryAction` item (the app's own report counted one item, the
     /// title, with the close declared), and keeps a cancellation action.
+    /// On a phone it is at the trailing edge alone, and at the leading edge
+    /// when the page puts its own action there (`ShellHeader.closeLeads`):
+    /// ✕ beside Share was one slip from the other.
     private var closePlacement: ToolbarItemPlacement {
         #if os(macOS)
         .cancellationAction
         #else
-        .primaryAction
+        (header?.closeLeads ?? false) ? .topBarLeading : .primaryAction
         #endif
     }
 
