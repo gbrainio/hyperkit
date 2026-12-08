@@ -270,6 +270,13 @@ is needed from the page; a browser downloads the same link. For Save Image to
 work the app's Info.plist must carry `NSPhotoLibraryAddUsageDescription`. A
 build of 0.8.0 or earlier does nothing when such a link is tapped.
 
+**A file to send.** A page's file input (`<input type="file">`) opens the
+system's own picker, as in a browser: on iOS, WebKit's menu of the photo
+library, the camera and Files; on a Mac, the Open panel, as a sheet on the
+window, choosing several files when the input says `multiple`. Nothing is
+needed from the page. A Mac build of 0.12.3 or earlier opened nothing when
+one was clicked.
+
 **A new window.** A same-origin link with `target="_blank"` (or any target
 that names a new window), and a same-origin `window.open`, open as a new
 screen pushed over this one, as a browser opens a new tab over the page you

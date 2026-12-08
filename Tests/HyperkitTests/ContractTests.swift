@@ -1,5 +1,6 @@
 import SwiftUI
 import XCTest
+import WebKit
 @testable import Hyperkit
 
 /// The bar's tabs, which make a root a place (a document with tabs).
@@ -1462,6 +1463,24 @@ final class BottomInsetTests: XCTestCase {
         XCTAssertEqual(model.root.chromeInset, 0, "a wide window draws no bar")
     }
 }
+
+#if os(macOS)
+/// A page's file input (`<input type=file>`) opens the system's Open panel on
+/// a Mac. WebKit asks the UI delegate for it and does nothing without an
+/// answer, so a page's file button was dead in a Mac app.
+@MainActor
+final class FileInputTests: XCTestCase {
+    func testAMacScreenAnswersAFileInput() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: ShellConfiguration())
+        let delegate = model.root.webView.uiDelegate
+        XCTAssertNotNil(delegate)
+        XCTAssertTrue(
+            delegate?.responds(to: #selector(WKUIDelegate.webView(_:runOpenPanelWith:initiatedByFrame:completionHandler:))) ?? false,
+            "with no answer WebKit opens no panel"
+        )
+    }
+}
+#endif
 
 /// A same-origin link that asks for a new window (`target="_blank"`) is
 /// pushed as a new screen; another origin still goes outside.
