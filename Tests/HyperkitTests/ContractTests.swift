@@ -2114,3 +2114,74 @@ final class TitleWidthTests: XCTestCase {
         XCTAssertEqual(ScreenChrome.compactTitleWidth(200), 120)
     }
 }
+
+/// A sheet as tall as its page: the page asks (`shell:sheet` = `fit`), says
+/// how tall it is, and the sheet stands at that plus its own bar.
+@MainActor
+final class SheetFitTests: XCTestCase {
+    private func report(_ html: String) async throws -> ShellState {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        screen.webView.loadHTMLString(html, baseURL: URL(string: "https://x.test/attach")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        return try XCTUnwrap(screen.state)
+    }
+
+    func testThePageAsksForASheetAsTallAsItselfAndSaysHowTall() async throws {
+        let state = try await report("""
+        <!doctype html><html><head><meta name="shell:sheet" content="fit"></head>
+        <body style="margin:20px 0"><div style="height:100px">Photo library</div></body></html>
+        """)
+        XCTAssertEqual(state.sheet, "fit")
+        XCTAssertEqual(state.height, 140, "the body's height with its margins")
+    }
+
+    func testAPageThatGrowsWithNoNodeAddedSaysItsNewHeight() async throws {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        screen.webView.loadHTMLString("""
+        <!doctype html><html><head><meta name="shell:sheet" content="fit"><style>.hide{display:none}</style></head>
+        <body style="margin:0"><div style="height:50px">Files</div><div id="p" class="hide" style="height:80px">Uploading</div></body></html>
+        """, baseURL: URL(string: "https://x.test/attach")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(screen.state?.height, 50)
+        // A class, which no node's coming or going announces.
+        _ = try await screen.webView.evaluateJavaScript("document.getElementById('p').classList.remove('hide'); 1")
+        for _ in 0..<200 where screen.state?.height == 50 { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(screen.state?.height, 130, "the progress row's height reaches the sheet")
+    }
+
+    func testThePagesOwnMarkupSaysItWhereNoMetaCan() async throws {
+        let state = try await report("""
+        <!doctype html><html><body><main data-shell-sheet="fit">Camera</main></body></html>
+        """)
+        XCTAssertEqual(state.sheet, "fit")
+    }
+
+    func testAPageThatSaysNothingGetsTheFullSheet() async throws {
+        let state = try await report("<!doctype html><html><body><p>Files</p></body></html>")
+        XCTAssertNil(state.sheet)
+        XCTAssertNil(SheetFit.height(sheet: state.sheet, content: state.height, chrome: 104, limit: 778))
+    }
+
+    func testAShortPageIsItsHeightAndTheSheetsBar() {
+        XCTAssertEqual(SheetFit.height(sheet: "fit", content: 152, chrome: 104, limit: 778), 256)
+        XCTAssertEqual(SheetFit.height(sheet: " Fit ", content: 151.5, chrome: 104, limit: 778), 256)
+    }
+
+    func testAPageTallerThanTheWindowAllowsScrollsInTheFullSheet() {
+        XCTAssertNil(SheetFit.height(sheet: "fit", content: 3060, chrome: 104, limit: 778))
+        XCTAssertNil(SheetFit.height(sheet: "fit", content: 674, chrome: 104, limit: 778), "exactly the full sheet is the full sheet")
+        XCTAssertEqual(SheetFit.height(sheet: "fit", content: 673, chrome: 104, limit: 778), 777)
+    }
+
+    func testAnUnknownValueOrAPageNotYetMeasuredIsTheFullSheet() {
+        XCTAssertNil(SheetFit.height(sheet: "medium", content: 152, chrome: 104, limit: 778))
+        XCTAssertNil(SheetFit.height(sheet: "", content: 152, chrome: 104, limit: 778))
+        XCTAssertNil(SheetFit.height(sheet: "fit", content: nil, chrome: 104, limit: 778))
+        XCTAssertNil(SheetFit.height(sheet: "fit", content: 0, chrome: 104, limit: 778))
+    }
+
+    func testTheQueryIsADefault() {
+        XCTAssertNotNil(ShellQuery.defaults["sheet"])
+        XCTAssertTrue(ShellBridge.source(queries: ShellQuery.defaults).contains(#"shell:sheet"#))
+    }
+}

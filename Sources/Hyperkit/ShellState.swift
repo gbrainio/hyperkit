@@ -28,8 +28,9 @@ public struct ShellState: Codable, Equatable {
     public var warm: [ShellWarmLink]
     /// The page's `<meta name="theme-color">` tags, each with its media.
     public var themeColors: [ShellThemeColor]
-    /// The page's content height (its body's), in CSS pixels: a popover
-    /// under the title is sized to it.
+    /// The page's content height (its body's, with its margins), in CSS
+    /// pixels: a popover under the title and a sheet that fits are sized
+    /// to it.
     public var height: Double?
 
     /// From the "title" query: `meta[name="shell:title"]`, else `<title>`.
@@ -42,6 +43,10 @@ public struct ShellState: Codable, Equatable {
     public var accentColor: String? { values["accentColor"] ?? nil }
     /// From the "present" query: `meta[name="shell:present"]`.
     public var present: String? { values["present"] ?? nil }
+    /// From the "sheet" query: `data-shell-sheet`, else
+    /// `meta[name="shell:sheet"]`. `fit` asks a sheet showing the page to
+    /// be as tall as the page (`SheetFit`).
+    public var sheet: String? { values["sheet"] ?? nil }
     /// From the "probe" query: `meta[name="shell:probe"]`, the path a
     /// screen's performance reports go to.
     public var probe: String? { values["probe"] ?? nil }

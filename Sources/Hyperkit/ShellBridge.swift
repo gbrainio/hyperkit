@@ -345,6 +345,16 @@ public enum ShellBridge {
         postMark({ kind: "mark", text: text.slice(0, 2), bg: norm(cs.backgroundColor), fg: norm(cs.color) });
       }
 
+      // The page's own height: its body's, with the body's margins, for a
+      // popover or a sheet sized to its content.
+      var reportedHeight = null;
+      function pageHeight() {
+        var b = document.body;
+        if (!b) { return null; }
+        var cs = window.getComputedStyle(b);
+        return Math.ceil(b.scrollHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0));
+      }
+
       function state(nav) {
         measureSidebar();
         watchHeading();
@@ -358,8 +368,7 @@ public enum ShellBridge {
           menu: readMenu(),
           warm: readWarm(),
           themeColors: readThemeColors(),
-          // The page's own height, for a popover sized to its content.
-          height: document.body ? Math.ceil(document.body.scrollHeight) : null,
+          height: (reportedHeight = pageHeight()),
           nav: nav || null
         });
       }
@@ -581,12 +590,15 @@ public enum ShellBridge {
 
       window.addEventListener("phx:navigate", function(e) {
         // A live redirect is a new document in all but <head>: the
-        // shell:present meta there spoke for the page as served, so it
-        // goes, and the new page speaks through its own markup
-        // ([data-shell-present]). A patch stays in its page and keeps it.
+        // shell:present and shell:sheet metas there spoke for the page as
+        // served, so they go, and the new page speaks through its own
+        // markup ([data-shell-present], [data-shell-sheet]). A patch stays
+        // in its page and keeps them.
         if (e.detail && !e.detail.patch) {
-          var m = document.querySelector('meta[name="shell:present"]');
-          if (m) { m.remove(); }
+          ['meta[name="shell:present"]', 'meta[name="shell:sheet"]'].forEach(function(sel) {
+            var m = document.querySelector(sel);
+            if (m) { m.remove(); }
+          });
         }
         // phx:navigate can fire before the DOM patch lands (popstate) —
         // settle a beat before reading declarations (interfaces doc §2).
@@ -634,6 +646,16 @@ public enum ShellBridge {
           subtree: true, childList: true,
           attributes: true, attributeFilter: ["aria-selected", "aria-current", "data-shell-tab"]
         });
+        // A page that grows or shrinks with no node added (a row shown, a
+        // picture loaded) says its new height, so a sheet that fits it
+        // follows.
+        if (window.ResizeObserver && document.body) {
+          new ResizeObserver(function() {
+            if (pageHeight() === reportedHeight) { return; }
+            clearTimeout(moT);
+            moT = setTimeout(function() { state(null); }, 50);
+          }).observe(document.body);
+        }
         state(null);
       }
 

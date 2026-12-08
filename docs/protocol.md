@@ -160,6 +160,41 @@ from.
 Every page of a flow shown in a sheet declares `sheet`. A page that does not is
 taken as the flow's landing: the sheet closes and the screen beneath loads it.
 
+**A sheet as tall as its page.** A short page in a sheet (a list of three
+ways to attach a file, a picker of a few choices) can ask for a sheet only as
+tall as itself rather than the full one:
+
+```html
+<meta name="shell:sheet" content="fit">
+```
+
+or `data-shell-sheet="fit"` on an element, for a page reached without an HTTP
+response (a LiveView live redirect keeps the `<head>` it was served with, so
+the app drops a `shell:sheet` meta there as it drops `shell:present`).
+
+| Value | The sheet |
+|---|---|
+| `fit` | stands as tall as the page's body (its margins included), plus the sheet's own bar above it and the room for the home indicator below it, with the drag indicator on top. It follows the page as it grows or shrinks (a progress row appearing), by any means: a node added, a class changed, a picture loaded. A page taller than the full sheet gets the full sheet and scrolls in it. |
+| anything else, or nothing | the full sheet, as before |
+
+The sheet is sized from what its page reports: until the page has reported it
+is the full sheet, and it settles to the page's height once it has. A warm
+page (`data-shell-warm`) has reported before the tap, so its sheet opens at
+its height at once (from the second sheet the app shows: the first is where
+the app measures the sheet's bar).
+The page decides its height from its content alone: a body sized by the
+window (`min-height: 100vh`, `height: 100%`) is as tall as the sheet it is in,
+and fits nothing. Each page of a flow speaks for itself: going on in the sheet
+to a page that does not say `fit` makes the sheet full again. The person can
+still drag the sheet down to close it, as any sheet.
+
+On an iPad a fit sheet in a wide window is a form in the middle of the window
+as tall as its page. On a Mac it is as tall as its page, at the sheet's usual
+width, up to the window's height less a margin. A popover drawn as a sheet on
+a phone is not sized by it.
+A browser ignores the meta and the attribute. A build of 0.14.0 or earlier
+shows the full sheet.
+
 A landing that declares `push` (`<meta name="shell:present" content="push">`,
 or `data-shell-present="push"` for a page reached without an HTTP response)
 is pushed over the screen beneath instead, which keeps its page, so back from

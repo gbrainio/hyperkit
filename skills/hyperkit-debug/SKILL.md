@@ -63,3 +63,11 @@ is built.
   launch before judging anything.
 - Tests pass against the contract, not the app. A new way of opening a link
   needs walking in the app, from every kind of screen a link can be on.
+- A size Hyperkit sets from what it measures (a sheet sized to its page)
+  can size itself without end. Inside a sheet, positions move with the
+  sheet's slide, and the stack's height and its page's are laid out apart:
+  read sizes, and only once both have stood still. Log every reading and
+  look for values that come back round.
+- No tap tool on the simulator: a test page can click its own link after a
+  delay (`a.click()` goes through the app as a finger's tap does), started
+  from a query string the app's launch URL carries.

@@ -1676,6 +1676,9 @@ public final class ShellStackModel: ObservableObject {
 public struct ShellStack: View {
     @ObservedObject var model: ShellStackModel
     @Environment(\.scenePhase) private var scenePhase
+    /// The tallest a sheet can be in this window: a sheet that fits its
+    /// page never stands taller (`SheetFit`).
+    @State private var sheetLimit: CGFloat = .infinity
 
     public init(model: ShellStackModel) { self.model = model }
 
@@ -1766,6 +1769,11 @@ public struct ShellStack: View {
         }
         #endif
         .environment(\.shellContainerSize, container.size)
+        .onGeometryChange(for: CGFloat.self) { _ in
+            SheetFit.limit(container: container.size.height)
+        } action: { limit in
+            sheetLimit = limit
+        }
 
         }
         // The shell's one face, set once here for everything under it:
@@ -1812,7 +1820,7 @@ public struct ShellStack: View {
         // sheet, like a push, has no page-drawn way back (the drag
         // indicator and Done are the ways out).
         .sheet(item: $model.sheet) { screen in
-            NavigationStack {
+            SheetFit.Sheet(screen: screen, limit: sheetLimit) {
                 ShellScreenView(screen: screen, fallbackColor: model.themeColor)
                     // Behind its wash while a document is on its way and
                     // while the landing loads beneath: the landing never
@@ -1821,7 +1829,6 @@ public struct ShellStack: View {
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
                     .modifier(PresentedClose(screen: screen, model: model))
             }
-            .sheetChrome()
             // A presentation is a tree of its own: the accent set on the
             // shell does not reach it.
             .tint(model.accentColor)
@@ -2884,15 +2891,96 @@ public struct ShellScreenView: View {
     }
 }
 
-extension View {
-    /// Sheet affordances that only exist on iOS (detents, drag indicator).
-    @ViewBuilder func sheetChrome() -> some View {
+/// A sheet as tall as its page: the page says
+/// `<meta name="shell:sheet" content="fit">` (or `data-shell-sheet="fit"`),
+/// and the sheet stands at the page's reported height plus its own bar and
+/// the room under the page, as a short menu's sheet does. Any other sheet,
+/// and this one until its page has reported or when its page is taller than
+/// the window allows, is the full sheet it always was.
+enum SheetFit {
+    /// The one value this build knows.
+    static let fit = "fit"
+
+    /// The sheet's height for its page, or nil for the full sheet: a page
+    /// that does not ask, a value this build does not know, a page that
+    /// has not said how tall it is, or one that would stand taller than
+    /// `limit`, which scrolls in the full sheet. `chrome` is the sheet's
+    /// own: its bar above the page and the room under it.
+    static func height(sheet: String?, content: Double?, chrome: CGFloat, limit: CGFloat) -> CGFloat? {
+        guard sheet?.trimmingCharacters(in: .whitespaces).lowercased() == fit,
+              let content, content > 0 else { return nil }
+        let height = (CGFloat(content) + max(chrome, 0)).rounded(.up)
+        return height < limit ? height : nil
+    }
+
+    /// The tallest a sheet can stand in a window whose content, inside its
+    /// safe area, is `container` tall: the full sheet on a phone, which
+    /// leaves the status bar and the screen beneath showing above it.
+    static func limit(container: CGFloat) -> CGFloat {
         #if os(iOS)
-        self.presentationDetents([.large]).presentationDragIndicator(.visible)
+        container
+        #else
+        container - 40
+        #endif
+    }
+
+    /// The sheet's bar as last measured: a sheet opened later starts at
+    /// its page's height at once rather than full and then fitting.
+    @MainActor static var lastBar: CGFloat?
+
+    /// A sheet's navigation stack, sized: detents and the drag indicator
+    /// on iOS, the sheet window's frame on a Mac. The sheet's bar is what
+    /// stands above the page: the stack's height less the page's. The two
+    /// are laid out apart (the page's lags while the sheet moves), so the
+    /// bar is read once both have stood still; a sheet sized by every
+    /// reading resizes again by the next, without end.
+    struct Sheet<Page: View>: View {
+        @ObservedObject var screen: ShellScreen
+        let limit: CGFloat
+        @ViewBuilder let page: Page
+        @State private var whole: CGFloat = 0
+        @State private var below: CGFloat = 0
+        @State private var bottom: CGFloat = 0
+        @State private var bar: CGFloat? = SheetFit.lastBar
+
+        var body: some View {
+            let height = bar.flatMap {
+                SheetFit.height(sheet: screen.state?.sheet, content: screen.state?.height, chrome: $0 + bottom, limit: limit)
+            }
+            NavigationStack {
+                page.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { below = $0 }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { whole = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom.rounded() } action: { bottom = $0 }
+            .task(id: [whole, below]) {
+                guard whole > 0, below > 0, whole >= below else { return }
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                let now = whole - below
+                if bar.map({ abs(now - $0) >= 2 }) ?? true {
+                    bar = now
+                    SheetFit.lastBar = now
+                }
+            }
+            .sized(height)
+            .animation(.smooth(duration: 0.3), value: height)
+        }
+    }
+}
+
+extension View {
+    /// A sheet at `height`, or the full sheet when nil.
+    @ViewBuilder fileprivate func sized(_ height: CGFloat?) -> some View {
+        #if os(iOS)
+        // An iPad's sheet in a wide window, a form in the middle, takes
+        // the same height.
+        self.presentationDetents(height.map { [.height($0)] } ?? [.large])
+            .presentationDragIndicator(.visible)
         #else
         // Room for a flow's pages (the store's cards, the door): a
-        // narrower sheet read cramped.
-        self.frame(minWidth: 560, minHeight: 700)
+        // narrower sheet read cramped. A sheet that fits its page is as
+        // tall as the page.
+        self.frame(minWidth: 560, minHeight: height ?? 700, maxHeight: height ?? .infinity)
         #endif
     }
 }

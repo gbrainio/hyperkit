@@ -206,6 +206,7 @@ it instead. A popover whose pages declare `popover` lands the same way.
 | `data-shell-warm` | a `popover` or `sheet` link | keep its page loaded and connected, so it shows at once ([warm screens](#warm-screens)) |
 | `X-Shell-Present` | response header | presentation, decided before the page renders |
 | `data-shell-present`, `<meta name="shell:present">` | the page | presentation, for navigation with no HTTP response |
+| `<meta name="shell:sheet" content="fit">`, `data-shell-sheet="fit"` | a page shown in a sheet | a sheet only as tall as the page, rather than the full one |
 | `<meta name="shell:title">` | the page | the bar's title (falls back to `<title>`) |
 | `data-shell-chrome="header"`, `data-shell-title`, `data-shell-subtitle`, `data-shell-item`, `data-shell-label` | the page's own header | toolbar items the app draws in its place |
 | `data-shell-menu` | a `<nav>` of links (optionally `role="group"` sections) | a native menu under the bar's title; a title that is a link is a button that clicks it |
