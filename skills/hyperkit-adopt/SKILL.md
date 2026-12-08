@@ -62,6 +62,11 @@ open the page in a browser to check.
   `push` is pushed only when it lies beneath that screen's page; beside it
   (`/items/9` to `/items/2`) it loads in place, so the stack does not grow.
 - Same-origin `target="_blank"` pushes; another origin goes outside.
+- A short page in a sheet (a menu of a few rows) can say
+  `<meta name="shell:sheet" content="fit">` for a sheet as tall as itself.
+  **Trap:** a body sized by the window (`min-height: 100vh`, `h-full`,
+  `min-h-screen`) is as tall as the sheet, so the sheet never shrinks. Size
+  that page's body by its content.
 
 ## 5. Colour
 

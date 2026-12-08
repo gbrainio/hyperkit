@@ -276,6 +276,12 @@ public struct ShellQuery: Codable, Equatable {
             .init("[data-shell-present]", attribute: "data-shell-present"),
             .init(#"meta[name="shell:present"]"#, attribute: "content"),
         ]),
+        // How tall a sheet showing the page stands: `fit` is as tall as
+        // the page. Read as `present` is, the page's own markup first.
+        "sheet": ShellQuery([
+            .init("[data-shell-sheet]", attribute: "data-shell-sheet"),
+            .init(#"meta[name="shell:sheet"]"#, attribute: "content"),
+        ]),
         // Where the screen's performance reports go (`ShellProbe`).
         "probe": ShellQuery([
             .init(#"meta[name="shell:probe"]"#, attribute: "content"),
