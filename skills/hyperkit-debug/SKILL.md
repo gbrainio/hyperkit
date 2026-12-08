@@ -87,6 +87,23 @@ is built.
   closes was stood the whole screen tall by UIKit; change it only once it
   is still (`SheetFit.Settle`).
 
+- A control the page hid is gone from the screen, and nothing native
+  replaced it: read `data-shell-drawn` on `<html>` (Web Inspector, or a
+  readout the page prints) before reading either side's code. A page that
+  hides by `shell-native` or `shell-toolbar` is guessing; the attribute says
+  what the bar drew, budget and all.
+- A UI test reads every lane, shown or not: a tab not showing is faded out,
+  not removed, and the web content of its page is still in the tree XCUITest
+  sees, under the same names as the page in view. `firstMatch` then taps
+  the hidden page's link at its place, which on screen is whatever stands
+  there. Put a readout on each page that names it, and tap the newest web
+  view's link (`Examples/Harness` does both).
+- Pipe `xcodebuild test` to a log file, not to `head` or `grep | head`: the
+  pipe holds every line until the run ends, and a run that hangs on its first
+  test looks like one that has not started.
+- `xcodebuild test` shuts down the simulator it was given when the run is
+  stopped; boot it again before `simctl install`.
+
 ## Mac traps
 
 - A UI test's `click()` lands on the centre of a control, so a control that

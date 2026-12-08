@@ -159,24 +159,27 @@ it tiny:
 > **WebKit handles the envelope. The bridge handles the content. Native never parses
 > HTML; JS never decides policy.**
 
-**Up (JS → native), exactly four message kinds:**
+**Up (JS → native).** The bridge (`ShellBridge.swift`) posts these, each
+`{kind, …}`; native drops any kind or field it does not know:
 
 ```
-state    {url, values: {title, themeColor, present, <app keys>...},
-          tabs: [...], nav: {kind, direction} | null}
-
-action   {name: "dismiss-external"}   — server-driven native acts, surfaced
-                    from LiveView push_event("shell-action", {name}). First
-                    verb: the checkout gate closes the in-app browser when it
-                    sees the payment land. Unknown names degrade to nothing.
-
+state    {url, values: {title, themeColor, accentColor, present, sheet, probe,
+          account, <app keys>...}, tabs, tabsHidden, header: {title,
+          subtitle, items: [{id, label, icon, href, toolbar, wideOnly,
+          priority}], titleHref, titlePresent} | null, menu, warm,
+          themeColors, height, folds, nav}
 navigate {href, present: "push" | "sheet" | "popover" | "dismiss" | "external",
-          under: path | null}   — under (data-shell-under): a deep-link
-                    push's declared parent, synthesized beneath the
-                    destination so back means "up"; null everywhere else
-
-prewarm  {href}   — finger-down on a push link; the stack may begin loading
-                    the destination before the click completes
+          under, anchor: "title" | null, newWindow: true | null}
+          — a declared link clicked; newWindow when a modifier was held
+prewarm  {href}            — finger-down on a push link
+press    {href, present, under, share} — the link under the finger, should it be held
+loading  {on, reason}      — the page's own round trip (phx:page-loading-*)
+heading  {visible, text}   — the page's large title on or off screen
+mark     {image | src | text, bg, fg} — the picture beside the title
+sidebar  {edge}            — where the page's sidebar ends
+edge     {top}             — the page at its top
+scroll   {down}            — which way the page is scrolling
+action   {name}            — phx:shell-action; no verb is defined, any name does nothing
 ```
 
 **Values cross the waist platform-neutral.** The bridge normalizes before
@@ -195,7 +198,7 @@ absorb every DOM-timing subtlety in §2; deltas would re-import them all.
 `themeColor` mirrors `meta[name="theme-color"]` — native paints its container with it,
 exactly the way Safari tints its chrome from the same meta, so the web page and the
 native frame read as one surface.
-`action` relays `phx:shell:*` events verbatim.
+`action` relays `phx:shell-action`; no action is defined, so it does nothing.
 
 `navigate` is §4's first arrow made concrete: a **capture-phase** click listener (runs
 strictly before LiveView's bubble-phase handlers, §1) sees an anchor whose `data-shell`
@@ -205,35 +208,43 @@ destination, it never composes one, so "the client never routes" survives interc
 Anchors without `data-shell` are never touched: inline stays LiveView's, at full speed,
 and in a plain browser the attribute is inert and the link works as it always did.
 
-**Down (native → JS), exactly two calls:**
+**Down (native → JS).** Native calls functions the bridge installs, or sets
+what CSS reads on `<html>`:
 
 ```
-shell.activate(target)          // click the anchor for a tab/menu item, by id
-shell.configure({suspended?, insets?, ack?})
+window.__lvShellActivate(tabID)   // click a tab's link
+window.__lvShellItem(itemID)      // click a header item (a toolbar button tapped)
+window.__lvShellTitle()           // click the title's link
+window.__lvShellMenu(href)        // click a title menu's link
+window.__lvShellAck(mode?)        // the handshake: shell-toolbar, shell-native, shell-drawer
+liveSocket.disconnect() / connect()             // suspend and resume
+--shell-inset-bottom, --shell-inset-top          // chrome geometry, CSS custom properties
+data-shell-drawn="<roles>"                       // what the app drew for this page (ShellChrome)
 ```
 
-`activate` is how every native control acts on content (§4's first arrow). `configure`
-carries the client-owned facts: suspend/resume (→ `liveSocket.disconnect()` /
-`connect()`), chrome insets (→ CSS custom properties), and the handshake ack that
-permits hiding web chrome.
+Every native control acts on content by clicking the page's own element:
+native never routes. `data-shell-drawn` is the one fact about the chrome the
+page is told in words; it is set once the page has reported, and again
+whenever the chrome's plan for that screen changes.
 
-**Native-internal, the normalized event a Screen consumes** — both interfaces funnel
-into one enum, and nothing above the funnel knows which side an event came from:
+**Native-internal, the normalized event a screen emits** (`ShellScreenEvent`):
 
 ```swift
-enum ScreenEvent {
-  case state(ShellState)          // bridge `state` snapshot
-  case promoted(URL, Presentation)// response envelope asked for a screen (§4)
-  case download(URL)              // Content-Disposition: attachment
-  case failed(LoadFailure)        // provisional failure / kind:"error"
-  case died                       // web content process terminated
+enum ShellScreenEvent {
+  case state(ShellState)                  // bridge `state` snapshot
+  case navigate(URL?, ShellPresentation, URL?) // a declared link, with its `under`
+  case prewarm(URL)                       // finger-down on a push link
+  case scroll(down: Bool)                 // the bar folds and unfolds
+  case action(String, [String: String])   // no verbs are defined
 }
 ```
 
-Five events up, two calls down, two message kinds across. That is the entire surface
-the shell core is built on, and each side can be faked trivially in tests — the Swift
-core is testable with no web view at all, the bridge with no native at all
-(fixtures, design doc §11).
+A response that asks for a presentation (`X-Shell-Present`), a load failure
+and a dead web process are handled on the screen itself (`presentFromResponse`,
+`loadFailure`, a reload), not as events.
+
+Each side can be faked in tests: the Swift core with no web view at all, the
+bridge with a web view and no stack.
 
 ### The three dispatchers
 

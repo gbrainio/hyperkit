@@ -8,6 +8,14 @@ description: Use after any change to a Hyperkit app or to the server pages it sh
 Tests prove the contract; this proves the app. Build and launch the current
 code first: an app already on the simulator may be older than the source.
 
+## Hyperkit's own harness first
+
+A change to Hyperkit itself: run `Examples/Harness/test.sh` (README, "Tests").
+It taps through every kind of screen on an iPhone simulator and the Mac and
+fails on any screen without a drawn way out, or whose `data-shell-drawn` is
+not what the platform draws. Add a fixture and a walk for a new kind of
+screen.
+
 ## In a simulator (phone, then iPad or Mac)
 
 Walk `docs/protocol.md` section 9, in order, and screenshot each:
@@ -23,6 +31,11 @@ Walk `docs/protocol.md` section 9, in order, and screenshot each:
 
 - The header: title and line in the bar, not over the back button when long;
   page buttons drawn as toolbar buttons.
+- Every screen reached has a way out the app drew (‹, ✕, Done), and taking
+  it gets back. A page loaded in place on a root has ‹ at every width.
+- `data-shell-drawn` on each page (Safari's Web Inspector, or a readout on
+  the page) lists exactly what the bar shows, and nothing the page hid is
+  missing from the bar, at a phone's width and a wide one.
 - The title's switcher, if any: opens at once; choosing an item does not add
   a back button.
 - Held links: a link that says how it opens previews its page when pressed

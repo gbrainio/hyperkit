@@ -209,6 +209,7 @@ it instead. A popover whose pages declare `popover` lands the same way.
 | `<meta name="shell:sheet" content="fit">`, `data-shell-sheet="fit"` | a page shown in a sheet | a sheet only as tall as the page, rather than the full one |
 | `<meta name="shell:title">` | the page | the bar's title (falls back to `<title>`) |
 | `data-shell-chrome="header"`, `data-shell-title`, `data-shell-subtitle`, `data-shell-item`, `data-shell-label` | the page's own header | toolbar items the app draws in its place |
+| `data-shell-priority="<integer>"` | a header item | which items stay when the bar has no room for all (higher stays); the rest are dropped, never put in an overflow menu |
 | `data-shell-menu` | a `<nav>` of links (optionally `role="group"` sections) | a native menu under the bar's title; a title that is a link is a button that clicks it |
 | `data-shell-heading`, `data-shell-mark` | the page | the large title, and the picture beside the bar's title |
 | `data-shell-sidebar` | the page's own sidebar | on a wide window its links switch the detail in place instead of pushing (the id `facet-rail` is read the same way, as legacy) |
@@ -217,10 +218,20 @@ it instead. A popover whose pages declare `popover` lands the same way.
 The native chrome is tinted with the page's CSS `accent-color` on `:root`, when it
 sets one.
 
-In a phone-width window (under 768px) the app adds a `shell-native` class to `<html>`
-as each document starts, and sets `--shell-inset-bottom` to the height the tab bar
-covers (`0px` where no bar covers the screen, as in a sheet). Every window the app opens gets `shell-toolbar`. Hide your web chrome under
-those classes. A wide window keeps the page's own masthead and rails.
+After it draws a screen the app sets `data-shell-drawn` on `<html>` to the roles it
+put on screen for that page (`bar title back close add sidebar tabs …`), and keeps it
+in step as the window, the presentation or the page's items change. Hide a control
+of your own only where its native counterpart is drawn:
+`[data-shell-drawn~="add"] .web-add { display: none; }`. In a phone-width window
+(under 768px) the app also adds a `shell-native` class as each document starts, and
+every window it opens gets `shell-toolbar`: those are for layout, not for hiding. It
+sets `--shell-inset-bottom` to the height the tab bar covers (`0px` where no bar
+covers the screen, as in a sheet). A wide window keeps the page's own masthead and
+rails.
+
+Every screen has a way out the app draws: ‹ on a pushed screen and on a root that
+loaded another page in place (it keeps its own history), ✕ or Done on a sheet or
+popover. See [docs/protocol.md](docs/protocol.md), "A way out of every screen".
 
 A screen that is covered or in a hidden tab is disconnected from LiveView and
 reconnected when it shows again. That reads `window.liveSocket`, so keep the
@@ -335,6 +346,19 @@ cd elixir && mix test   # the Phoenix helpers
 ```
 
 The contract tests pin what the bridge reports and how the stack resolves it.
+
+`Examples/Harness` is an app that serves its own fixture pages and runs them through
+Hyperkit, with UI tests that tap through every kind of screen (root, push chain,
+sheets, popovers, the title's menu and popover, a page loaded in place) on an iPhone
+simulator and on this Mac, and check on each that `data-shell-drawn` is right and
+that a drawn way out exists and works:
+
+```bash
+cd Examples/Harness && ./test.sh        # or ./test.sh ios, ./test.sh mac
+```
+
+It needs `xcodegen`. The Mac half drives the real pointer: leave the Mac alone,
+awake and unlocked, while it runs.
 
 ## License
 

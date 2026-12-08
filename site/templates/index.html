@@ -251,8 +251,8 @@
     </div>
     <div class="step">
       <p class="step-n">3 · Your server</p>
-      <p>Mark up what you already render, then hide your web chrome under <code>.shell-native</code>, which the app puts on <code>&lt;html&gt;</code> in a phone-width window. A wide window keeps the page's own masthead and rails.</p>
-<pre><code><span class="k">.shell-native</span> [data-web-tabs] { display: none; }
+      <p>Mark up what you already render, then hide each web control only where the app says it drew its counterpart: <code>data-shell-drawn</code> on <code>&lt;html&gt;</code> lists the roles it put on screen. A wide window keeps the page's own masthead and rails.</p>
+<pre><code><span class="k">[data-shell-drawn~="tabs"]</span> [data-web-tabs] { display: none; }
 <span class="k">main</span> { padding-bottom: var(--shell-inset-bottom, 0); }</code></pre>
     </div>
   </div>

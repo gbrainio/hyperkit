@@ -48,25 +48,72 @@ Mozilla/5.0 (iPhone; ...) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148
 Use it to leave something out of the app's pages or to read the build. Do not
 use it to decide whether to send declarations: send them always.
 
-The app marks the document so CSS can tell where it is:
+The app marks the document so CSS can tell where it is, and what the app
+drew for it:
 
 | On `<html>` | When | Use it to |
 |---|---|---|
-| `shell-toolbar` class | every window where the app draws a toolbar (not an iPad's wide window when the app sets `widePageChrome`: there the page is its own chrome and runs to the top of the screen) | hide web chrome the native toolbar replaces |
-| `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width | hide your web header and tab bar |
+| `data-shell-drawn="<roles>"` | set after the app draws the screen's chrome, and again whenever that changes (the window narrows or widens, a sheet rises, the page's items change, a back appears). The roles the app actually put on screen for this page, space-separated ([below](#what-the-app-drew)). Empty when it drew nothing; absent in a browser and in an app of 0.17.1 or earlier | hide a control of your own exactly when its native counterpart is on screen: `[data-shell-drawn~="add"] .web-add { display: none; }` |
+| `shell-toolbar` class | every window where the app draws a toolbar (not an iPad's wide window when the app sets `widePageChrome`: there the page is its own chrome and runs to the top of the screen) | layout: widths, insets, a header that sits under a toolbar. Not for hiding controls (use `data-shell-drawn`) |
+| `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width | layout at a phone's width. Not for hiding controls (use `data-shell-drawn`) |
 | `shell-drawer` class | a phone screen whose list is shown as a drawer | lay the list out for the drawer |
 | `--shell-inset-top` | set to the height of a Mac window's toolbar when the app has the page run under it (`ShellConfiguration.pageUnderBar`), so a sidebar the page draws is full height; `0px` or unset everywhere else | keep what the page draws clear of the bar: `padding-top: var(--shell-inset-top, 0px)` on each column, and paint what should stand behind the bar |
 | `--shell-inset-bottom` | set to the height the tab bar covers, and to `0px` when no bar covers the screen (a page that declares no tabs, a sheet or popover, a wide window, the keyboard up) | pad the bottom of the page |
 
 ```css
-.shell-native .site-header,
-.shell-native nav[data-shell-tabs] { display: none; }
+[data-shell-drawn~="tabs"] nav[data-shell-tabs],
+[data-shell-drawn~="add"] .web-add,
+[data-shell-drawn~="back"] .web-back { display: none; }
 body { padding-bottom: var(--shell-inset-bottom, 0px); }
 ```
 
 A build of 0.1.2 or earlier kept the last bar's height after the bar went
 away, on a page with no tabs and in a sheet. A browser never sets the
 variable, so the fallback in `var()` applies there.
+
+### What the app drew
+
+The app tells each page what it drew for it, so the page hides only what
+the app replaced. A page that hides its header under `shell-native` on the
+assumption that the app drew a bar, a gear with no native copy, or a plus
+on a page that declares no `add` item, is left with no way to do what the
+hidden control did. Hide by `data-shell-drawn` and that cannot happen.
+
+The roles, in this order:
+
+| Role | The app drew |
+|---|---|
+| `bar` | its bar over the page: a phone's or iPad's navigation bar, a Mac window's toolbar, a Mac sheet's own bar |
+| `title` | the page's title in that bar |
+| `title-menu` | the title as a menu of the page's `<nav data-shell-menu>` |
+| `back` | a way back: a pushed screen's ‹, a root's ‹ through the pages it showed before, or a phone root's declared `back` item |
+| `close` | a sheet's or popover's way out: ✕ on an iPhone and an iPad, Done on a Mac, or the page's own close item drawn in its place |
+| `drawer` | the button that pulls in the screen to the left |
+| `sidebar`, `inspector` | the folds at a wide window's edges |
+| `tabs` | the sections: a phone's tab bar, or a wide window's section switch |
+| `account` | you, at a wide window's trailing edge |
+| an item's name | each of the page's `data-shell-item`s the bar drew: `add`, `action`, `home`, `menu`, or any name the page gave. An item the bar had no room for (see "The toolbar's budget") is not listed, and neither is one a window leaves out (an item without `data-shell-toolbar` on a wide window) |
+
+A name with a space in it can not be a token and is never listed. The set
+is the one the screen has when it is the screen in view: a covered screen
+or one in a tab not showing keeps its own. A popover under the bar's title
+and the screen to the left (the drawer) have no bar of the app's, and are
+told an empty set.
+
+It is set once the page has first reported (a moment after it is parsed),
+and kept in step from then on; before that the attribute is absent, and on
+a LiveView navigation that keeps the document it is the last page's until
+the new one reports. The app's own check of it is in
+`Examples/Harness`, which taps through every kind of screen and reads it.
+
+A browser and an app of 0.17.1 or earlier never set it. A page that must
+keep hiding in such an app keys the old rule on the attribute's absence,
+so it never applies where the app speaks:
+
+```css
+.shell-native:not([data-shell-drawn]) .site-header { display: none; } /* 0.17.1 and earlier */
+[data-shell-drawn~="bar"] .site-header .title { display: none; }
+```
 
 ## 3. Declarations
 
@@ -149,7 +196,10 @@ Three places can say it. The first that speaks wins.
 2. The response, before it renders: `X-Shell-Present: sheet`
 3. The page: `<meta name="shell:present" content="sheet">`, or
    `data-shell-present="sheet"` on an element, for a page that arrived without
-   an HTTP response
+   an HTTP response. The page's word never opens a presentation: it keeps a
+   sheet or popover up while the flow goes on in it, and says how the flow's
+   landing goes (below). A page that declares `sheet` and is loaded in place
+   in an ordinary screen stays there, with that screen's way back.
 
 | Value | The app |
 |---|---|
@@ -308,11 +358,13 @@ link is tapped. A browser ignores it too. A page that also wants a browser to
 fetch ahead can add the web's own `<link rel="prefetch" href="/agents">`, which
 the app does not read: a prefetch hint is a fetch, and this is a live screen.
 
-**Links with no word.** On a phone, a same-origin link that goes deeper than
-the current path (`/threads` to `/threads/7`) pushes without being told. A link
-to a file (`download`), another window (`target`), another origin or a `#hash`
-never does. Say `data-shell="inline"` on a deeper link that should load in
-place.
+**Links with no word.** A same-origin link that goes deeper than the current
+path (`/threads` to `/threads/7`) pushes without being told, in a window of
+any width. On a wide window (768px and up) a link to one of the page's
+sidebar rows and a LiveView patch stay in place instead (see "The page's
+sidebar"). A link to a file (`download`), another window (`target`),
+another origin or a `#hash` never pushes. Say `data-shell="inline"` on a
+deeper link that should load in place.
 
 **A file to keep.** A same-origin link that says `download` is fetched by
 the app with the page's own session and handed to the system: the share
@@ -347,8 +399,11 @@ a new tab, as always.
 A same-origin link clicked with Command held (or the middle button) opens in a
 new window of the app, when the app opens windows
 (`configuration.openWindow`). That is the web's own convention, so there is
-no attribute for it. With no such hook, and in a build of 0.1.2 or earlier,
-it opens as a plain click would. A browser opens a new tab or window.
+no attribute for it. With no such hook it opens as a plain click would, as
+the link declares: a `sheet` link opens a sheet. A build of 0.17.1 or
+earlier left a declared link clicked with a modifier to WebKit, which
+loaded it as a link with no word, whatever it declared (a sheet's page on
+the screen, with no ✕); one of 0.1.2 or earlier opened it as a plain click. A browser opens a new tab or window.
 
 ### The page's header
 
@@ -363,21 +418,31 @@ The app draws the bar. The page says what goes in it.
 | `data-shell-title` | inside that header: the title element. Its text is the bar's title. A value on the header element itself (`<header data-shell-chrome="header" data-shell-title="Harbor">`) wins over it. |
 | `data-shell-subtitle` | inside that header: the line under the title, drawn under it on a phone |
 | `data-shell-item="<role>"`, `data-shell-label` | inside that header: a control the app draws as a toolbar button. A tap clicks your control. |
-| `data-shell-toolbar` | on such a control: draw it in a wide window's toolbar too. A wide window (768px and up) keeps the page's own header and rails, as a browser does, and draws only the items that say this. Hide your own copy of the control under the `shell-toolbar` class. A build of 0.5.1 or earlier draws none of the page's items on a wide window. `data-shell-toolbar="only"` keeps the item out of a phone's bar: it is the wide window's alone (a build of 0.11.0 or earlier draws it on a phone too). |
-| `data-shell-item="inspector"` | anywhere in the page: the show/hide of the page's trailing column (an inspector, a detail column). A wide window draws it at the toolbar's trailing edge and a tap clicks the element, as `data-shell-item="sidebar"` does for the sidebar at the leading edge. A phone's bar does not draw it. |
+| `data-shell-toolbar` | on such a control: draw it in a wide window's toolbar too. A wide window (768px and up) keeps the page's own header and rails, as a browser does, and draws only the items that say this. Hide your own copy of the control by `data-shell-drawn` (`[data-shell-drawn~="add"] .web-add`), not by the `shell-toolbar` class: the item may not be drawn (see the budget below). A build of 0.5.1 or earlier draws none of the page's items on a wide window. `data-shell-toolbar="only"` keeps the item out of a phone's bar: it is the wide window's alone (a build of 0.11.0 or earlier draws it on a phone too). |
+| `data-shell-priority="<integer>"` | on such a control: how much it matters when the bar has no room for all the page's items. Higher stays. Undeclared is 0; anything that is not an integer is 0. See "The toolbar's budget". A build of 0.17.1 or earlier ignores it and lets the system put what does not fit in an overflow menu. |
+| `data-shell-item="sidebar"`, `data-shell-item="inspector"` | anywhere in the page, header or not: the show/hide of the page's sidebar and of its trailing column (an inspector, a detail column). A wide window draws them at the toolbar's leading and trailing edges and a tap clicks the element. A phone's bar does not draw them, and neither does a sheet's. A build of 0.17.1 or earlier reads them only on a page that has a `data-shell-chrome="header"`, and draws them in a sheet too. |
 | `data-shell-chrome="<part>"` | any other web chrome the app replaces (`masthead`, `sidebar-toggle`) |
 
 A tap on a native toolbar button clicks the real element in the page. The
 server decides what a button does by what that element is.
 
-A sheet on a phone always has a ✕ unless its page declares its own close. Alone
-it stands at the bar's trailing edge. When the page puts an item of its own in
-the bar (Share, Save), the ✕ moves to the leading edge and the item keeps the
-trailing one, so the way out is never beside the action. A build of 0.12.4 or
-earlier drew the ✕ beside the item.
+A sheet or popover on an iPhone or iPad always has a ✕. Alone it stands at the
+bar's trailing edge. When the page puts an item of its own in the bar (Share,
+Save), the ✕ moves to the leading edge and the item keeps the trailing one,
+so the way out is never beside the action. A build of 0.12.4 or earlier drew
+the ✕ beside the item.
 
-A sheet on a Mac has a bar of its own across its top, under the window's
-toolbar: the sheet's title at its leading end, the page's own items beside the
+A page that declares its own close (`data-shell-item="close"`, or an item with
+the `close` icon) has it drawn where the ✕ would stand, and Escape clicks it.
+It stands in only where the bar draws it: one marked
+`data-shell-toolbar="only"` is a window's alone, and a sheet keeps its ✕. A
+sheet draws the page's items with or without `data-shell-toolbar`, on an iPad
+as on a phone. A build of 0.17.1 or earlier dropped, on an iPad, a sheet's
+close (and every item) that did not say `data-shell-toolbar`, while the ✕
+stood aside for it: the sheet had no way out but a drag.
+
+A sheet on a Mac, and any popover there but the title's, has a bar of its
+own across its top, under the window's toolbar: the sheet's title at its leading end, the page's own items beside the
 title, and Done at its trailing end, apart from them. Done, Escape and
 Command-period close the sheet. The title is the sheet page's: its header's
 title, else its `shell:title`, else its `<title>`, as a phone's sheet bar has
@@ -387,12 +452,80 @@ and the account item are a window's and are left out). A page that declares
 its own close (`data-shell-item="close"`, or an item with the `close` icon)
 has it at the trailing end in place of Done, and Escape clicks it. A sheet's
 page is narrower than a wide window, so it gets the `shell-toolbar` and
-`shell-native` classes and should hide the header the bar now draws. A build
+`shell-native` classes; it hides the parts of its header the bar now draws
+by `data-shell-drawn` (`title`, `close`, its items). A build
 of 0.17.1 or earlier titles a Mac sheet by its document first (a picture
 opened from a chat said the chat's name), draws none of the page's items in
 it, and floats a round ✕ over the top of the page that took a click only on
 the strokes of the ✕: a click anywhere else in its circle reached the page,
-and the sheet stayed. Escape closed it there too.
+and the sheet stayed. Escape closed it there too. A Mac popover of 0.17.1 or
+earlier had no bar and no way out but a click outside it.
+
+### A way out of every screen
+
+Every screen the app shows has a way out the app draws, whatever the page
+declares:
+
+| Screen | The way out |
+|---|---|
+| a pushed screen | ‹, which pops it. On a Mac, Command-[ too. |
+| a root that loaded another page in place (a link that stays in place, a sidebar row on a wide window, a flow's landing, a response that asked for a sheet while one was up) | ‹, which goes back to the page it showed before, at every width. The root keeps its own list of those pages; WebKit's history is not used. Command-[ too. |
+| a sheet | ✕ on an iPhone and an iPad, Done on a Mac (or the page's own close, drawn in its place); Escape and Command-period |
+| a popover | the same, in a bar of its own on a Mac; a phone draws it as a sheet |
+| a popover under the bar's title | a tap outside it, and Escape |
+| a root | its sections (the tab bar, the section switch) and the screen to its left |
+
+A root's list of earlier pages: each page the root showed before the one in
+view, as the page reported it, most recent last. The same page with another
+query (a filter, a sort) is not a new page. Going to the last page on the
+list by any means (‹, or the page's own link back) takes it off. A tab
+tapped, a tab tapped again, the screen to the left's pick, and an account
+switch start the list afresh: what the root shows then is the first of its
+own. A root with a list wears the bar even where its page declares no
+header (and on an iPad that sets `widePageChrome`), so its ‹ has somewhere to
+stand; a phone root's declared `back` item, where it has one, is drawn in
+its place. A build of 0.17.1 or earlier drew no ‹ on a root of a wide
+window, nor on a phone's root that declared no `back` item: a page loaded
+in place had no way back.
+
+Presentations that could not be shown are shown, or left with a way back:
+
+- A `sheet` asked for while a popover is up (a switcher's New) closes the
+  popover and rises once it has gone. A build of 0.17.1 or earlier held a
+  sheet it never showed.
+- A `popover` asked for from a sheet's page stands over the sheet. A build of
+  0.17.1 or earlier never showed it.
+- A response that says `sheet` or `popover` for a screen with a presentation
+  already up, for a screen in a tab not showing, or for the first page a
+  window or a tab loads, is loaded in place, as before; that screen now has
+  its ‹ (above) where it had none, or is a root.
+- A flow's landing that never reports (its load failed, its answer was not a
+  page) closes the sheet after ten seconds
+  (`ShellStackModel.landingLimit`). A build of 0.17.1 or earlier kept the
+  sheet up, blank.
+- An app whose build is below `X-Shell-Minimum-Build` and that has nowhere to
+  update from (`configuration.updateURL` unset) offers to open the page in
+  the browser. A build of 0.17.1 or earlier showed the card with no button.
+
+### The toolbar's budget
+
+A bar holds what fits. The app estimates the room its bar has (the window's
+width, less the way back, the folds, the title, the section switch and
+you) and draws the page's items in it by priority: `data-shell-priority`,
+highest first, and among equals the one the page put first. What does not
+fit is dropped, not put in an overflow menu (a Mac's ››, an iPhone's ⋯,
+where nobody finds it), and is not listed in `data-shell-drawn`, so the
+page keeps its own copy of it showing. The way back, the close, the folds,
+the drawer and the title are never in the budget. The room is measured
+again as the window changes width.
+
+Declare at most the items the page's most important screen needs, and rank
+them:
+
+```html
+<a href="/new" data-shell-item="add" data-shell-icon="plus" data-shell-toolbar data-shell-priority="10">New</a>
+<a href="/export" data-shell-item="export" data-shell-icon="square.and.arrow.down" data-shell-toolbar>Export</a>
+```
 
 ### Where the title leads
 
@@ -569,7 +702,7 @@ framework dispatches them from a few lines of JavaScript.
 | `phx:navigate` | `{ href, patch, pop }` | the URL changed in place. `patch: true` means the same page updated; `false` means a new page replaced it. `pop: true` for back and forward. |
 | `phx:page-loading-start` | `{ kind }` | a round trip started; the bar shows the platform's progress |
 | `phx:page-loading-stop` | none | it finished |
-| `phx:shell-action` | `{ name }` | run a native action the app registered under `name` |
+| `phx:shell-action` | `{ name }` | reserved: no action is defined, and any name does nothing |
 
 The names carry LiveView's `phx:` prefix because that is where they came from.
 They are the protocol's names now, whatever the server.
@@ -720,8 +853,9 @@ pixels, too many layers.
 
 Supported, and what Hyperkit is tested against. Nothing to add beyond the
 markup: LiveView fires all four events and keeps its socket at
-`window.liveSocket` in a generated app. Use `push_event(socket, "shell-action",
-%{name: "..."})` for a native action. See the [guide](../README.md).
+`window.liveSocket` in a generated app. `push_event(socket, "shell-action",
+%{name: "..."})` reaches the app, which defines no action yet: any name does
+nothing. See the [guide](../README.md).
 
 The [Elixir package](../elixir/README.md) in this repository does the server's
 few parts that are code: `Hyperkit.Shell.app?/2` and `build/2` read section 2's
@@ -844,4 +978,9 @@ Open the app against your server and confirm:
 4. A `data-shell="sheet"` link opens a sheet, and its last page closes it.
 5. Back from a pushed screen returns to the screen beneath, scrolled where it
    was.
-6. The same pages work in Safari with nothing native around them.
+6. Every screen you reach has a way out the app drew (‹, ✕, Done), and taking
+   it gets you back. A page loaded in place on a root has ‹.
+7. Each page hides only what `data-shell-drawn` says was drawn: open it at a
+   phone's width and a wide one, and nothing the page hid is missing from the
+   bar.
+8. The same pages work in Safari with nothing native around them.

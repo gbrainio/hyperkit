@@ -35,16 +35,26 @@ No new pages. Attributes on the markup you have:
   line `data-shell-subtitle`, its buttons `data-shell-item="<role>"`.
 - The person's own tab, if there is one: `data-shell-account`.
 
-## 3. Hide the web chrome under the shell's classes
+## 3. Hide what the app drew, and only that
 
 ```css
-.shell-native [data-shell-chrome="header"],
-.shell-native nav[data-shell-tabs] { display: none; }
+[data-shell-drawn~="tabs"] nav[data-shell-tabs],
+[data-shell-drawn~="title"] [data-shell-chrome="header"] [data-shell-title],
+[data-shell-drawn~="back"] .web-back,
+[data-shell-drawn~="add"] .web-add { display: none; }
 body { padding-bottom: var(--shell-inset-bottom, 0px); }
 ```
 
-`shell-native` is a phone-width window; `shell-toolbar` is every window the app
-opens. A wide window keeps the page's own masthead and rails.
+The app sets `data-shell-drawn` on `<html>` to the roles it put on screen for
+that page (protocol, "What the app drew"). Hide each control of your own by
+its role, never by `shell-native` or `shell-toolbar` alone: those say the
+window's width, for layout, not what was drawn. A whole header hidden under
+`shell-native` took its gear and its plus with it wherever the app drew no
+item for them.
+
+**Trap:** an item the toolbar had no room for is not drawn (protocol, "The
+toolbar's budget") and not listed: rank items with `data-shell-priority` and
+keep the web copy of each one hidden only by its own role.
 
 **Trap:** a nav that exists only for the app (a menu nav, a switcher list) must
 not show in a browser. Hide it by default and show it only where it belongs;
