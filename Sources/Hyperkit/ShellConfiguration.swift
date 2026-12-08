@@ -148,13 +148,6 @@ public struct ShellConfiguration {
 
     public var userAgentProduct: String = "Hyperkit"
 
-    /// Whether pages may turn speech into text with the device's own speech
-    /// models (protocol: "Dictation"): `window.shellDictation` and the
-    /// `shell:dictation` events. Off by default, because it asks for the
-    /// microphone: an app that turns it on needs
-    /// `NSMicrophoneUsageDescription` in its Info.plist, and on a Mac the
-    /// `com.apple.security.device.audio-input` entitlement.
-    public var dictation: Bool = false
 
     /// The user agent's suffix: the product token and the build.
     public var userAgentSuffix: String { "\(userAgentProduct)/\(build)" }

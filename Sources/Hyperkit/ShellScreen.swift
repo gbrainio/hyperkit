@@ -228,8 +228,8 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     let probesAllowed: Bool
     /// The probe running while the page asks for one (`ShellProbe`).
     private(set) var probe: ShellProbe?
-    /// Speech to text for the page, when the app offers it
-    /// (`ShellConfiguration.dictation`, protocol: "Dictation").
+    /// Speech to text for the page, in an app that can use the microphone
+    /// (`ShellDictation.supported`, protocol: "Dictation").
     private(set) var dictation: ShellDictation?
 
     public init(
@@ -239,7 +239,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         origin: URL? = nil,
         widePageChrome: Bool = false,
         probes: Bool = true,
-        dictation: Bool = false
+        dictation: Bool? = nil
     ) {
         self.origin = origin
         self.build = build
@@ -268,6 +268,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         ))
+        let dictation = dictation ?? ShellDictation.supported
         if dictation {
             // At the document's start: a page's own scripts find
             // `window.shellDictation` already there, and can offer it at once.

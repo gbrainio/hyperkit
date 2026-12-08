@@ -1507,13 +1507,13 @@ final class ProbeTests: XCTestCase {
         XCTAssertNil(off.probe, "an app that turns probes off gets none")
     }
 
-    func testAPageFindsDictationOnlyWhenTheAppOffersIt() async throws {
+    func testAPageFindsDictationOnlyWhereTheAppCanUseTheMicrophone() async throws {
         let page = "<!doctype html><html><head></head><body><p>hi</p></body></html>"
-        let off = ShellScreen(origin: URL(string: "https://x.test")!)
+        let off = ShellScreen(origin: URL(string: "https://x.test")!, dictation: false)
         off.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
         for _ in 0..<200 where off.state == nil { try await Task.sleep(for: .milliseconds(25)) }
         let none = try await off.webView.evaluateJavaScript("typeof window.shellDictation") as? String
-        XCTAssertEqual(none, "undefined", "a page in an app that does not offer it sees nothing, as in a browser")
+        XCTAssertEqual(none, "undefined", "a page in an app that cannot use the microphone sees nothing, as in a browser")
         XCTAssertNil(off.dictation)
 
         let on = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
@@ -1523,6 +1523,12 @@ final class ProbeTests: XCTestCase {
             "[window.shellDictation.available, window.shellDictation.state, document.documentElement.classList.contains('shell-dictation')].join()"
         ) as? String
         XCTAssertEqual(found, "true,idle,true")
+    }
+
+    func testDictationIsOfferedByAnAppThatExplainsTheMicrophone() {
+        // The test bundle says nothing of a microphone; an app that does gets it.
+        XCTAssertFalse(ShellDictation.supported(in: Bundle(for: Self.self)))
+        XCTAssertEqual(ShellScreen(origin: URL(string: "https://x.test")!).dictation != nil, ShellDictation.supported)
     }
 
     func testThePageHearsDictationAsWindowEventsAndItsStatusAsAnAnswer() async throws {

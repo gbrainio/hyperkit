@@ -690,8 +690,9 @@ pixels, too many layers.
 
 ### Dictation
 
-An app can let its pages turn speech into text with the device's own speech
-models (`ShellConfiguration.dictation = true`). The words are heard on the
+An app whose Info.plist says why it uses the microphone
+(`NSMicrophoneUsageDescription`) lets its pages turn speech into text with the
+device's own speech models; there is nothing else to turn on. The words are heard on the
 device and never leave it. Nothing is declared: a page that wants to offer it
 looks for the object the app puts on `window`, before any of the page's own
 scripts run:
@@ -701,8 +702,8 @@ if (window.shellDictation) { /* show a microphone */ }
 ```
 
 The `<html>` element also gets the `shell-dictation` class, so CSS can show
-the control with no script. In a browser, and in an app that does not turn
-it on, there is neither, and a page shows nothing (or offers a dictation of
+the control with no script. In a browser, and in an app without the
+microphone, there is neither, and a page shows nothing (or offers a dictation of
 its own: the Web Speech API, or audio sent to its server).
 
 | `window.shellDictation` | Does |
@@ -731,8 +732,8 @@ naming its `type`:
 app at a time. A page should keep what `end` gives it: a screen that stops
 showing stops listening, and the text is not said again.
 
-The app's Info.plist needs `NSMicrophoneUsageDescription`, and a Mac app the
-`com.apple.security.device.audio-input` entitlement. An app of 0.17.1 or
+A Mac app also needs the `com.apple.security.device.audio-input`
+entitlement, or every session ends in `denied`. An app of 0.17.1 or
 earlier has no `window.shellDictation`.
 
 ## 6. When something is wrong

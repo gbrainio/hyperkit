@@ -36,6 +36,17 @@ final class ShellDictation {
     private var interruption: NSObjectProtocol?
     #endif
 
+    /// Whether this app can offer dictation: it says why it uses the
+    /// microphone (`NSMicrophoneUsageDescription`), without which the system
+    /// ends an app that asks. No setting: an app that explains the
+    /// microphone gets dictation. A Mac app also needs the
+    /// `com.apple.security.device.audio-input` entitlement to be heard.
+    nonisolated static let supported = supported(in: .main)
+
+    nonisolated static func supported(in bundle: Bundle) -> Bool {
+        bundle.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil
+    }
+
     enum State: String { case idle, preparing, downloading, listening, stopping }
 
     init(webView: WKWebView) { self.webView = webView }
