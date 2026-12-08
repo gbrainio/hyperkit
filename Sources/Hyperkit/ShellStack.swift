@@ -1516,7 +1516,9 @@ public final class ShellStackModel: ObservableObject {
         // Warm screens, kept roots and the screens to the left too: they
         // must be current when shown.
         let offscreen = warm.map(\.screen).filter(isIdleWarm) + lanes.flatMap(\.kept) + lanes.compactMap(\.arriving) + lanes.compactMap(\.drawer)
-        for screen in allScreens + offscreen { screen.setSuspended(suspended) }
+        // Dictation goes on in the background: the app is put away, not
+        // the screen (protocol: "Dictation").
+        for screen in allScreens + offscreen { screen.setSuspended(suspended, keepsDictation: true) }
     }
 
     private func adopt(_ screen: ShellScreen) {

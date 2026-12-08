@@ -1531,6 +1531,32 @@ final class ProbeTests: XCTestCase {
         XCTAssertEqual(ShellScreen(origin: URL(string: "https://x.test")!).dictation != nil, ShellDictation.supported)
     }
 
+    func testDictationInTheBackgroundHoldsWhatThePageMissedAndHandsItOverOnReturn() async throws {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        screen.webView.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let dictation = try XCTUnwrap(screen.dictation)
+        _ = try await screen.webView.evaluateJavaScript(
+            "window.seen = []; addEventListener('shell:dictation', function(e) { seen.push(e.detail.type + ':' + (e.detail.text || e.detail.state || '')) }); 1")
+        dictation.awayChanged(true)
+        dictation.send(["type": "level", "level": 0.5])
+        dictation.send(["type": "transcript", "text": "one"])
+        dictation.send(["type": "state", "state": "listening"])
+        dictation.send(["type": "transcript", "text": "one two"])
+        XCTAssertEqual(dictation.held?.map { $0["type"] as? String }, ["state", "transcript"],
+                       "levels are dropped and only the newest transcript is kept")
+        // The app going away is not the screen going: it keeps hearing.
+        screen.setSuspended(true, keepsDictation: true)
+        dictation.awayChanged(false)
+        XCTAssertNil(dictation.held)
+        for _ in 0..<40 {
+            if (try await screen.webView.evaluateJavaScript("seen.length") as? Int) == 2 { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let seen = try await screen.webView.evaluateJavaScript("seen.join('|')") as? String
+        XCTAssertEqual(seen, "state:listening|transcript:one two")
+    }
+
     func testThePageHearsDictationAsWindowEventsAndItsStatusAsAnAnswer() async throws {
         let screen = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
         screen.webView.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: URL(string: "https://x.test/a")!)

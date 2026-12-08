@@ -2,6 +2,9 @@ import AVFoundation
 import Foundation
 import Speech
 import WebKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Speech to text for a page (protocol: "Dictation"). The page asks through
 /// `window.shellDictation` and hears back through `shell:dictation` window
@@ -49,7 +52,48 @@ final class ShellDictation {
 
     enum State: String { case idle, preparing, downloading, listening, stopping }
 
-    init(webView: WKWebView) { self.webView = webView }
+    /// While the app is in the background the page's process is
+    /// suspended, so what it would be told waits here: the newest
+    /// transcript (each says the whole of what was heard), and every state,
+    /// error and end. Levels are dropped; nobody is watching.
+    private(set) var held: [[String: Any]]?
+    #if os(iOS)
+    private var watchers: [NSObjectProtocol] = []
+    #endif
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        #if os(iOS)
+        let center = NotificationCenter.default
+        watchers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.awayChanged(true) }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.awayChanged(false) }
+            },
+        ]
+        #endif
+    }
+
+    deinit {
+        #if os(iOS)
+        for watcher in watchers { NotificationCenter.default.removeObserver(watcher) }
+        #endif
+    }
+
+    /// The app went to the background or came back. A session goes on
+    /// (with the `audio` background mode, iOS keeps the microphone open and
+    /// the app running); the page hears what it missed when it is back.
+    func awayChanged(_ away: Bool) {
+        if away {
+            if held == nil { held = [] }
+            return
+        }
+        guard let waiting = held else { return }
+        held = nil
+        for body in waiting { send(body) }
+    }
 
     // MARK: The page's requests
 
@@ -335,7 +379,16 @@ final class ShellDictation {
 
     // MARK: To the page
 
-    private func send(_ body: [String: Any]) {
+    func send(_ body: [String: Any]) {
+        if held != nil {
+            switch body["type"] as? String {
+            case "level": return
+            case "transcript": held!.removeAll { $0["type"] as? String == "transcript" }
+            default: break
+            }
+            held!.append(body)
+            return
+        }
         guard let webView,
               let data = try? JSONSerialization.data(withJSONObject: body),
               let json = String(data: data, encoding: .utf8)
