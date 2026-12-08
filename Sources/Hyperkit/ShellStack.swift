@@ -405,7 +405,8 @@ public final class ShellStackModel: ObservableObject {
         #endif
         let main = ShellLane(root: ShellScreen(
             userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
-            queries: configuration.queries, origin: origin, widePageChrome: pageWide, probes: configuration.probes))
+            queries: configuration.queries, origin: origin, widePageChrome: pageWide, probes: configuration.probes,
+            dictation: configuration.dictation))
         self.lanes = [main]
         self.visibleLaneID = main.id
         self.mainLaneID = main.id
@@ -750,6 +751,7 @@ public final class ShellStackModel: ObservableObject {
     }
 
     private func setRoot(_ next: ShellScreen, in i: Int) {
+        lanes[i].root.endDictation() // kept, not on show: it stops hearing
         lanes[i].kept.append(lanes[i].root)
         while lanes[i].kept.count > Self.keptLimit { lanes[i].kept.removeFirst().stop() }
         lanes[i].root = next
@@ -1458,7 +1460,8 @@ public final class ShellStackModel: ObservableObject {
     private func makeScreen() -> ShellScreen {
         let screen = ShellScreen(
             userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
-            queries: configuration.queries, origin: origin, widePageChrome: pageChromeOnWide, probes: configuration.probes)
+            queries: configuration.queries, origin: origin, widePageChrome: pageChromeOnWide, probes: configuration.probes,
+            dictation: configuration.dictation)
         adopt(screen)
         return screen
     }

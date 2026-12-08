@@ -1,0 +1,441 @@
+import AVFoundation
+import Foundation
+import Speech
+import WebKit
+
+/// Speech to text for a page (protocol: "Dictation"). The page asks through
+/// `window.shellDictation` and hears back through `shell:dictation` window
+/// events; the words are heard on the device, by the system's own speech
+/// models (`SpeechAnalyzer`), and never leave it.
+///
+/// One session runs at a time in the whole app: there is one microphone.
+/// A screen that starts one ends any other screen's first. A session ends
+/// when the page asks, when its screen is covered or put aside, when its
+/// document goes, and when the system takes the microphone away.
+@MainActor
+final class ShellDictation {
+    /// The session running, whichever screen it is on.
+    private static weak var active: ShellDictation?
+
+    private weak var webView: WKWebView?
+    private var state: State = .idle
+    /// Bumped by every start and end: work of a session that has ended
+    /// (a model download, a result still arriving) finds it changed and
+    /// says nothing.
+    private var generation = 0
+    private var audio: AVAudioEngine?
+    private var pump: AudioPump?
+    private var analyzer: SpeechAnalyzer?
+    private var results: Task<Void, Never>?
+    private var finalText = ""
+    private var volatileText = ""
+    private var engineName: String?
+    private var localeID: String?
+    private var lastLevel: CFAbsoluteTime = 0
+    #if os(iOS)
+    private var interruption: NSObjectProtocol?
+    #endif
+
+    enum State: String { case idle, preparing, downloading, listening, stopping }
+
+    init(webView: WKWebView) { self.webView = webView }
+
+    // MARK: The page's requests
+
+    /// One `{kind: "dictation", op, id?, locale?}` message from the page.
+    func handle(_ dict: [String: Any]) {
+        let id = dict["id"] as? Int
+        switch dict["op"] as? String {
+        case "status": Task { await status(id: id, locale: dict["locale"] as? String) }
+        case "start": start(locale: dict["locale"] as? String, vocabulary: dict["vocabulary"] as? [String] ?? [])
+        case "stop": Task { await stop(reason: "stopped") }
+        case "cancel": cancel(reason: "cancelled")
+        default: break
+        }
+    }
+
+    /// What the page can expect before it asks: whether the microphone may
+    /// be used, and which engine would hear which language.
+    private func status(id: Int?, locale: String?) async {
+        let wanted = locale.map(Locale.init(identifier:)) ?? Locale.current
+        let pick = await Self.module(for: wanted)
+        var body: [String: Any] = [
+            "type": "status",
+            "permission": Self.permission,
+            "available": pick != nil,
+            "state": state.rawValue,
+        ]
+        if let id { body["id"] = id }
+        if let pick {
+            body["engine"] = pick.engine
+            body["locale"] = pick.locale.identifier(.bcp47)
+            body["installed"] = await AssetInventory.status(forModules: [pick.module]) == .installed
+        }
+        send(body)
+    }
+
+    private static var permission: String {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: "granted"
+        case .denied: "denied"
+        default: "undetermined"
+        }
+    }
+
+    // MARK: A session
+
+    private func start(locale: String?, vocabulary: [String]) {
+        guard state == .idle else {
+            send(["type": "error", "code": "busy", "message": "Dictation is already running."])
+            return
+        }
+        if let other = Self.active, other !== self { other.cancel(reason: "taken") }
+        Self.active = self
+        generation += 1
+        let run = generation
+        finalText = ""
+        volatileText = ""
+        set(.preparing)
+        Task { await begin(run, locale: locale, vocabulary: vocabulary) }
+    }
+
+    private func begin(_ run: Int, locale: String?, vocabulary: [String]) async {
+        guard await AVAudioApplication.requestRecordPermission() else {
+            return fail(run, "denied", "The microphone is turned off for this app in Settings.")
+        }
+        guard run == generation else { return }
+        let wanted = locale.map(Locale.init(identifier:)) ?? Locale.current
+        guard let pick = await Self.module(for: wanted) else {
+            return fail(run, "unavailable", "Dictation is not available for \(wanted.identifier) on this device.")
+        }
+        engineName = pick.engine
+        localeID = pick.locale.identifier(.bcp47)
+        do {
+            if let request = try await AssetInventory.assetInstallationRequest(supporting: [pick.module]) {
+                guard run == generation else { return }
+                set(.downloading)
+                try await request.downloadAndInstall()
+            }
+            guard run == generation else { return }
+            guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [pick.module]) else {
+                return fail(run, "unavailable", "The speech model takes no audio this device records.")
+            }
+            let (inputs, feed) = AsyncStream<AnalyzerInput>.makeStream()
+            // Words the page expects (names, technical terms) bias what is
+            // heard. The analyzer takes them for any module; one that does
+            // not use them hears as it would without.
+            let context = AnalysisContext()
+            let words = vocabulary.prefix(100).map { String($0.prefix(64)) }.filter { !$0.isEmpty }
+            if !words.isEmpty { context.contextualStrings[.general] = Array(words) }
+            let analyzer = SpeechAnalyzer(modules: [pick.module])
+            self.analyzer = analyzer
+            if !words.isEmpty { try await analyzer.setContext(context) }
+            let heard = pick.results()
+            results = Task { [weak self] in
+                do {
+                    for try await (text, isFinal) in heard {
+                        self?.heard(run, text, isFinal: isFinal)
+                    }
+                } catch {
+                    self?.fail(run, "failed", error.localizedDescription)
+                }
+            }
+            try await analyzer.prepareToAnalyze(in: format)
+            guard run == generation else { feed.finish(); return }
+            try startAudio(into: format, feed: feed, run: run)
+            try await analyzer.start(inputSequence: inputs)
+            guard run == generation else { return }
+            set(.listening)
+        } catch {
+            fail(run, "failed", error.localizedDescription)
+        }
+    }
+
+    /// Stops listening, lets the model finish what it heard, and hands the
+    /// page the whole text.
+    func stop(reason: String) async {
+        guard state != .idle, state != .stopping else { return }
+        let run = generation
+        set(.stopping)
+        stopAudio()
+        try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+        _ = await results?.value
+        guard run == generation else { return }
+        end(reason: reason)
+    }
+
+    /// Ends at once and keeps nothing still on its way.
+    func cancel(reason: String) {
+        guard state != .idle else { return }
+        stopAudio()
+        let analyzer = self.analyzer
+        Task { await analyzer?.cancelAndFinishNow() }
+        results?.cancel()
+        volatileText = ""
+        end(reason: reason)
+    }
+
+    private func end(reason: String) {
+        generation += 1
+        results = nil
+        analyzer = nil
+        if Self.active === self { Self.active = nil }
+        let text = finalText
+        set(.idle)
+        send(["type": "end", "reason": reason, "text": text])
+    }
+
+    private func fail(_ run: Int, _ code: String, _ message: String) {
+        guard run == generation, state != .idle else { return }
+        send(["type": "error", "code": code, "message": message])
+        stopAudio()
+        let analyzer = self.analyzer
+        Task { await analyzer?.cancelAndFinishNow() }
+        results?.cancel()
+        volatileText = ""
+        end(reason: "error")
+    }
+
+    private func heard(_ run: Int, _ text: String, isFinal: Bool) {
+        guard run == generation else { return }
+        if isFinal {
+            finalText += text
+            volatileText = ""
+        } else {
+            volatileText = text
+        }
+        send([
+            "type": "transcript",
+            "final": finalText,
+            "volatile": volatileText,
+            "text": finalText + volatileText,
+            "isFinal": isFinal,
+        ])
+    }
+
+    private func set(_ next: State) {
+        state = next
+        var body: [String: Any] = ["type": "state", "state": next.rawValue]
+        if let engineName { body["engine"] = engineName }
+        if let localeID { body["locale"] = localeID }
+        send(body)
+    }
+
+    // MARK: The microphone
+
+    private func startAudio(into format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation, run: Int) throws {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        // Play and record, mixed: a page's own sounds keep playing, and the
+        // speaker stays the speaker (record alone would route to the earpiece).
+        try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP])
+        try session.setActive(true)
+        interruption = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: session, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.stop(reason: "interrupted") }
+        }
+        #endif
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let natural = input.outputFormat(forBus: 0)
+        guard natural.sampleRate > 0, natural.channelCount > 0 else {
+            throw DictationError.noMicrophone
+        }
+        let pump = try AudioPump(from: natural, to: format, feed: feed) { [weak self] level in
+            DispatchQueue.main.async { self?.level(level, run: run) }
+        }
+        pump.install(on: input, format: natural)
+        engine.prepare()
+        try engine.start()
+        audio = engine
+        self.pump = pump
+    }
+
+    private func stopAudio() {
+        if let audio {
+            audio.inputNode.removeTap(onBus: 0)
+            audio.stop()
+        }
+        pump?.finish()
+        audio = nil
+        pump = nil
+        #if os(iOS)
+        if let interruption { NotificationCenter.default.removeObserver(interruption) }
+        interruption = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+
+    /// How loud, 0 to 1, about twenty times a second: enough for a page to
+    /// draw a microphone that moves with the voice.
+    private func level(_ level: Float, run: Int) {
+        guard run == generation, state == .listening else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastLevel >= 0.05 else { return }
+        lastLevel = now
+        send(["type": "level", "level": (Double(level) * 100).rounded() / 100])
+    }
+
+    // MARK: Which engine
+
+    struct Pick {
+        let module: any SpeechModule
+        let engine: String
+        let locale: Locale
+        /// Made only for a session: a stream starts reading the model's results.
+        let results: () -> AsyncThrowingStream<(String, Bool), Error>
+    }
+
+    /// The best model for the language: the newer transcriber where the
+    /// device has it, the dictation one (the keyboard's) everywhere else.
+    static func module(for locale: Locale) async -> Pick? {
+        if SpeechTranscriber.isAvailable,
+           let found = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+            let module = SpeechTranscriber(locale: found, preset: .progressiveTranscription)
+            return Pick(module: module, engine: "speech", locale: found, results: { stream(module.results) {
+                (String($0.text.characters), $0.isFinal)
+            } })
+        }
+        if let found = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
+            let module = DictationTranscriber(locale: found, preset: .progressiveLongDictation)
+            return Pick(module: module, engine: "dictation", locale: found, results: { stream(module.results) {
+                (String($0.text.characters), $0.isFinal)
+            } })
+        }
+        return nil
+    }
+
+    private static func stream<S: AsyncSequence & Sendable>(
+        _ source: S, _ map: @escaping @Sendable (S.Element) -> (String, Bool)
+    ) -> AsyncThrowingStream<(String, Bool), Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await element in source { continuation.yield(map(element)) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: To the page
+
+    private func send(_ body: [String: Any]) {
+        guard let webView,
+              let data = try? JSONSerialization.data(withJSONObject: body),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        webView.evaluateJavaScript("window.__shellDictation && window.__shellDictation(\(json));")
+    }
+
+    enum DictationError: LocalizedError {
+        case noMicrophone
+        var errorDescription: String? { "No microphone is connected." }
+    }
+
+    /// The page's half: `window.shellDictation`, there from the document's
+    /// start so a page can tell at once that it may offer dictation, and
+    /// the `shell:dictation` events it hears back on.
+    static let script = """
+    (function() {
+      if (window.shellDictation) { return; }
+      var post = function(msg) {
+        msg.kind = "dictation";
+        try { window.webkit.messageHandlers.shell.postMessage(msg); } catch (e) {}
+      };
+      var next = 1, waiting = {};
+      var api = {
+        available: true,
+        state: "idle",
+        start: function(opts) {
+          opts = opts || {};
+          post({op: "start", locale: opts.locale || null, vocabulary: Array.isArray(opts.vocabulary) ? opts.vocabulary.map(String) : []});
+        },
+        stop: function() { post({op: "stop"}); },
+        cancel: function() { post({op: "cancel"}); },
+        status: function(opts) {
+          return new Promise(function(resolve) {
+            var id = next++;
+            waiting[id] = resolve;
+            post({op: "status", id: id, locale: opts && opts.locale || null});
+          });
+        }
+      };
+      Object.defineProperty(window, "shellDictation", {value: api});
+      window.__shellDictation = function(detail) {
+        if (detail.type === "state") { api.state = detail.state; }
+        if (detail.type === "status" && detail.id && waiting[detail.id]) {
+          waiting[detail.id](detail);
+          delete waiting[detail.id];
+        }
+        window.dispatchEvent(new CustomEvent("shell:dictation", {detail: detail}));
+      };
+      var mark = function() { document.documentElement.classList.add("shell-dictation"); };
+      if (document.documentElement) { mark(); } else { document.addEventListener("DOMContentLoaded", mark); }
+    })();
+    """
+}
+
+/// The microphone's buffers, on the audio thread: converted to the format
+/// the model takes and handed to it, and measured for how loud they are.
+private final class AudioPump: @unchecked Sendable {
+    private let converter: AVAudioConverter?
+    private let target: AVAudioFormat
+    private let feed: AsyncStream<AnalyzerInput>.Continuation
+    private let onLevel: (Float) -> Void
+
+    init(from: AVAudioFormat, to: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation,
+         onLevel: @escaping (Float) -> Void) throws {
+        target = to
+        self.feed = feed
+        self.onLevel = onLevel
+        if from == to {
+            converter = nil
+        } else if let converter = AVAudioConverter(from: from, to: to) {
+            self.converter = converter
+        } else {
+            throw ShellDictation.DictationError.noMicrophone
+        }
+    }
+
+    func install(on node: AVAudioInputNode, format: AVAudioFormat) {
+        node.installTap(onBus: 0, bufferSize: 1024, format: format) { [self] buffer, _ in
+            onLevel(Self.loudness(buffer))
+            if let converted = convert(buffer) { feed.yield(AnalyzerInput(buffer: converted)) }
+        }
+    }
+
+    func finish() { feed.finish() }
+
+    private func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let converter else { return buffer }
+        let ratio = target.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
+        var given = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if given { status.pointee = .noDataNow; return nil }
+            given = true
+            status.pointee = .haveData
+            return buffer
+        }
+        return error == nil && out.frameLength > 0 ? out : nil
+    }
+
+    /// Root mean square of the first channel, as decibels from -50 (quiet
+    /// room) to 0, mapped to 0...1.
+    private static func loudness(_ buffer: AVAudioPCMBuffer) -> Float {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+        let n = Int(buffer.frameLength)
+        var sum: Float = 0
+        for i in 0..<n { sum += samples[i] * samples[i] }
+        let rms = (sum / Float(n)).squareRoot()
+        let db = 20 * log10(max(rms, 0.000_001))
+        return min(1, max(0, (db + 50) / 50))
+    }
+}

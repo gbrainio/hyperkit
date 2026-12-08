@@ -688,6 +688,53 @@ The app cannot see tiles WebKit failed to draw in time (blank blocks while
 scrolling); they come from what the report does show: too many nodes, too many
 pixels, too many layers.
 
+### Dictation
+
+An app can let its pages turn speech into text with the device's own speech
+models (`ShellConfiguration.dictation = true`). The words are heard on the
+device and never leave it. Nothing is declared: a page that wants to offer it
+looks for the object the app puts on `window`, before any of the page's own
+scripts run:
+
+```js
+if (window.shellDictation) { /* show a microphone */ }
+```
+
+The `<html>` element also gets the `shell-dictation` class, so CSS can show
+the control with no script. In a browser, and in an app that does not turn
+it on, there is neither, and a page shows nothing (or offers a dictation of
+its own: the Web Speech API, or audio sent to its server).
+
+| `window.shellDictation` | Does |
+|---|---|
+| `available` | `true` |
+| `state` | `idle`, `preparing`, `downloading`, `listening` or `stopping`: the last the app said |
+| `start({locale, vocabulary})` | asks for the microphone if it has not been asked for, and starts listening. `locale` is a BCP 47 tag; without one, the device's language. `vocabulary` is words the person is likely to say that a model may not know (names, technical terms; up to 100), given to the model as its context |
+| `stop()` | stops listening and lets the model finish what it heard: the last `transcript` and `end` follow |
+| `cancel()` | stops at once; `end` follows with what was final by then |
+| `status({locale})` | a promise of a `status` event: whether a session could start, before one is asked for |
+
+The app answers with `shell:dictation` window events, the `detail` of each
+naming its `type`:
+
+| `type` | `detail` | When |
+|---|---|---|
+| `status` | `permission` (`undetermined`, `granted`, `denied`), `available`, `engine`, `locale`, `installed` (the language's model is on the device), `state` | answering `status()` |
+| `state` | `state`, `engine`, `locale` | the session moved. `downloading` is the language's model being fetched, the first time only |
+| `transcript` | `final`, `volatile`, `text` (the two together), `isFinal` | words were heard. `final` is all the session has settled on; `volatile` is the model's guess at what follows, which it will revise. Show both, the guess lighter |
+| `level` | `level`, from 0 (quiet) to 1 | about twenty times a second while listening: draw a microphone that moves with the voice |
+| `error` | `code`, `message` | `denied` (no microphone), `unavailable` (no model for the language, or no microphone), `busy` (already listening), `failed` |
+| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `hidden` (its screen was covered or put aside, or the app was), `navigated` (its document went), `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
+
+`engine` is `speech` where the device has the newer transcriber and
+`dictation` (the keyboard's) where it does not. One session runs in the whole
+app at a time. A page should keep what `end` gives it: a screen that stops
+showing stops listening, and the text is not said again.
+
+The app's Info.plist needs `NSMicrophoneUsageDescription`, and a Mac app the
+`com.apple.security.device.audio-input` entitlement. An app of 0.17.1 or
+earlier has no `window.shellDictation`.
+
 ## 6. When something is wrong
 
 - An unknown attribute, value or header is ignored. The page loads as a page.
