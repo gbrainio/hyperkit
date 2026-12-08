@@ -656,6 +656,11 @@ public final class ShellStackModel: ObservableObject {
     public func openDrawer(_ laneID: UUID) {
         guard laneID == visibleLaneID, visible.path.isEmpty, let drawer = prepareDrawer(laneID) else { return }
         drawer.setSuspended(false)
+        // The page being covered gives up the keyboard: it would otherwise
+        // stand over the drawer, typing into a page that is out of reach.
+        #if os(iOS)
+        visible.root.webView.endEditing(true)
+        #endif
         drawerLaneID = laneID
     }
 
