@@ -105,6 +105,16 @@ switch to. A page with a single section can still declare it as a tab, to
 give it a screen to the left (`data-shell-root`, below). A build of 0.5.1 or
 earlier draws a bar of one.
 
+`data-shell-tabs="hidden"` keeps the tabs and hides the bar while this page is
+on top, as UIKit's `hidesBottomBarWhenPushed` does: a chat, whose composer is
+the bottom of a phone. The page pads by nothing (`--shell-inset-bottom` is 0),
+and going back to a page without it brings the bar back. A push still
+loading keeps the bar of the page beneath until it speaks. Prefer it to
+leaving the tabs out: a page with no tabs also loses a wide window's section
+switch and, as a tab's root, ends the other tabs' stacks. Any other value is
+the bar as usual. A browser ignores the value; a build of 0.12.5 or earlier
+shows the bar.
+
 A tab with `data-shell-root` has two pages: its `href` is the list you
 switch among, and its root is what the tab opens. On a phone the list is the
 screen to the left of the tab's root: a swipe in from the leading edge, or

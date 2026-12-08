@@ -127,6 +127,14 @@ public enum ShellBridge {
         );
       }
 
+      // `<nav data-shell-tabs="hidden">`: the tabs, declared as ever, on a
+      // screen that hides the bar while it is on top (UIKit's
+      // hidesBottomBarWhenPushed). Any other value is the bar as usual.
+      function readTabsHidden() {
+        var nav = document.querySelector("[data-shell-tabs]");
+        return !!nav && nav.getAttribute("data-shell-tabs") === "hidden";
+      }
+
       // The page's header, read the way the tabs are (design doc §5): the
       // name and its line from the header's own title stack, and every
       // control that names itself an item. Native draws the nav bar from
@@ -364,6 +372,10 @@ public enum ShellBridge {
           url: window.location.href,
           values: readValues(),
           tabs: readTabs(),
+          // The screen hides the bar while it is on top (a chat, whose
+          // composer is the bottom of a phone): its tabs still say the
+          // sections, for a wide window and for the screens beneath.
+          tabsHidden: readTabsHidden(),
           header: readHeader(),
           menu: readMenu(),
           warm: readWarm(),
@@ -644,7 +656,7 @@ public enum ShellBridge {
       function start() {
         mo.observe(document.documentElement, {
           subtree: true, childList: true,
-          attributes: true, attributeFilter: ["aria-selected", "aria-current", "data-shell-tab"]
+          attributes: true, attributeFilter: ["aria-selected", "aria-current", "data-shell-tab", "data-shell-tabs"]
         });
         // A page that grows or shrinks with no node added (a row shown, a
         // picture loaded) says its new height, so a sheet that fits it

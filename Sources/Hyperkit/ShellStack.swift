@@ -350,7 +350,12 @@ public final class ShellStackModel: ObservableObject {
     /// draws the bar by this, and the inset follows it.
     /// A bar is for switching: one tab alone draws none. Its screen to the
     /// left, if it names one (`data-shell-root`), is still there.
-    public var tabBarShown: Bool { !wideLayout && lineageTabs.count > 1 && !keyboardVisible }
+    /// A screen that hides the bar while it is on top
+    /// (`data-shell-tabs="hidden"`, a chat) has none either: its composer
+    /// sits on the safe area alone, and ‹ back brings the bar back.
+    public var tabBarShown: Bool {
+        !wideLayout && lineageTabs.count > 1 && !lineageTabsHidden && !keyboardVisible
+    }
 
     /// What every page should currently pad by: the bar's reach while the
     /// bar is drawn, else nothing (no tabs, a wide window, the keyboard in
@@ -959,6 +964,19 @@ public final class ShellStackModel: ObservableObject {
         return fallbackTabs // fresh lane still loading: bar stays planted
     }
 
+    /// Whether the top-most screen that has spoken hides the bar while it
+    /// is on top (`<nav data-shell-tabs="hidden">`, UIKit's
+    /// hidesBottomBarWhenPushed). The same rule as `lineageTabs`: a
+    /// still-loading push keeps the bar of the screen beneath until its
+    /// own state arrives, and a pop gives the bar back at once, the
+    /// screen beneath having spoken long ago.
+    public var lineageTabsHidden: Bool {
+        for screen in ([visible.root] + visible.path).reversed() {
+            if let state = screen.state { return state.tabsHidden }
+        }
+        return false
+    }
+
     /// A bar tap SWITCHES lanes — it never navigates an existing document.
     /// Existing lane: swap visibility (its whole stack, pushes included, is
     /// exactly as the user left it). No lane yet: create one loading the
@@ -1406,6 +1424,9 @@ public final class ShellStackModel: ObservableObject {
     public func pathDidChange(_ laneID: UUID) {
         guard laneID == visibleLaneID else { return }
         (visible.path.last ?? visible.root).setSuspended(false)
+        // A pop off a screen that hid the bar brings it back, and the
+        // pages pad by it again.
+        broadcastChromeInset()
         reconcileWarm() // the page popped asked for its own
     }
 
@@ -1793,6 +1814,7 @@ public struct ShellStack: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: model.lineageTabs)
+        .animation(.snappy(duration: 0.25), value: model.lineageTabsHidden)
         #if os(iOS)
         // Memory is short: the kept roots go, the ones in view stay.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
