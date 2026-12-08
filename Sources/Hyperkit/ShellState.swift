@@ -131,6 +131,16 @@ public struct ShellHeader: Codable, Equatable {
     /// moves across, as a sheet's Cancel does, so a tap meant for one is
     /// never the other.
     public var closeLeads: Bool { !trailing.isEmpty }
+    /// The page's own close (`data-shell-item="close"`, or an item drawn
+    /// as one): a sheet that declares it wears it in place of the app's.
+    public var close: ShellHeaderItem? { trailing.first(where: { $0.id == "close" || $0.icon == "close" }) }
+    /// What a Mac sheet's bar draws beside its title: the page's items, as
+    /// a phone's sheet bar draws them, less its close (the bar's way out)
+    /// and you (a window's, not a sheet's).
+    public var sheetItems: [ShellHeaderItem] {
+        let close = close
+        return trailing.filter { $0 != close && $0.id != "account" && $0.wideOnly != true }
+    }
     /// The sidebar's show/hide, which a wide layout draws at the leading edge.
     public var sidebar: ShellHeaderItem? { items.first(where: { $0.id == "sidebar" }) }
     /// The trailing column's show/hide, which a wide layout draws at the trailing edge.

@@ -1575,6 +1575,56 @@ final class SheetCloseTests: XCTestCase {
     }
 }
 
+/// A sheet's bar, on a Mac as on a phone: its own page's title, its page's
+/// items apart from its way out, and Done that closes the sheet.
+@MainActor
+final class SheetBarTests: XCTestCase {
+    func testASheetIsTitledByItsHeaderThenItsDocumentNeverThePageBeneath() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        // A picture opened from a chat keeps the chat's document title; its
+        // header names the picture, and that is the bar's title.
+        XCTAssertEqual(model.sheetTitle(document: "Weekly sync · Team", header: "photo.png"), "photo.png")
+        XCTAssertEqual(model.sheetTitle(document: "Picture viewer", header: nil), "Picture viewer")
+        XCTAssertEqual(model.sheetTitle(document: "Picture viewer", header: "  "), "Picture viewer", "a blank header says nothing")
+        XCTAssertEqual(model.sheetTitle(document: nil, header: nil), "")
+        model.titleTransform = { $0.uppercased() }
+        XCTAssertEqual(model.sheetTitle(document: "a", header: "b"), "B", "the app's transform applies")
+    }
+
+    func testASheetBarCarriesThePagesItemsApartFromItsClose() {
+        let share = ShellHeaderItem(id: "action", label: "Share", icon: "share")
+        let close = ShellHeaderItem(id: "close", label: "Close", icon: "close")
+        let you = ShellHeaderItem(id: "account", label: "Ada")
+        let wideOnly = ShellHeaderItem(id: "find", label: "Find", wideOnly: true)
+        let back = ShellHeaderItem(id: "back", label: "Back")
+        let header = ShellHeader(items: [back, share, close, you, wideOnly])
+        XCTAssertEqual(header.sheetItems, [share], "the page's items, not its close, you, a window's only item or the way back")
+        XCTAssertEqual(header.close, close, "a page that declares its close keeps it")
+        XCTAssertEqual(ShellHeader(items: [ShellHeaderItem(id: "x", label: "Shut", icon: "close")]).close?.label, "Shut",
+                       "an item drawn as close is the close")
+        XCTAssertNil(ShellHeader(items: [share]).close, "no close declared: the bar draws Done")
+    }
+
+    func testDoneClosesTheSheetWhetherItsPageHasReportedOrNot() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.present(URL(string: "https://x.test/chats/1/pictures/2")!, as: .sheet)
+        XCTAssertNotNil(model.sheet)
+        XCTAssertTrue(model.dismissTop(), "Done (and Escape, Command-period) before the page reports")
+        XCTAssertNil(model.sheet)
+
+        model.present(URL(string: "https://x.test/chats/1/pictures/2")!, as: .sheet)
+        let sheet = model.sheet!
+        var values: [String: String?] = [:]
+        values["present"] = "sheet"
+        values["title"] = "Weekly sync · Team"
+        sheet.onEvent?(sheet, .state(ShellState(url: "https://x.test/chats/1/pictures/2", values: values, tabs: [])))
+        XCTAssertNotNil(model.sheet)
+        XCTAssertTrue(model.dismissTop())
+        XCTAssertNil(model.sheet, "Done closes the sheet, not the screen beneath")
+        XCTAssertEqual(model.lanes.first?.path.count, 0, "and nothing beneath it")
+    }
+}
+
 #if os(macOS)
 /// A page's file input (`<input type=file>`) opens the system's Open panel on
 /// a Mac. WebKit asks the UI delegate for it and does nothing without an

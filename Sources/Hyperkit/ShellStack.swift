@@ -556,6 +556,19 @@ public final class ShellStackModel: ObservableObject {
         return title
     }
 
+    /// A sheet's title, on every platform: its page's header title, else
+    /// its document's (`shell:title`, else `<title>`), as a phone's sheet
+    /// bar has it. Never the wide window's rule, which starts from the
+    /// document: a page shown in a sheet often keeps the title of the page
+    /// it was opened from (a picture over a chat), and a Mac sheet's bar
+    /// said the chat's name (0.17.1 and earlier).
+    public func sheetTitle(document: String?, header: String?) -> String {
+        if let header, !header.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return titleTransform(header)
+        }
+        return titleTransform(document ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The app's sections, for a wide window's toolbar switch: the bar's
     /// tabs without Account, which stands apart as you, top right, the
     /// way the web's masthead has Workspaces | Tools in the middle and
@@ -1848,8 +1861,17 @@ public struct ShellStack: View {
                     // while the landing loads beneath: the landing never
                     // paints in the sheet.
                     .opacity(model.sheetConcealed ? 0 : 1)
+                    #if os(iOS)
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
-                    .modifier(PresentedClose(screen: screen, model: model))
+                    #endif
+            } bar: {
+                // A Mac sheet has no bar of the platform's that holds a
+                // toolbar item: it draws only the title, puts an action at
+                // its foot and drops the rest. So the sheet draws its own
+                // bar (`SheetBar`); a phone's sheet uses its stack's.
+                #if os(macOS)
+                SheetBar(screen: screen, model: model)
+                #endif
             }
             // A presentation is a tree of its own: the accent set on the
             // shell does not reach it.
@@ -2250,19 +2272,15 @@ struct ScreenChrome: ViewModifier {
         return screen.sidebarEdge + 20
     }
 
-    /// Where a sheet's ✕ stands: a Mac sheet's toolbar drops a
-    /// `.primaryAction` item (the app's own report counted one item, the
-    /// title, with the close declared), and keeps a cancellation action.
-    /// On a phone it is at the trailing edge alone, and at the leading edge
-    /// when the page puts its own action there (`ShellHeader.closeLeads`):
-    /// ✕ beside Share was one slip from the other.
+    /// Where a phone's sheet's ✕ stands: at the trailing edge alone, and
+    /// at the leading edge when the page puts its own action there
+    /// (`ShellHeader.closeLeads`): ✕ beside Share was one slip from the
+    /// other. A Mac sheet draws its own bar (`SheetBar`).
+    #if os(iOS)
     private var closePlacement: ToolbarItemPlacement {
-        #if os(macOS)
-        .cancellationAction
-        #else
         (header?.closeLeads ?? false) ? .topBarLeading : .primaryAction
-        #endif
     }
+    #endif
 
     private var titleAlignment: HorizontalAlignment { titleLeads ? .leading : .center }
 
@@ -2553,11 +2571,11 @@ struct ScreenChrome: ViewModifier {
                 // unless the page declares its own close. A Mac page has no
                 // phone header to take ✕ from, and a Mac sheet has no swipe,
                 // so the store's sheet could not be closed at all.
-                // On a Mac the sheet draws its own ✕ (`PresentedClose`); a
-                // toolbar close there stood as a second one, at the sheet's
-                // foot.
+                // A Mac sheet draws its own bar, with Done (`SheetBar`): its
+                // stack's bar holds no toolbar items, and a close there
+                // stood at the sheet's foot.
                 #if os(iOS)
-                if presented, !(header?.trailing ?? []).contains(where: { $0.id == "close" || $0.icon == "close" }) {
+                if presented, header?.close == nil {
                     ToolbarItem(placement: closePlacement) {
                         Button {
                             _ = model.dismissTop()
@@ -2753,43 +2771,90 @@ struct SectionSwitch: NSViewRepresentable {
 }
 #endif
 
-/// A Mac sheet's ✕, drawn in the sheet: its NavigationStack materializes
-/// no toolbar items at all (the app's own report counted none on the sheet
-/// window, title included), so the toolbar's close never appeared and the
-/// only way out was Escape. A page that declares its own close keeps it. On a phone the
-/// toolbar's ✕ stands, and this draws nothing.
-struct PresentedClose: ViewModifier {
+#if os(macOS)
+/// A Mac sheet's bar: its page's title, its page's items, and its way out
+/// at the trailing end. A Mac sheet's own bar (a navigation stack's) draws
+/// the title alone: it drops a toolbar's `.primaryAction` and
+/// `.navigation` items and puts its actions at the sheet's foot. 0.17.1
+/// and earlier floated a ✕ over the page instead, which took a click only
+/// on the strokes of its glyph: a click anywhere else in its circle went
+/// to the page, and the sheet stayed.
+///
+/// Done dismisses the sheet (`dismissTop`), and is the sheet's cancel
+/// action, so Escape and Command-period are Done too. A page that declares
+/// its own close keeps it: that close stands where Done would, clicks the
+/// page's control, and takes Escape. The page's other items stand at the
+/// leading end, apart from the way out, as a phone's sheet keeps ✕ away
+/// from the page's action.
+struct SheetBar: View {
     @ObservedObject var screen: ShellScreen
     let model: ShellStackModel
     @Environment(\.shellConfiguration) private var type
 
-    private var declaresClose: Bool {
-        (screen.state?.header?.trailing ?? []).contains(where: { $0.id == "close" || $0.icon == "close" })
+    private var header: ShellHeader? { screen.state?.header }
+    private var title: String { model.sheetTitle(document: screen.state?.title, header: header?.title) }
+
+    /// The page's large heading is on screen and says what the bar would
+    /// (the rule a phone's bar has): the title steps aside for it.
+    private var headingShown: Bool {
+        guard screen.headingKnown else { return true }
+        return screen.headingVisible && screen.headingText.caseInsensitiveCompare(title) == .orderedSame
     }
 
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content.overlay(alignment: .topTrailing) {
-            if !declaresClose {
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(header?.sheetItems ?? []) { item in
                 Button {
-                    _ = model.dismissTop()
+                    screen.activate(item: item.id)
                 } label: {
-                    Image(systemName: ShellIconMap.symbol(for: "close"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 28, height: 28)
+                    if let icon = item.icon {
+                        Label(item.label, systemImage: ShellIconMap.symbol(for: icon))
+                            .labelStyle(.iconOnly)
+                    } else {
+                        Text(item.label)
+                    }
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
+                .help(item.label)
+                .fixedSize()
+            }
+            Text(title)
+                .font(type.font(size: 13, weight: .semibold, relativeTo: .headline))
+                .foregroundStyle(Color.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .opacity(headingShown ? 0 : 1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if let close = header?.close {
+                Button {
+                    screen.activate(item: close.id)
+                } label: {
+                    Text(close.label.isEmpty ? "Close" : close.label)
+                }
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Close")
-                .padding(12)
+                .fixedSize()
+            } else {
+                Button("Done") {
+                    _ = model.dismissTop()
+                }
+                .keyboardShortcut(.cancelAction)
+                .fixedSize()
             }
         }
-        #else
-        content
-        #endif
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .font(type.font(size: 13, weight: .medium, relativeTo: .body))
+        .padding(.horizontal, 12)
+        .frame(height: 52)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).allowsHitTesting(false)
+        }
+        .animation(.easeInOut(duration: 0.18), value: headingShown)
     }
 }
+#endif
 
 /// The place's mark in the bar: a picture the page drew, a picture at a
 /// URL, or a lettered badge in the page's colours, 22pt and rounded.
@@ -3038,8 +3103,10 @@ enum SheetFit {
     }
 
     /// A sheet's navigation stack, sized: detents and the drag indicator
-    /// on iOS, the sheet window's frame on a Mac (`Settle` says when).
-    struct Sheet<Page: View>: View {
+    /// on iOS, the sheet window's frame on a Mac (`Settle` says when). On
+    /// a Mac the page stands under `bar`, the sheet's own, and not in a
+    /// navigation stack, whose bar there holds no toolbar items.
+    struct Sheet<Page: View, Bar: View>: View {
         @ObservedObject var screen: ShellScreen
         let limit: CGFloat
         /// A form in the middle of a wide window, not a sheet at the bottom.
@@ -3047,17 +3114,20 @@ enum SheetFit {
         /// The sheet is going away: it keeps its height while it goes.
         let leaving: Bool
         @ViewBuilder let page: Page
+        @ViewBuilder let bar: Bar
         @State private var top: CGFloat? = SheetFit.lastTop
         @State private var settle: Settle
         @State private var arrived = false
         @State private var keyboardMoving = false
 
-        init(screen: ShellScreen, limit: CGFloat, wide: Bool, leaving: Bool, @ViewBuilder page: () -> Page) {
+        init(screen: ShellScreen, limit: CGFloat, wide: Bool, leaving: Bool,
+             @ViewBuilder page: () -> Page, @ViewBuilder bar: () -> Bar) {
             self.screen = screen
             self.limit = limit
             self.wide = wide
             self.leaving = leaving
             self.page = page()
+            self.bar = bar()
             _settle = State(initialValue: Settle(opening: SheetFit.lastTop.flatMap {
                 SheetFit.height(sheet: screen.state?.sheet, content: screen.state?.height,
                                 chrome: SheetFit.chrome(top: $0, bottom: SheetFit.bottom(wide: wide)), limit: limit)
@@ -3071,22 +3141,32 @@ enum SheetFit {
             }
         }
 
-        var body: some View {
-            NavigationStack {
-                // What stands above the page: the inset of a view under it
-                // that runs up under the bar, in the same layout pass as
-                // the page, so the sheet's slide and the keyboard (which
-                // only ever take room at the bottom) do not enter it.
-                page.background {
-                    Color.clear
-                        .ignoresSafeArea(.container, edges: .top)
-                        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top.rounded() } action: { now in
-                            guard now > 0 else { return }
-                            top = now
-                            SheetFit.lastTop = now
-                        }
-                }
+        /// The page, and what stands above it: the inset of a view under it
+        /// that runs up under the bar, in the same layout pass as the page,
+        /// so the sheet's slide and the keyboard (which only ever take room
+        /// at the bottom) do not enter it.
+        private var measured: some View {
+            page.background {
+                Color.clear
+                    .ignoresSafeArea(.container, edges: .top)
+                    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top.rounded() } action: { now in
+                        guard now > 0 else { return }
+                        top = now
+                        SheetFit.lastTop = now
+                    }
             }
+        }
+
+        @ViewBuilder private var stacked: some View {
+            #if os(macOS)
+            measured.safeAreaInset(edge: .top, spacing: 0) { bar }
+            #else
+            NavigationStack { measured }
+            #endif
+        }
+
+        var body: some View {
+            stacked
             .onChange(of: target, initial: true) { _, wanted in settle.ask(wanted) }
             // Still once it has arrived and the keyboard is not moving, and
             // again each time the keyboard has done moving; never while it

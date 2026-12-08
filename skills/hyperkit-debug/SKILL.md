@@ -86,3 +86,23 @@ is built.
   given a new height while it rises, while the keyboard moves or while it
   closes was stood the whole screen tall by UIKit; change it only once it
   is still (`SheetFit.Settle`).
+
+## Mac traps
+
+- A UI test's `click()` lands on the centre of a control, so a control that
+  takes clicks only on its drawn glyph passes it and fails a person. A
+  plain-style SwiftUI button over a web view (a framed symbol, a glass circle
+  behind it) took a click only on the strokes of its ✕; a click anywhere
+  else in the circle went to the page. Click off-centre too
+  (`coordinate(withNormalizedOffset:)` near the edge), and give a control a
+  bordered or glass button style, whose whole capsule is the button.
+- A Mac sheet's navigation stack draws its title in a bar and nothing else:
+  `.navigation`, `.principal` and `.primaryAction` items are dropped, and
+  `.automatic`, `.cancellationAction` and `.confirmationAction` go to the
+  sheet's foot. Read a sheet's tree (`app.sheets.firstMatch.debugDescription`)
+  before trusting a toolbar item to be there; the sheet window's `toolbar` is
+  nil, and the main window's toolbar, with the page beneath's title, shows
+  above the sheet.
+- A throwaway macOS host app with a UI test target drives the Mac when no
+  one is at it: `xcodebuild test` activates the app, clicks and types. It
+  needs the display awake and unlocked.

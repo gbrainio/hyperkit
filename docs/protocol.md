@@ -376,6 +376,24 @@ the bar (Share, Save), the ✕ moves to the leading edge and the item keeps the
 trailing one, so the way out is never beside the action. A build of 0.12.4 or
 earlier drew the ✕ beside the item.
 
+A sheet on a Mac has a bar of its own across its top, under the window's
+toolbar: the sheet's title at its leading end, the page's own items beside the
+title, and Done at its trailing end, apart from them. Done, Escape and
+Command-period close the sheet. The title is the sheet page's: its header's
+title, else its `shell:title`, else its `<title>`, as a phone's sheet bar has
+it, never the page beneath. The items are the ones a phone's sheet bar draws
+(`data-shell-toolbar` is not needed in a sheet; `data-shell-toolbar="only"`
+and the account item are a window's and are left out). A page that declares
+its own close (`data-shell-item="close"`, or an item with the `close` icon)
+has it at the trailing end in place of Done, and Escape clicks it. A sheet's
+page is narrower than a wide window, so it gets the `shell-toolbar` and
+`shell-native` classes and should hide the header the bar now draws. A build
+of 0.17.1 or earlier titles a Mac sheet by its document first (a picture
+opened from a chat said the chat's name), draws none of the page's items in
+it, and floats a round ✕ over the top of the page that took a click only on
+the strokes of the ✕: a click anywhere else in its circle reached the page,
+and the sheet stayed. Escape closed it there too.
+
 ### Where the title leads
 
 The bar's title can lead somewhere, two ways.
@@ -601,7 +619,8 @@ A page needs to do nothing for either. It should expect to stay connected
 while off screen, and not treat a connection as someone looking.
 
 On an iPad a sheet is titled as a phone's is: by its own header, centred,
-not by the document of the page under it.
+not by the document of the page under it. On a Mac too, at the leading end of
+the sheet's own bar (see "The page's header").
 
 ### Where a launch opens
 
