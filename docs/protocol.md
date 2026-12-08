@@ -311,6 +311,12 @@ The app draws the bar. The page says what goes in it.
 A tap on a native toolbar button clicks the real element in the page. The
 server decides what a button does by what that element is.
 
+A sheet on a phone always has a ✕ unless its page declares its own close. Alone
+it stands at the bar's trailing edge. When the page puts an item of its own in
+the bar (Share, Save), the ✕ moves to the leading edge and the item keeps the
+trailing one, so the way out is never beside the action. A build of 0.12.4 or
+earlier drew the ✕ beside the item.
+
 ### Where the title leads
 
 The bar's title can lead somewhere, two ways.

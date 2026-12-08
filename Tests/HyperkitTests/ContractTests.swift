@@ -1464,6 +1464,21 @@ final class BottomInsetTests: XCTestCase {
     }
 }
 
+/// A sheet's ✕ is never beside the page's own action: alone it trails, and
+/// with an action in the bar it leads.
+final class SheetCloseTests: XCTestCase {
+    func testCloseLeadsOnlyBesideThePagesOwnAction() {
+        XCTAssertFalse(ShellHeader().closeLeads, "alone, ✕ trails")
+        XCTAssertFalse(
+            ShellHeader(items: [ShellHeaderItem(id: "back", label: "Back")]).closeLeads,
+            "the way back is not an action beside it"
+        )
+        XCTAssertTrue(
+            ShellHeader(items: [ShellHeaderItem(id: "action", label: "Share", icon: "square.and.arrow.up")]).closeLeads
+        )
+    }
+}
+
 #if os(macOS)
 /// A page's file input (`<input type=file>`) opens the system's Open panel on
 /// a Mac. WebKit asks the UI delegate for it and does nothing without an
