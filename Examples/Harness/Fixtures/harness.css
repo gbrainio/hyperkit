@@ -1,0 +1,16 @@
+:root { accent-color: #2f6f4f; color-scheme: light dark; font: 15px -apple-system, system-ui, sans-serif; }
+body { margin: 0; padding: 16px 20px calc(24px + var(--shell-inset-bottom, 0px)); }
+#drawn { font: 13px ui-monospace, monospace; padding: 6px 8px; background: rgba(127,127,127,.15); border-radius: 6px; }
+a { display: block; padding: 5px 0; }
+header[data-shell-chrome] { display: flex; gap: 12px; align-items: center; border-bottom: 1px solid rgba(127,127,127,.3); padding-bottom: 8px; }
+header[data-shell-chrome] a { display: inline-block; padding: 4px 0; }
+nav[data-shell-tabs] { display: flex; gap: 16px; }
+nav[data-shell-tabs] a { display: inline-block; }
+aside[data-shell-sidebar] { border-right: 1px solid rgba(127,127,127,.3); padding-right: 12px; margin-bottom: 12px; }
+
+/* Rule 2: a page hides its own copy of a control only where the app says
+   it drew one. Never under .shell-native or .shell-toolbar alone. */
+[data-shell-drawn~="tabs"] nav[data-shell-tabs] { display: none; }
+[data-shell-drawn~="add"] .web-add { display: none; }
+[data-shell-drawn~="action"] .web-action { display: none; }
+[data-shell-drawn~="close"] .web-close { display: none; }
