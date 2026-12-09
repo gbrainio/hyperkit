@@ -46,6 +46,9 @@ const DOCS = [
   { src: "docs/interfaces.md", path: "docs/interfaces/", nav: "Interfaces", kicker: "Reference",
     heading: "The two transports", label: "Reference",
     lede: "What LiveView's JavaScript runtime and WebKit each fire, what each cannot see, and the narrow protocol between them." },
+  { src: "docs/extensions.md", path: "docs/extensions/", nav: "Extensions", kicker: "Reference",
+    heading: "Extensions", label: "Reference",
+    lede: "What the app adds to HTML that a browser cannot do on the device, starting with speech to text: its four parts and where each lives." },
   { src: "LICENSE", path: "license/", nav: "License", kicker: "License", heading: "MIT License",
     label: "License", lede: "Hyperkit's code is free to use, change and ship, with the copyright notice kept. The GBrain name, marks and robot pictures on this site are not covered by it.", plain: true },
 ];

@@ -22,7 +22,8 @@ import UIKit
 /// is told (`shown`) so its page may take it. A session ends when a page
 /// asks, and when the system takes the microphone away.
 @MainActor
-final class ShellDictation {
+public final class ShellDictation: ShellExtension {
+    public static let kind = "dictation"
     /// What happened to the microphone, for Console (subsystem Hyperkit).
     nonisolated static let log = Logger(subsystem: "Hyperkit", category: "dictation")
     /// The session running, whichever screen it is on. Held here, not by
@@ -68,9 +69,9 @@ final class ShellDictation {
     /// ends an app that asks. No setting: an app that explains the
     /// microphone gets dictation. A Mac app also needs the
     /// `com.apple.security.device.audio-input` entitlement to be heard.
-    nonisolated static let supported = supported(in: .main)
+    nonisolated static let supported = available(in: .main)
 
-    nonisolated static func supported(in bundle: Bundle) -> Bool {
+    public nonisolated static func available(in bundle: Bundle) -> Bool {
         bundle.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil
     }
 
@@ -85,7 +86,7 @@ final class ShellDictation {
     private var watchers: [NSObjectProtocol] = []
     #endif
 
-    init(webView: WKWebView) {
+    public init(page webView: WKWebView) {
         self.webView = webView
         self.screenPage = webView
         ShellMicrophones.register(webView)
@@ -125,7 +126,7 @@ final class ShellDictation {
     // MARK: The page's requests
 
     /// One `{kind: "dictation", op, id?, locale?}` message from the page.
-    func handle(_ dict: [String: Any]) {
+    public func receive(_ dict: [String: Any]) {
         let id = dict["id"] as? Int
         // The session is the app's: stop and cancel reach it from any page.
         let session = Self.active ?? self
@@ -166,7 +167,7 @@ final class ShellDictation {
 
     /// This screen's page came back into view: it hears whether a session
     /// is running, wherever it is, so it may take it.
-    func shown() {
+    public func shown() {
         Self.post(["type": "shown", "state": (Self.active?.state ?? state).rawValue], to: screenPage)
     }
 
@@ -695,7 +696,7 @@ final class ShellDictation {
     /// The page's half: `window.shellDictation`, there from the document's
     /// start so a page can tell at once that it may offer dictation, and
     /// the `shell:dictation` events it hears back on.
-    static let script = """
+    public static let script = """
     (function() {
       if (window.shellDictation) { return; }
       var post = function(msg) {

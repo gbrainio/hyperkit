@@ -1509,14 +1509,14 @@ final class ProbeTests: XCTestCase {
 
     func testAPageFindsDictationOnlyWhereTheAppCanUseTheMicrophone() async throws {
         let page = "<!doctype html><html><head></head><body><p>hi</p></body></html>"
-        let off = ShellScreen(origin: URL(string: "https://x.test")!, dictation: false)
+        let off = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [])
         off.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
         for _ in 0..<200 where off.state == nil { try await Task.sleep(for: .milliseconds(25)) }
         let none = try await off.webView.evaluateJavaScript("typeof window.shellDictation") as? String
         XCTAssertEqual(none, "undefined", "a page in an app that cannot use the microphone sees nothing, as in a browser")
         XCTAssertNil(off.dictation)
 
-        let on = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        let on = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
         on.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
         for _ in 0..<200 where on.state == nil { try await Task.sleep(for: .milliseconds(25)) }
         let found = try await on.webView.evaluateJavaScript(
@@ -1527,7 +1527,7 @@ final class ProbeTests: XCTestCase {
 
     func testAPageListsTheMicrophonesAndPinsOneThatOutlivesBeingUnplugged() async throws {
         let page = "<!doctype html><html><head></head><body><p>hi</p></body></html>"
-        let screen = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
         screen.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
         for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
         ShellMicrophones.pin(nil)
@@ -1538,7 +1538,7 @@ final class ProbeTests: XCTestCase {
 
         // A pin to a microphone not connected is kept, named, and heard
         // around: the system's input hears until it comes back.
-        screen.dictation?.handle(["op": "select", "input": "gone-mic"])
+        screen.dictation?.receive(["op": "select", "input": "gone-mic"])
         XCTAssertEqual(ShellMicrophones.pinned, "gone-mic")
         let away = try await screen.webView.callAsyncJavaScript(
             "const r = await window.shellDictation.inputs(); return [r.selected, typeof r.missing].join()",
@@ -1546,18 +1546,18 @@ final class ProbeTests: XCTestCase {
         XCTAssertEqual(away, "gone-mic,string")
         XCTAssertNotEqual(ShellMicrophones.chosen()?.id, "gone-mic")
 
-        screen.dictation?.handle(["op": "select", "input": NSNull()])
+        screen.dictation?.receive(["op": "select", "input": NSNull()])
         XCTAssertNil(ShellMicrophones.pinned, "back to the system's input")
     }
 
     func testDictationIsOfferedByAnAppThatExplainsTheMicrophone() {
         // The test bundle says nothing of a microphone; an app that does gets it.
-        XCTAssertFalse(ShellDictation.supported(in: Bundle(for: Self.self)))
+        XCTAssertFalse(ShellDictation.available(in: Bundle(for: Self.self)))
         XCTAssertEqual(ShellScreen(origin: URL(string: "https://x.test")!).dictation != nil, ShellDictation.supported)
     }
 
     func testDictationInTheBackgroundHoldsWhatThePageMissedAndHandsItOverOnReturn() async throws {
-        let screen = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
         screen.webView.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: URL(string: "https://x.test/a")!)
         for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
         let dictation = try XCTUnwrap(screen.dictation)
@@ -1583,7 +1583,7 @@ final class ProbeTests: XCTestCase {
     }
 
     func testThePageHearsDictationAsWindowEventsAndItsStatusAsAnAnswer() async throws {
-        let screen = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
         screen.webView.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: URL(string: "https://x.test/a")!)
         for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
         // What native says arrives as `shell:dictation`, and keeps `state`.
@@ -1604,8 +1604,8 @@ final class ProbeTests: XCTestCase {
 
     func testDictationFollowsThePersonToTheScreenThatTakesIt() async throws {
         let page = "<!doctype html><html><body><script>window.seen = []; addEventListener('shell:dictation', function(e) { seen.push(e.detail.type + ':' + (e.detail.final || e.detail.state || '')) })</script></body></html>"
-        let first = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
-        let second = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        let first = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
+        let second = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
         first.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
         second.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/b")!)
         for _ in 0..<200 where first.state == nil || second.state == nil { try await Task.sleep(for: .milliseconds(25)) }
@@ -2462,5 +2462,55 @@ final class SheetFitTests: XCTestCase {
         XCTAssertTrue(settle.ask(nil), "a page that stops asking gets the full sheet")
         XCTAssertNil(settle.height)
         XCTAssertFalse(settle.ask(nil))
+    }
+}
+
+/// An extension as the screens see one: its script on the page, its
+/// messages routed to it by `kind`, and told when its screen is back.
+@MainActor
+final class Echo: ShellExtension {
+    static let kind = "echo"
+    nonisolated static func available(in bundle: Bundle) -> Bool { true }
+    static let script = """
+    window.shellEcho = { say: function(text) { window.webkit.messageHandlers.shell.postMessage({kind: "echo", text: text}); } };
+    """
+    private weak var page: WKWebView?
+    var heard: [String] = []
+    var shownCount = 0
+    init(page: WKWebView) { self.page = page }
+    func receive(_ message: [String: Any]) {
+        heard.append(message["text"] as? String ?? "")
+        page?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('shell:echo', {detail: \(String(reflecting: heard.last ?? ""))}))")
+    }
+    func shown() { shownCount += 1 }
+}
+
+@MainActor
+final class ExtensionTests: XCTestCase {
+    func testAnExtensionIsOnThePageAndHearsItsOwnMessagesOnly() async throws {
+        let page = "<!doctype html><html><head></head><body><p>hi</p></body></html>"
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [Echo.self])
+        screen.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let found = try await screen.webView.evaluateJavaScript("typeof window.shellEcho.say") as? String
+        XCTAssertEqual(found, "function", "the extension's object is there before the page's own scripts")
+        XCTAssertNil(screen.dictation, "only the extensions the screen was given")
+
+        let echo = try XCTUnwrap(screen.extension(Echo.self))
+        screen.receive(["kind": "echo", "text": "hello"])
+        screen.receive(["kind": "dictation", "op": "start"])
+        XCTAssertEqual(echo.heard, ["hello"], "a message reaches the extension of its kind, and no other")
+
+        screen.setSuspended(true, keepsDictation: false)
+        screen.setSuspended(false, keepsDictation: false)
+        XCTAssertEqual(echo.shownCount, 1, "told once its screen is back in view")
+        screen.setSuspended(false, keepsDictation: true)
+        XCTAssertEqual(echo.shownCount, 1, "the whole app coming back is not its screen coming back")
+    }
+
+    func testTheBuiltInExtensionsAreOnWhereTheAppDeclaresWhatTheyNeed() {
+        // The test bundle explains no microphone: no dictation.
+        XCTAssertTrue(ShellExtensions.builtIn.contains { $0.kind == "dictation" })
+        XCTAssertFalse(ShellExtensions.available(in: Bundle(for: Self.self)).contains { $0.kind == "dictation" })
     }
 }

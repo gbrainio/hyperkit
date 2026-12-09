@@ -228,9 +228,16 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     let probesAllowed: Bool
     /// The probe running while the page asks for one (`ShellProbe`).
     private(set) var probe: ShellProbe?
-    /// Speech to text for the page, in an app that can use the microphone
-    /// (`ShellDictation.supported`, protocol: "Dictation").
-    private(set) var dictation: ShellDictation?
+    /// What the app adds to this screen's page (`ShellExtension`; docs/
+    /// extensions.md), by its `kind`: each one the app can offer.
+    private(set) var extensions: [String: any ShellExtension] = [:]
+
+    /// One of this screen's extensions, by its type.
+    public func `extension`<E: ShellExtension>(_ type: E.Type) -> E? { extensions[E.kind] as? E }
+
+    /// Speech to text for the page (protocol: "Dictation"), where the app
+    /// can use the microphone.
+    var dictation: ShellDictation? { `extension`(ShellDictation.self) }
 
     public init(
         userAgentSuffix: String = "Hyperkit/0",
@@ -239,7 +246,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         origin: URL? = nil,
         widePageChrome: Bool = false,
         probes: Bool = true,
-        dictation: Bool? = nil
+        extensions: [any ShellExtension.Type]? = nil
     ) {
         self.origin = origin
         self.build = build
@@ -268,12 +275,13 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         ))
-        let dictation = dictation ?? ShellDictation.supported
-        if dictation {
-            // At the document's start: a page's own scripts find
-            // `window.shellDictation` already there, and can offer it at once.
+        let offered = extensions ?? ShellExtensions.available()
+        for type in offered {
+            // At the document's start: a page's own scripts find the
+            // extension's object (`window.shellDictation`) already there,
+            // and can offer it at once.
             controller.addUserScript(WKUserScript(
-                source: ShellDictation.script,
+                source: type.script,
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             ))
@@ -312,7 +320,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // account's pages. The native pop of a pushed
         // screen is untouched.
         webView.allowsBackForwardNavigationGestures = false
-        if dictation { self.dictation = ShellDictation(webView: webView) }
+        for type in offered { self.extensions[type.kind] = type.init(page: webView) }
         // A link held down previews where it goes, in a screen of the
         // stack's own (`UISink`, `peek`). WebKit's own preview is never
         // shown: it renders in a web view that shares this configuration,
@@ -613,11 +621,16 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// whose page takes it (`ShellDictation.claim`). A screen coming back
     /// into view tells its page, which may take it.
     func setSuspended(_ suspended: Bool, keepsDictation: Bool) {
-        if !suspended, !keepsDictation { dictation?.shown() }
+        if !suspended, !keepsDictation { extensionsShown() }
         let js = suspended
             ? "window.liveSocket && window.liveSocket.disconnect()"
             : "window.liveSocket && window.liveSocket.connect()"
         webView.evaluateJavaScript(js)
+    }
+
+    /// The page's screen is in view again: each extension is told.
+    func extensionsShown() {
+        for ext in extensions.values { ext.shown() }
     }
 
     /// Stops a dictation this screen's page started, keeping what it heard.
@@ -630,8 +643,8 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// the contract tests can feed one).
     func receive(_ body: Any) {
         guard let dict = body as? [String: Any] else { return }
-        if dict["kind"] as? String == "dictation" {
-            dictation?.handle(dict)
+        if let kind = dict["kind"] as? String, let ext = extensions[kind] {
+            ext.receive(dict)
             return
         }
         if dict["kind"] as? String == "navigate",

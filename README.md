@@ -317,6 +317,7 @@ and pictures served at the size the screen needs. The markup needs none of it.
 - `hyperkit-self-hosted`: an app whose server address the person types.
 - `hyperkit-mac-windows`: several windows, one model each.
 - `hyperkit-verify`: the check in a simulator and a browser before calling it done.
+- `hyperkit-extension`: adding to what the app offers pages (dictation is the first), and the traps it found.
 - `hyperkit-debug`: finding whether a fault is the page's or the frame's.
 - `hyperkit-perf`: a screen that drags: the probe's reports, its heat map, and what fixes each kind of cost.
 - `hyperkit-ship`: TestFlight builds with Xcode Cloud.
