@@ -21,10 +21,12 @@ shipped here and exported from `package.json`. With `NODE_PATH` set to your
 `deps` (Phoenix's esbuild config does), import one as you do LiveView:
 
 ```js
-import {dictate} from "hyperkit/dictation"
+// Installed from GitHub with sparse: "elixir", the package is deps/hyperkit/elixir.
+import {dictate} from "hyperkit/elixir/priv/static/dictation.js"
 ```
 
-and its stylesheet, `hyperkit/dictation.css` (or copy it and restyle). See the
+and its stylesheet, `priv/static/dictation.css` beside it (or copy it and
+restyle). See the
 head of `priv/static/dictation.js` for the options and hooks.
 
 ## Install

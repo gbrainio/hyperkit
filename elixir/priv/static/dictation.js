@@ -2,7 +2,7 @@
 // "Dictation"): speech to text into a text box, through the app's
 // `window.shellDictation`. In a browser there is no engine and nothing shows.
 //
-//   import {dictate} from "hyperkit/dictation"   // and hyperkit/dictation.css
+//   import {dictate} from "hyperkit/elixir/priv/static/dictation.js"   // and dictation.css
 //
 //   const d = dictate({
 //     box,                // the <textarea>; its form is what Enter submits

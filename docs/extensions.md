@@ -66,12 +66,15 @@ for the common case, and is where a page's behaviour (drawing the words,
 keys, a picker) is written once:
 
 ```js
-import {dictate} from "hyperkit/dictation"   // and "hyperkit/dictation.css"
+import {dictate} from "hyperkit/elixir/priv/static/dictation.js"
 ```
 
-It ships in the Phoenix package (`elixir/`), whose `package.json` exports it,
-so a Phoenix app with `NODE_PATH` set to its `deps` (the default) imports it
-as it does `phoenix_live_view`. The module names no app: what is an app's own
+It ships in the Phoenix package (`elixir/`). Installed from GitHub (the
+`sparse: "elixir"` dependency), the package sits at `deps/hyperkit/elixir`, so
+a Phoenix app with `NODE_PATH` set to its `deps` (the default) imports it by
+that path; its stylesheet is beside it (`dictation.css`). `elixir/package.json`
+exports the short names (`hyperkit/dictation`) for an install at the package's
+root. The module names no app: what is an app's own
 (where a draft is kept, a mark in a sidebar, its colours) comes in through
 options and hooks. Its stylesheet is what the UI needs to work plus a plain
 look; an app restyles it.
