@@ -735,7 +735,11 @@ same page loaded again (WebKit may let a page's process go while the app is
 away) keeps the session: `status()` answers `state: "listening"`, and the
 page can listen for its events again without starting one. A build of
 0.18.0 or earlier ended a session when the app went to the background, and
-on any new document.
+on any new document. With Bluetooth headphones on, the app never
+uses their hands-free (telephone) profile: AirPods that record at full
+bandwidth are heard through their own microphone, others keep playing in
+full while the device's microphone hears. A build of 0.18.1 or earlier
+turned AirPods into a telephone for as long as it listened.
 
 `engine` is `speech` where the device has the newer transcriber and
 `dictation` (the keyboard's) where it does not. One session runs in the whole
