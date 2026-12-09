@@ -321,15 +321,16 @@ final class ShellDictation {
         let session = AVAudioSession.sharedInstance()
         // Play and record, mixed: a page's own sounds keep playing, and the
         // speaker stays the speaker (record alone would route to the earpiece).
-        // Never Bluetooth's hands-free profile: it turns AirPods into a
-        // telephone, everything they play gone to narrow mono for as long as
-        // the microphone is open. AirPods that can record at full bandwidth
-        // (`bluetoothHighQualityRecording`, iOS 26) are heard through their
-        // own microphone; others go on playing in full (A2DP) while the
-        // phone's microphone hears.
+        // Bluetooth headphones only ever play (A2DP), and the device's own
+        // microphone hears. Recording through them changes how they are
+        // connected: the hands-free profile turns them into a telephone,
+        // and even full-bandwidth recording (`bluetoothHighQualityRecording`)
+        // reconnects them as listening starts and again as it stops, cutting
+        // out whatever they were playing (music, a call to another app) both
+        // times. Left alone, what plays goes on playing, unbroken.
         try session.setCategory(
             .playAndRecord, mode: .default,
-            options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP, .bluetoothHighQualityRecording])
+            options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
         try session.setActive(true)
         interruption = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: session, queue: .main
