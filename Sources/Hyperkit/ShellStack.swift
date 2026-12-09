@@ -755,6 +755,10 @@ public final class ShellStackModel: ObservableObject {
         lanes[i].kept.append(lanes[i].root)
         while lanes[i].kept.count > Self.keptLimit { lanes[i].kept.removeFirst().stop() }
         lanes[i].root = next
+        // A root back in view (one kept from before comes back connected,
+        // with no load to say so) is told a session runs, so its page may
+        // take it.
+        next.dictation?.shown()
         // What the stack derives from the root in view, said again for a
         // root that spoke while it was kept or on its way.
         if let state = next.state {

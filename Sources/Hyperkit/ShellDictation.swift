@@ -118,7 +118,9 @@ final class ShellDictation {
         case "start": start(locale: dict["locale"] as? String, vocabulary: dict["vocabulary"] as? [String] ?? [])
         case "stop": Task { await session.stop(reason: "stopped") }
         case "cancel": session.cancel(reason: "cancelled")
-        case "claim": Self.active?.claim(by: webView)
+        // Taken for this screen's own page, even when the session this
+        // object holds is hearing into another screen's.
+        case "claim": Self.active?.claim(by: screenPage)
         default: break
         }
     }
@@ -177,6 +179,13 @@ final class ShellDictation {
     // MARK: A session
 
     private func start(locale: String?, vocabulary: [String]) {
+        // Listening already, for any screen: a start from this page brings
+        // it here rather than refusing (a press on a page that was handed
+        // away from is "listen here", and its answer must reach it).
+        if let running = Self.active, running.state != .idle {
+            running.claim(by: screenPage)
+            return
+        }
         guard state == .idle else {
             send(["type": "error", "code": "busy", "message": "Dictation is already running."])
             return
