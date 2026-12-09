@@ -729,7 +729,7 @@ naming its `type`:
 | `claimed` | `state`, `final`, `volatile`, `engine` | this page took the session (`claim()`): what it heard before was another page's |
 | `handoff` | | another page took the session: this page hears no more of it, and keeps what it heard |
 | `shown` | `state` | this page's screen came back into view: `listening` means a session is running, and the page may `claim()` it |
-| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `navigated` (its page went to another address), `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
+| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
 
 A session goes on while the app is in the background or the screen is
 locked (an iOS app needs the `audio` background mode for the microphone to
@@ -755,7 +755,10 @@ when its screen comes back (`shown`); a page that has nowhere to put words
 leaves it with the page that had it. `stop()` from any page ends it. A page
 should keep what `end` and `handoff` leave it: the text is not said again.
 A build of 0.18.2 or earlier ended a session when its screen was covered or
-put aside (`reason: "hidden"`).
+put aside (`reason: "hidden"`). A build of 0.19.1 or earlier also ended it when the
+screen that started it loaded another address (`reason: "navigated"`), even
+with the person talking into another screen, and on any audio interruption
+notice, including one ending.
 
 A Mac app also needs the `com.apple.security.device.audio-input`
 entitlement, or every session ends in `denied`. An app of 0.17.1 or
