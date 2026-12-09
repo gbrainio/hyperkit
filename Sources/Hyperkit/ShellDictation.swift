@@ -281,7 +281,7 @@ final class ShellDictation {
             }
             try await analyzer.prepareToAnalyze(in: format)
             guard run == generation else { feed.finish(); return }
-            try startAudio(into: format, feed: feed, run: run)
+            try await startAudio(into: format, feed: feed, run: run)
             try await analyzer.start(inputSequence: inputs)
             guard run == generation else { return }
             set(.listening)
@@ -363,7 +363,7 @@ final class ShellDictation {
 
     // MARK: The microphone
 
-    private func startAudio(into format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation, run: Int) throws {
+    private func startAudio(into format: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation, run: Int) async throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         // Play and record, mixed: a page's own sounds keep playing, and the
@@ -396,30 +396,51 @@ final class ShellDictation {
         #endif
         target = format
         self.feed = feed
-        try openInput(run: run)
+        try await openInput(run: run)
     }
 
-    /// Opens the chosen microphone onto the session's feed.
-    private func openInput(run: Int) throws {
+    /// Opening a microphone can take seconds (an iPhone over Continuity
+    /// wakes and connects; AirPods change how they are connected), and
+    /// blocks while it does: it is done here, never on the main thread.
+    private static let audioQueue = DispatchQueue(label: "hyperkit.dictation.audio", qos: .userInitiated)
+
+    /// The input being opened, from the moment it is asked for until it
+    /// hears: a page shows it connecting.
+    private(set) var connecting: String?
+
+    /// Opens the chosen microphone onto the session's feed. Where the chosen
+    /// one will not open, the system's input hears instead.
+    private func openInput(run: Int) async throws {
         guard let target, let feed else { throw DictationError.noMicrophone }
-        #if os(iOS)
-        hearing = ShellMicrophones.apply(to: AVAudioSession.sharedInstance())
-        #endif
-        let engine = AVAudioEngine()
-        #if os(macOS)
-        hearing = ShellMicrophones.apply(to: engine)
-        #endif
-        let input = engine.inputNode
-        let natural = input.outputFormat(forBus: 0)
-        guard natural.sampleRate > 0, natural.channelCount > 0 else {
-            throw DictationError.noMicrophone
-        }
-        let pump = try AudioPump(from: natural, to: target, feed: feed) { [weak self] level in
+        let onLevel: (Float) -> Void = { [weak self] level in
             DispatchQueue.main.async { self?.level(level, run: run) }
         }
-        pump.install(on: input, format: natural)
-        engine.prepare()
-        try engine.start()
+        #if os(iOS)
+        let wanted = ShellMicrophones.apply(to: AVAudioSession.sharedInstance())
+        let device: UInt32? = nil
+        #else
+        let choice = ShellMicrophones.chosen()
+        let wanted = choice?.id
+        let device = choice.flatMap { ShellMicrophones.deviceID(for: $0.id) }
+        #endif
+        connecting = wanted
+        ShellMicrophones.changed()
+        defer { connecting = nil }
+        var opened: (AVAudioEngine, AudioPump)
+        do {
+            opened = try await Self.open(device: device, target: target, feed: feed, onLevel: onLevel)
+            hearing = wanted
+        } catch where device != nil {
+            opened = try await Self.open(device: nil, target: target, feed: feed, onLevel: onLevel)
+            #if os(macOS)
+            hearing = ShellMicrophones.inputs().first(where: \.isDefault)?.id
+            #endif
+        }
+        let (engine, pump) = opened
+        guard run == generation, state == .preparing || state == .listening else {
+            Self.close(engine)
+            return
+        }
         audio = engine
         self.pump = pump
         // The system stops an engine whose device changes under it (the
@@ -427,15 +448,55 @@ final class ShellDictation {
         engineChanged = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.reopen() } }
+        connecting = nil
+        ShellMicrophones.changed()
+        // Picked again while this one was connecting.
+        if ShellMicrophones.chosen()?.id != wanted, wanted != nil { inputsChanged() }
+    }
+
+    private static func open(
+        device: UInt32?, target: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation,
+        onLevel: @escaping (Float) -> Void
+    ) async throws -> (AVAudioEngine, AudioPump) {
+        try await withCheckedThrowingContinuation { done in
+            audioQueue.async {
+                do {
+                    let engine = AVAudioEngine()
+                    #if os(macOS)
+                    if let device { ShellMicrophones.use(device, on: engine) }
+                    #endif
+                    let input = engine.inputNode
+                    let natural = input.outputFormat(forBus: 0)
+                    guard natural.sampleRate > 0, natural.channelCount > 0 else {
+                        throw DictationError.noMicrophone
+                    }
+                    let pump = try AudioPump(from: natural, to: target, feed: feed, onLevel: onLevel)
+                    pump.install(on: input, format: natural)
+                    engine.prepare()
+                    do { try engine.start() } catch {
+                        input.removeTap(onBus: 0)
+                        throw error
+                    }
+                    done.resume(returning: (engine, pump))
+                } catch {
+                    done.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Stopping a device can block as opening it does.
+    private static func close(_ engine: AVAudioEngine) {
+        audioQueue.async {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
     }
 
     private func closeInput() {
         if let engineChanged { NotificationCenter.default.removeObserver(engineChanged) }
         engineChanged = nil
-        if let audio {
-            audio.inputNode.removeTap(onBus: 0)
-            audio.stop()
-        }
+        if let audio { Self.close(audio) }
         audio = nil
         pump = nil
     }
@@ -453,16 +514,14 @@ final class ShellDictation {
         reopening = true
         let run = generation
         closeInput()
-        // A moment for the device to settle before it is opened again.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.reopening = false
-                guard run == self.generation, self.state != .idle, self.state != .stopping else { return }
-                do { try self.openInput(run: run) } catch {
-                    self.fail(run, "unavailable", "No microphone is connected.")
-                }
-                ShellMicrophones.changed()
+        Task { [weak self] in
+            // A moment for the device to settle before it is opened again.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let self else { return }
+            defer { self.reopening = false }
+            guard run == self.generation, self.state != .idle, self.state != .stopping else { return }
+            do { try await self.openInput(run: run) } catch {
+                self.fail(run, "unavailable", "No microphone is connected.")
             }
         }
     }

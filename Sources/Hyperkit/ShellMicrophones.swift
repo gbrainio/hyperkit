@@ -66,6 +66,8 @@ enum ShellMicrophones {
             body["missing"] = UserDefaults.standard.string(forKey: pinNameKey) ?? "Microphone"
         }
         if let id = using ?? chosen(in: list)?.id { body["using"] = id }
+        // Being opened: from the pick until it hears, which can take seconds.
+        if let id = ShellDictation.active?.connecting { body["connecting"] = id }
         return body
     }
 
@@ -115,6 +117,8 @@ enum ShellMicrophones {
     private static var meterTimer: Timer?
     #if os(macOS)
     private static var meters: [String: MeterTap] = [:]
+    private static var opening: Set<String> = []
+    private static let meterQueue = DispatchQueue(label: "hyperkit.dictation.meters", qos: .userInitiated)
     #endif
     /// The running session's own level, by the input it hears through: that
     /// microphone is open already, and Bluetooth is only ever measured this way.
@@ -169,7 +173,8 @@ enum ShellMicrophones {
         meterUntil = nil
         meterPages.removeAllObjects()
         #if os(macOS)
-        for tap in meters.values { tap.close() }
+        let closing = Array(meters.values)
+        meterQueue.async { for tap in closing { tap.close() } }
         meters = [:]
         #endif
     }
@@ -183,12 +188,24 @@ enum ShellMicrophones {
         let list = inputs()
         let wanted = Set(list.filter { $0.kind != "bluetooth" && $0.kind != "phone" }.map(\.id))
         for (id, tap) in meters where !wanted.contains(id) {
-            tap.close()
+            meterQueue.async { tap.close() }
             meters[id] = nil
         }
-        for id in wanted where meters[id] == nil {
+        // Opened one at a time, away from the main thread: a device can take
+        // a moment to open, and the page must not stop while it does.
+        for id in wanted where meters[id] == nil && !opening.contains(id) {
             guard let device = deviceID(for: id) else { continue }
-            meters[id] = MeterTap(device: device)
+            opening.insert(id)
+            meterQueue.async {
+                let tap = MeterTap(device: device)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        opening.remove(id)
+                        guard let tap else { return }
+                        if meterTimer == nil { meterQueue.async { tap.close() } } else { meters[id] = tap }
+                    }
+                }
+            }
         }
     }
     #endif
@@ -214,16 +231,13 @@ enum ShellMicrophones {
         devices().first { string($0, kAudioDevicePropertyDeviceUID) == uid }
     }
 
-    /// The device a new engine should hear through, set on its input before
-    /// anything reads the input's format.
-    static func apply(to engine: AVAudioEngine) -> String? {
-        guard let input = chosen(), let device = deviceID(for: input.id),
-              let unit = engine.inputNode.audioUnit
-        else { return nil }
+    /// The device a new engine hears through, set on its input before
+    /// anything reads the input's format. Off the main thread: it can block.
+    nonisolated static func use(_ device: AudioDeviceID, on engine: AVAudioEngine) {
+        guard let unit = engine.inputNode.audioUnit else { return }
         var id = device
         AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                              &id, UInt32(MemoryLayout<AudioDeviceID>.size))
-        return input.id
     }
 
     private static var watching = false
