@@ -1025,6 +1025,17 @@ private final class UISink: NSObject, WKUIDelegate {
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
     ) {
+        // WebKit aborts the whole app (an Objective-C exception, uncaught)
+        // when this handler is let go without being called, and a sandboxed
+        // app without the user-selected files entitlement gets no panel: it
+        // never answers, the handler is dropped, and the app dies. Seen in
+        // the Mac app on a press of the page's file button. Such an app
+        // answers "nothing chosen" and says why, once, in the log.
+        guard UISink.mayOpenFiles else {
+            NSLog("Hyperkit: a page asked for a file, but this sandboxed app lacks com.apple.security.files.user-selected.read-only (or read-write); add it to the app's entitlements")
+            completionHandler(nil)
+            return
+        }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = parameters.allowsDirectories
@@ -1038,6 +1049,18 @@ private final class UISink: NSObject, WKUIDelegate {
             panel.begin(completionHandler: done)
         }
     }
+
+    /// Whether this app may show an Open panel: not sandboxed, or sandboxed
+    /// with access to files the person chooses.
+    static let mayOpenFiles: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return true }
+        func on(_ key: String) -> Bool {
+            (SecTaskCopyValueForEntitlement(task, key as CFString, nil) as? Bool) == true
+        }
+        return !on("com.apple.security.app-sandbox")
+            || on("com.apple.security.files.user-selected.read-only")
+            || on("com.apple.security.files.user-selected.read-write")
+    }()
     #endif
 
     #if os(iOS)
