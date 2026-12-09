@@ -715,6 +715,9 @@ its own: the Web Speech API, or audio sent to its server).
 | `cancel()` | stops at once; `end` follows with what was final by then |
 | `status({locale})` | a promise of a `status` event: whether a session could start, before one is asked for. Its `state` is the app's session, whichever screen started it |
 | `claim()` | takes the running session, whichever screen it is on: its words come to this page from now on (`claimed`), and the page that had them hears `handoff` |
+| `inputs()` | a promise of an `inputs` event: the microphones, which one is picked, and which one hears |
+| `select(id)` | pins a microphone (an `id` from `inputs()`), or `null` for the system's. Kept by the app. A session running moves over to it without stopping |
+| `meter(on)` | while a page shows the choice, `meters` events say how loud each input is. Lasts 8 seconds unless asked again: call it every few seconds while the choice is open, and `meter(false)` when it closes |
 
 The app answers with `shell:dictation` window events, the `detail` of each
 naming its `type`:
@@ -729,6 +732,8 @@ naming its `type`:
 | `claimed` | `state`, `final`, `volatile`, `engine` | this page took the session (`claim()`): what it heard before was another page's |
 | `handoff` | | another page took the session: this page hears no more of it, and keeps what it heard |
 | `shown` | `state` | this page's screen came back into view: `listening` means a session is running, and the page may `claim()` it |
+| `inputs` | `inputs` (each `id`, `name`, `kind`, `default`), `selected` (the pinned `id`, or `null`), `using` (the `id` a session hears or would hear through), `missing` (the pinned microphone's name, when it is not connected), `meters` (whether every input can be measured at once) | answering `inputs()`, and to every page when a microphone comes or goes, the system's input changes, or the pin moves |
+| `meters` | `levels`: `id` to 0...1 | about fifteen times a second while `meter()` lasts |
 | `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
 
 A session goes on while the app is in the background or the screen is
@@ -759,6 +764,18 @@ put aside (`reason: "hidden"`). A build of 0.19.1 or earlier also ended it when 
 screen that started it loaded another address (`reason: "navigated"`), even
 with the person talking into another screen, and on any audio interruption
 notice, including one ending.
+
+The system's input is the default, followed as it changes (a session
+moves with it). A pinned microphone hears whenever it is connected; while it
+is not, the system's input does, and the pin is kept. `kind` is `builtIn`,
+`usb`, `bluetooth`, `headset`, `phone` (an iPhone over Continuity),
+`display`, `car`, `virtual` or `other`. A Mac measures every input at once
+(`meters: true`), but never opens a Bluetooth or Continuity microphone only to
+measure it: AirPods would turn into a telephone and the iPhone's microphone
+would wake. Those, and every input on an iPhone (which hears through one at a
+time), move only while a session hears through them. iOS lists what
+`AVAudioSession` offers; with Bluetooth headphones on, it offers no Bluetooth
+microphone (see above). A build of 0.19.4 or earlier has no `inputs()`.
 
 A Mac app also needs the `com.apple.security.device.audio-input`
 entitlement, or every session ends in `denied`. An app of 0.17.1 or

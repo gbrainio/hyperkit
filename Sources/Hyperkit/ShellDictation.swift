@@ -45,6 +45,13 @@ final class ShellDictation {
     private var engineName: String?
     private var localeID: String?
     private var lastLevel: CFAbsoluteTime = 0
+    /// The input the session hears through (`ShellMicrophones`), and what
+    /// the input needs to be opened again on another one mid-session.
+    private(set) var hearing: String?
+    private var target: AVAudioFormat?
+    private var feed: AsyncStream<AnalyzerInput>.Continuation?
+    private var engineChanged: NSObjectProtocol?
+    private var reopening = false
     #if os(iOS)
     private var interruption: NSObjectProtocol?
     #endif
@@ -74,6 +81,8 @@ final class ShellDictation {
     init(webView: WKWebView) {
         self.webView = webView
         self.screenPage = webView
+        ShellMicrophones.register(webView)
+        ShellMicrophones.onChange = { ShellDictation.active?.inputsChanged() }
         #if os(iOS)
         let center = NotificationCenter.default
         watchers = [
@@ -121,6 +130,16 @@ final class ShellDictation {
         // Taken for this screen's own page, even when the session this
         // object holds is hearing into another screen's.
         case "claim": Self.active?.claim(by: screenPage)
+        case "inputs":
+            var body = ShellMicrophones.describe(using: Self.active?.hearing)
+            body["type"] = "inputs"
+            if let id { body["id"] = id }
+            Self.post(body, to: screenPage)
+        case "select":
+            ShellMicrophones.pin(dict["input"] as? String)
+            Self.active?.inputsChanged()
+            ShellMicrophones.changed()
+        case "meter": ShellMicrophones.meter(dict["on"] as? Bool ?? true, for: screenPage)
         default: break
         }
     }
@@ -131,7 +150,7 @@ final class ShellDictation {
     /// heard so far, which was the other page's.
     func claim(by page: WKWebView?) {
         guard state != .idle, let page else { return }
-        if let old = webView, old !== page { post(["type": "handoff"], to: old) }
+        if let old = webView, old !== page { Self.post(["type": "handoff"], to: old) }
         webView = page
         var body: [String: Any] = ["type": "claimed", "state": state.rawValue, "final": finalText, "volatile": volatileText]
         if let engineName { body["engine"] = engineName }
@@ -141,7 +160,7 @@ final class ShellDictation {
     /// This screen's page came back into view: it hears whether a session
     /// is running, wherever it is, so it may take it.
     func shown() {
-        post(["type": "shown", "state": (Self.active?.state ?? state).rawValue], to: screenPage)
+        Self.post(["type": "shown", "state": (Self.active?.state ?? state).rawValue], to: screenPage)
     }
 
     /// What the page can expect before it asks: whether the microphone may
@@ -161,7 +180,7 @@ final class ShellDictation {
             if let id { body["id"] = id }
             if let engine = running.engineName { body["engine"] = engine }
             if let locale = running.localeID { body["locale"] = locale }
-            post(body, to: page)
+            Self.post(body, to: page)
             return
         }
         let wanted = locale.map(Locale.init(identifier:)) ?? Locale.current
@@ -179,7 +198,7 @@ final class ShellDictation {
             body["locale"] = pick.locale.identifier(.bcp47)
             body["installed"] = await AssetInventory.status(forModules: [pick.module]) == .installed
         }
-        post(body, to: page)
+        Self.post(body, to: page)
     }
 
     private static var permission: String {
@@ -375,13 +394,27 @@ final class ShellDictation {
             Task { @MainActor in await self?.stop(reason: "interrupted") }
         }
         #endif
+        target = format
+        self.feed = feed
+        try openInput(run: run)
+    }
+
+    /// Opens the chosen microphone onto the session's feed.
+    private func openInput(run: Int) throws {
+        guard let target, let feed else { throw DictationError.noMicrophone }
+        #if os(iOS)
+        hearing = ShellMicrophones.apply(to: AVAudioSession.sharedInstance())
+        #endif
         let engine = AVAudioEngine()
+        #if os(macOS)
+        hearing = ShellMicrophones.apply(to: engine)
+        #endif
         let input = engine.inputNode
         let natural = input.outputFormat(forBus: 0)
         guard natural.sampleRate > 0, natural.channelCount > 0 else {
             throw DictationError.noMicrophone
         }
-        let pump = try AudioPump(from: natural, to: format, feed: feed) { [weak self] level in
+        let pump = try AudioPump(from: natural, to: target, feed: feed) { [weak self] level in
             DispatchQueue.main.async { self?.level(level, run: run) }
         }
         pump.install(on: input, format: natural)
@@ -389,16 +422,58 @@ final class ShellDictation {
         try engine.start()
         audio = engine
         self.pump = pump
+        // The system stops an engine whose device changes under it (the
+        // microphone unplugged, its format changed): open it again.
+        engineChanged = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.reopen() } }
     }
 
-    private func stopAudio() {
+    private func closeInput() {
+        if let engineChanged { NotificationCenter.default.removeObserver(engineChanged) }
+        engineChanged = nil
         if let audio {
             audio.inputNode.removeTap(onBus: 0)
             audio.stop()
         }
-        pump?.finish()
         audio = nil
         pump = nil
+    }
+
+    /// A microphone came or went, the system's input moved, or the person
+    /// picked another: a session hearing through anything but the one it
+    /// should moves over without stopping.
+    func inputsChanged() {
+        guard audio != nil else { return }
+        if ShellMicrophones.chosen()?.id != hearing { reopen() }
+    }
+
+    private func reopen() {
+        guard audio != nil, !reopening, state == .preparing || state == .listening else { return }
+        reopening = true
+        let run = generation
+        closeInput()
+        // A moment for the device to settle before it is opened again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.reopening = false
+                guard run == self.generation, self.state != .idle, self.state != .stopping else { return }
+                do { try self.openInput(run: run) } catch {
+                    self.fail(run, "unavailable", "No microphone is connected.")
+                }
+                ShellMicrophones.changed()
+            }
+        }
+    }
+
+    private func stopAudio() {
+        closeInput()
+        pump?.finish()
+        feed?.finish()
+        feed = nil
+        target = nil
+        hearing = nil
         #if os(iOS)
         if let interruption { NotificationCenter.default.removeObserver(interruption) }
         interruption = nil
@@ -410,6 +485,7 @@ final class ShellDictation {
     /// draw a microphone that moves with the voice.
     private func level(_ level: Float, run: Int) {
         guard run == generation, state == .listening else { return }
+        ShellMicrophones.sessionHeard(level, on: hearing)
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastLevel >= 0.05 else { return }
         lastLevel = now
@@ -473,11 +549,11 @@ final class ShellDictation {
             held!.append(body)
             return
         }
-        post(body, to: webView)
+        Self.post(body, to: webView)
     }
 
     /// One message to one page, whatever the session's page is.
-    private func post(_ body: [String: Any], to page: WKWebView?) {
+    static func post(_ body: [String: Any], to page: WKWebView?) {
         guard let page,
               let data = try? JSONSerialization.data(withJSONObject: body),
               let json = String(data: data, encoding: .utf8)
@@ -501,6 +577,13 @@ final class ShellDictation {
         try { window.webkit.messageHandlers.shell.postMessage(msg); } catch (e) {}
       };
       var next = 1, waiting = {};
+      var ask = function(msg) {
+        return new Promise(function(resolve) {
+          msg.id = next++;
+          waiting[msg.id] = resolve;
+          post(msg);
+        });
+      };
       var api = {
         available: true,
         state: "idle",
@@ -512,17 +595,16 @@ final class ShellDictation {
         claim: function() { post({op: "claim"}); },
         cancel: function() { post({op: "cancel"}); },
         status: function(opts) {
-          return new Promise(function(resolve) {
-            var id = next++;
-            waiting[id] = resolve;
-            post({op: "status", id: id, locale: opts && opts.locale || null});
-          });
-        }
+          return ask({op: "status", locale: opts && opts.locale || null});
+        },
+        inputs: function() { return ask({op: "inputs"}); },
+        select: function(id) { post({op: "select", input: id == null ? null : String(id)}); },
+        meter: function(on) { post({op: "meter", on: on !== false}); }
       };
       Object.defineProperty(window, "shellDictation", {value: api});
       window.__shellDictation = function(detail) {
         if (detail.type === "state") { api.state = detail.state; }
-        if (detail.type === "status" && detail.id && waiting[detail.id]) {
+        if (detail.id && waiting[detail.id]) {
           waiting[detail.id](detail);
           delete waiting[detail.id];
         }
@@ -536,7 +618,7 @@ final class ShellDictation {
 
 /// The microphone's buffers, on the audio thread: converted to the format
 /// the model takes and handed to it, and measured for how loud they are.
-private final class AudioPump: @unchecked Sendable {
+final class AudioPump: @unchecked Sendable {
     private let converter: AVAudioConverter?
     private let target: AVAudioFormat
     private let feed: AsyncStream<AnalyzerInput>.Continuation
@@ -583,7 +665,7 @@ private final class AudioPump: @unchecked Sendable {
 
     /// Root mean square of the first channel, as decibels from -50 (quiet
     /// room) to 0, mapped to 0...1.
-    private static func loudness(_ buffer: AVAudioPCMBuffer) -> Float {
+    static func loudness(_ buffer: AVAudioPCMBuffer) -> Float {
         guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
         let n = Int(buffer.frameLength)
         var sum: Float = 0

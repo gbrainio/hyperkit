@@ -1525,6 +1525,31 @@ final class ProbeTests: XCTestCase {
         XCTAssertEqual(found, "true,idle,true")
     }
 
+    func testAPageListsTheMicrophonesAndPinsOneThatOutlivesBeingUnplugged() async throws {
+        let page = "<!doctype html><html><head></head><body><p>hi</p></body></html>"
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        screen.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        ShellMicrophones.pin(nil)
+        let listed = try await screen.webView.callAsyncJavaScript(
+            "const r = await window.shellDictation.inputs(); return [Array.isArray(r.inputs), r.selected === null, typeof r.meters].join()",
+            contentWorld: .page) as? String
+        XCTAssertEqual(listed, "true,true,boolean", "the system's input until the person picks one")
+
+        // A pin to a microphone not connected is kept, named, and heard
+        // around: the system's input hears until it comes back.
+        screen.dictation?.handle(["op": "select", "input": "gone-mic"])
+        XCTAssertEqual(ShellMicrophones.pinned, "gone-mic")
+        let away = try await screen.webView.callAsyncJavaScript(
+            "const r = await window.shellDictation.inputs(); return [r.selected, typeof r.missing].join()",
+            contentWorld: .page) as? String
+        XCTAssertEqual(away, "gone-mic,string")
+        XCTAssertNotEqual(ShellMicrophones.chosen()?.id, "gone-mic")
+
+        screen.dictation?.handle(["op": "select", "input": NSNull()])
+        XCTAssertNil(ShellMicrophones.pinned, "back to the system's input")
+    }
+
     func testDictationIsOfferedByAnAppThatExplainsTheMicrophone() {
         // The test bundle says nothing of a microphone; an app that does gets it.
         XCTAssertFalse(ShellDictation.supported(in: Bundle(for: Self.self)))
