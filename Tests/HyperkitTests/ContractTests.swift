@@ -2508,6 +2508,13 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(echo.shownCount, 1, "the whole app coming back is not its screen coming back")
     }
 
+    func testDictationEndsItselfAfterSilenceUnlessThePageSaysOtherwise() {
+        XCTAssertEqual(ShellDictation.silence(from: ["op": "start"]), 180, "three minutes without a word, by default")
+        XCTAssertEqual(ShellDictation.silence(from: ["op": "start", "silence": 60]), 60)
+        XCTAssertEqual(ShellDictation.silence(from: ["op": "start", "silence": 0]), 0, "zero: never")
+        XCTAssertEqual(ShellDictation.silence(from: ["op": "start", "silence": -5]), 0)
+    }
+
     func testTheBuiltInExtensionsAreOnWhereTheAppDeclaresWhatTheyNeed() {
         // The test bundle explains no microphone: no dictation.
         XCTAssertTrue(ShellExtensions.builtIn.contains { $0.kind == "dictation" })

@@ -13,6 +13,8 @@
 //     said,               // optional: where an error is told
 //     changed,            // the box's text changed (save a draft, resize)
 //     vocabulary,         // words a model may not know (names, terms)
+//     silence,            // seconds with no words heard before it ends itself
+//                         //   (the app's default, 3 minutes, when not given; 0: never)
 //     pickerClasses,      // optional: the menu's classes (mic_picker.js CLASSES)
 //     onListening,        // this page is listening now
 //     onEnd,              // the session this page held ended here
@@ -177,7 +179,7 @@ let holder = null
 
 export const dictate = ({
   box, mic, pick = mic?.parentElement?.querySelector("[data-mic-pick]"), dropbox, said,
-  changed = () => {}, vocabulary = [], pickerClasses,
+  changed = () => {}, vocabulary = [], silence, pickerClasses,
   onListening = () => {}, onEnd = () => {}, onLeave = () => {}, onTake = () => {}
 }) => {
   const me = {}
@@ -470,7 +472,7 @@ export const dictate = ({
     fit()
     box.setAttribute("data-heard", "")
     show("preparing")
-    session = using.start({vocabulary}, hear)
+    session = using.start(silence == null ? {vocabulary} : {vocabulary, silence}, hear)
   }
 
   const hear = e => {
