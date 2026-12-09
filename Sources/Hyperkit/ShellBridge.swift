@@ -427,7 +427,7 @@ public enum ShellBridge {
       // popover) may be held for the platform's preview of where it goes.
       // The shell is told which link is under the finger and how it would
       // open; every other link is not held at all (no callout), as before.
-      var held = 'a[data-shell="push"], a[data-shell="sheet"], a[data-shell="popover"]';
+      var held = 'a[data-shell="push"], a[data-shell="sheet"], a[data-shell="popover"], a[data-shell="window"]';
       var callout = document.createElement("style");
       callout.textContent = "a { -webkit-touch-callout: none; } " + held + " { -webkit-touch-callout: default; }";
       (document.head || document.documentElement).appendChild(callout);
@@ -513,7 +513,7 @@ public enum ShellBridge {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { return; }
         var present = a.getAttribute("data-shell") || (deeper(a) ? "push" : null);
         if (present === "push" && inPlaceOnWide(a)) { present = null; }
-        if (["push", "sheet", "popover", "dismiss", "external"].indexOf(present) === -1) { return; }
+        if (["push", "sheet", "popover", "window", "dismiss", "external"].indexOf(present) === -1) { return; }
         e.preventDefault();
         e.stopPropagation();
         // data-shell-under: a deep-link push declares the screen

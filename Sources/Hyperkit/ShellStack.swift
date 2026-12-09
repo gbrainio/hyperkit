@@ -1248,6 +1248,16 @@ public final class ShellStackModel: ObservableObject {
             return
         }
         switch present {
+        case .window:
+            // A window of the app's own where it opens them and the URL would
+            // simply load here; anywhere else the page is a sheet.
+            #if os(macOS)
+            if let open = configuration.openWindow, case .allow = decide(url) {
+                open(url)
+                return
+            }
+            #endif
+            self.present(url, as: .sheet, under: under)
         case .push:
             // A deep-link push may declare its PARENT (`data-shell-under`,
             // the hub's thread rows name the workspace's threads

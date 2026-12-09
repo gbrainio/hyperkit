@@ -258,6 +258,9 @@ public struct ShellTab: Codable, Equatable, Identifiable {
 /// breaks an old app.
 public enum ShellPresentation: String, Codable, Sendable {
     case inline, push, sheet, popover, dismiss, external, root
+    /// A page that stands for something of its own (a permalink, a picture):
+    /// a window of its own where the app opens windows (a Mac), else a sheet.
+    case window
 }
 
 /// Everything a screen can tell its orchestrator, as ONE stream — the
