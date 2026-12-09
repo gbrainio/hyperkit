@@ -690,6 +690,10 @@ pixels, too many layers.
 
 ### Dictation
 
+An extension (docs/extensions.md): the first of the things the app adds to HTML.
+A Phoenix app can use it in a line: `import {dictate} from "hyperkit/dictation"`
+from the Phoenix package, with `hyperkit/dictation.css`.
+
 An app whose Info.plist says why it uses the microphone
 (`NSMicrophoneUsageDescription`) lets its pages turn speech into text with the
 device's own speech models; there is nothing else to turn on. The words are heard on the

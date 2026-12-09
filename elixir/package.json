@@ -1,0 +1,11 @@
+{
+  "name": "hyperkit",
+  "description": "The page's half of Hyperkit's extensions: import \"hyperkit/dictation\".",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./dictation": "./priv/static/dictation.js",
+    "./dictation.css": "./priv/static/dictation.css",
+    "./mic_picker": "./priv/static/mic_picker.js"
+  }
+}

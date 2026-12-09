@@ -14,6 +14,19 @@ rather than markup:
 - `Hyperkit.Images`: a picture at the size the screen needs, made once and kept
   beside the original, and the `srcset` that asks for it.
 
+## The page's half of the extensions
+
+The app's extensions (docs/extensions.md) each have a module for the page,
+shipped here and exported from `package.json`. With `NODE_PATH` set to your
+`deps` (Phoenix's esbuild config does), import one as you do LiveView:
+
+```js
+import {dictate} from "hyperkit/dictation"
+```
+
+and its stylesheet, `hyperkit/dictation.css` (or copy it and restyle). See the
+head of `priv/static/dictation.js` for the options and hooks.
+
 ## Install
 
 ```elixir
