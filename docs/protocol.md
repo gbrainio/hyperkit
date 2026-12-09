@@ -713,7 +713,8 @@ its own: the Web Speech API, or audio sent to its server).
 | `start({locale, vocabulary})` | asks for the microphone if it has not been asked for, and starts listening. `locale` is a BCP 47 tag; without one, the device's language. `vocabulary` is words the person is likely to say that a model may not know (names, technical terms; up to 100), given to the model as its context |
 | `stop()` | stops listening and lets the model finish what it heard: the last `transcript` and `end` follow |
 | `cancel()` | stops at once; `end` follows with what was final by then |
-| `status({locale})` | a promise of a `status` event: whether a session could start, before one is asked for |
+| `status({locale})` | a promise of a `status` event: whether a session could start, before one is asked for. Its `state` is the app's session, whichever screen started it |
+| `claim()` | takes the running session, whichever screen it is on: its words come to this page from now on (`claimed`), and the page that had them hears `handoff` |
 
 The app answers with `shell:dictation` window events, the `detail` of each
 naming its `type`:
@@ -725,7 +726,10 @@ naming its `type`:
 | `transcript` | `final`, `volatile`, `text` (the two together), `isFinal` | words were heard. `final` is all the session has settled on; `volatile` is the model's guess at what follows, which it will revise. Show both, the guess lighter |
 | `level` | `level`, from 0 (quiet) to 1 | about twenty times a second while listening: draw a microphone that moves with the voice |
 | `error` | `code`, `message` | `denied` (no microphone), `unavailable` (no model for the language, or no microphone), `busy` (already listening), `failed` |
-| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `hidden` (its screen was covered or put aside), `navigated` (its page went to another address), `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
+| `claimed` | `state`, `final`, `volatile`, `engine` | this page took the session (`claim()`): what it heard before was another page's |
+| `handoff` | | another page took the session: this page hears no more of it, and keeps what it heard |
+| `shown` | `state` | this page's screen came back into view: `listening` means a session is running, and the page may `claim()` it |
+| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `navigated` (its page went to another address), `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
 
 A session goes on while the app is in the background or the screen is
 locked (an iOS app needs the `audio` background mode for the microphone to
@@ -743,8 +747,14 @@ turned AirPods into a telephone for as long as it listened.
 
 `engine` is `speech` where the device has the newer transcriber and
 `dictation` (the keyboard's) where it does not. One session runs in the whole
-app at a time. A page should keep what `end` gives it: a screen that stops
-showing stops listening, and the text is not said again.
+app at a time, and it follows the person, not the screen: a screen covered or
+put aside does not end it. A page that should hear it (one with a box to
+type into) claims it when it loads with `status()` saying `listening`, and
+when its screen comes back (`shown`); a page that has nowhere to put words
+leaves it with the page that had it. `stop()` from any page ends it. A page
+should keep what `end` and `handoff` leave it: the text is not said again.
+A build of 0.18.2 or earlier ended a session when its screen was covered or
+put aside (`reason: "hidden"`).
 
 A Mac app also needs the `com.apple.security.device.audio-input`
 entitlement, or every session ends in `denied`. An app of 0.17.1 or

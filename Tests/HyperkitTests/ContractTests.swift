@@ -1577,6 +1577,49 @@ final class ProbeTests: XCTestCase {
         XCTAssertEqual(status, "status,boolean,string")
     }
 
+    func testDictationFollowsThePersonToTheScreenThatTakesIt() async throws {
+        let page = "<!doctype html><html><body><script>window.seen = []; addEventListener('shell:dictation', function(e) { seen.push(e.detail.type + ':' + (e.detail.final || e.detail.state || '')) })</script></body></html>"
+        let first = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        let second = ShellScreen(origin: URL(string: "https://x.test")!, dictation: true)
+        first.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
+        second.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/b")!)
+        for _ in 0..<200 where first.state == nil || second.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let session = try XCTUnwrap(first.dictation)
+        // A session running on the first screen.
+        session.state = .listening
+        session.finalText = "Hello"
+        ShellDictation.active = session
+        defer { ShellDictation.active = nil }
+        // Covering the first screen does not end it.
+        first.setSuspended(true)
+        XCTAssertEqual(session.state, .listening)
+        // The second screen's page takes it: it hears what was heard so
+        // far, and the first page hears that it was handed over.
+        try await second.webView.evaluateJavaScript("window.shellDictation.claim(); 1")
+        for _ in 0..<200 {
+            let got = try await second.webView.evaluateJavaScript("seen.join('|')") as? String
+            if got?.contains("claimed") == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let firstSeen = try await first.webView.evaluateJavaScript("seen.join('|')") as? String
+        let secondSeen = try await second.webView.evaluateJavaScript("seen.join('|')") as? String
+        XCTAssertEqual(secondSeen, "claimed:Hello")
+        XCTAssertEqual(firstSeen, "handoff:")
+        // The second page's status is the app's session, whoever started it.
+        let status = try await second.webView.callAsyncJavaScript(
+            "var s = await window.shellDictation.status(); return s.state;", contentWorld: .page) as? String
+        XCTAssertEqual(status, "listening")
+        // A screen back in view is told a session is running, so it may take it.
+        first.setSuspended(false)
+        for _ in 0..<200 {
+            let got = try await first.webView.evaluateJavaScript("seen.join('|')") as? String
+            if got?.contains("shown") == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let back = try await first.webView.evaluateJavaScript("seen.join('|')") as? String
+        XCTAssertEqual(back, "handoff:|shown:listening")
+    }
+
     func testThePagesScriptReportsTheDOMAndItsHotspots() async throws {
         let screen = ShellScreen(origin: URL(string: "https://x.test")!)
         let rows = (0..<300).map { "<p>row \($0)</p>" }.joined()
