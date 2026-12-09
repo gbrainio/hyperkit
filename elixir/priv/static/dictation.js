@@ -1,6 +1,8 @@
 // Hyperkit dictation, the page's half (docs/extensions.md, protocol
 // "Dictation"): speech to text into a text box, through the app's
-// `window.shellDictation`. In a browser there is no engine and nothing shows.
+// `window.shellDictation`. In a browser there is no engine: nothing shows,
+// or, given `app`, the microphone shows crossed out and opens the page in
+// the app.
 //
 //   import {dictate} from "hyperkit/elixir/priv/static/dictation.js"   // and dictation.css
 //
@@ -19,8 +21,15 @@
 //     onListening,        // this page is listening now
 //     onEnd,              // the session this page held ended here
 //     onLeave,            // ({base, lastFinal, lastVolatile}) this page goes while listening
-//     onTake              // ({fresh}) this page takes the session: one it starts
+//     onTake,             // ({fresh}) this page takes the session: one it starts
 //                         //   (fresh) or one already running
+//     app                 // optional, for a browser on a device the app runs on:
+//                         //   {link: "myapp://open?url={url}", note}. The mic shows
+//                         //   (data-elsewhere; mark a slash in its svg data-mic-slash),
+//                         //   titled data-label-app, and a press opens `link` with
+//                         //   {url} this page's address, URL-encoded. `note` is an
+//                         //   element shown for a while after: say there where to get
+//                         //   the app, since a page cannot tell whether it opened.
 //   })
 //   d.sent()              // call as the form sends: listening goes on, into an empty box
 //   d.destroy()           // the page goes: listening goes on, for the next page
@@ -174,17 +183,46 @@ const chime = kind => {
 // keeps listening: what was sent leaves the box and what is said next
 // starts the next message. Returns `sent()`, for the box to call as it
 // sends, and `destroy()`.
+// A browser (no shell) on a device the app is made for: a Mac, an iPhone
+// or an iPad. In the shell without an engine (dictation not available in
+// this app), nothing shows.
+const elsewhereHere = () =>
+  !window.webkit?.messageHandlers?.shell && /iPhone|iPad|Macintosh/.test(navigator.userAgent)
+
+// The microphone where the app hears and this page cannot: a press opens
+// this page in the app. No timer guesses whether it opened (a browser asks
+// first, and a guess would leave while it asks): `note` says where to get it.
+const elsewhere = ({mic, app}) => {
+  const none = {sent() {}, destroy() {}}
+  if (!mic || !app?.link || !elsewhereHere()) return none
+  const label = mic.dataset.labelApp || mic.dataset.labelStart
+  mic.hidden = false
+  mic.dataset.elsewhere = ""
+  mic.title = label
+  mic.setAttribute("aria-label", label)
+  let hide = null
+  const open = () => {
+    location.href = app.link.replace("{url}", encodeURIComponent(location.href))
+    if (!app.note) return
+    app.note.hidden = false
+    clearTimeout(hide)
+    hide = setTimeout(() => { app.note.hidden = true }, 12000)
+  }
+  mic.addEventListener("click", open)
+  return {sent() {}, destroy() { mic.removeEventListener("click", open); clearTimeout(hide) }}
+}
+
 // Which controller holds the session on this page, if any (one at a time).
 let holder = null
 
 export const dictate = ({
   box, mic, pick = mic?.parentElement?.querySelector("[data-mic-pick]"), dropbox, said,
   changed = () => {}, vocabulary = [], silence, pickerClasses,
-  onListening = () => {}, onEnd = () => {}, onLeave = () => {}, onTake = () => {}
+  onListening = () => {}, onEnd = () => {}, onLeave = () => {}, onTake = () => {}, app
 }) => {
   const me = {}
   const using = engine()
-  if (!mic || !using) return {sent() {}, destroy() {}}
+  if (!mic || !using) return elsewhere({mic, app})
   mic.hidden = false
   mic.title = mic.dataset.labelStart
   const picker = using.id === "device"
