@@ -1618,6 +1618,19 @@ final class ProbeTests: XCTestCase {
         }
         let back = try await first.webView.evaluateJavaScript("seen.join('|')") as? String
         XCTAssertEqual(back, "handoff:|shown:listening")
+        // The first screen's page, whose object holds the session that is
+        // hearing into the second, takes it back for itself, by claim or by
+        // a press that would start one.
+        try await first.webView.evaluateJavaScript("window.shellDictation.start(); 1")
+        for _ in 0..<200 {
+            let got = try await first.webView.evaluateJavaScript("seen.join('|')") as? String
+            if got?.contains("claimed") == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let retaken = try await first.webView.evaluateJavaScript("seen.join('|')") as? String
+        XCTAssertEqual(retaken, "handoff:|shown:listening|claimed:Hello")
+        let secondAfter = try await second.webView.evaluateJavaScript("seen.join('|')") as? String
+        XCTAssertEqual(secondAfter, "claimed:Hello|status:listening|handoff:")
     }
 
     func testThePagesScriptReportsTheDOMAndItsHotspots() async throws {
