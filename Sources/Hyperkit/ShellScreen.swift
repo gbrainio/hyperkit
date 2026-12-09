@@ -231,9 +231,6 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// Speech to text for the page, in an app that can use the microphone
     /// (`ShellDictation.supported`, protocol: "Dictation").
     private(set) var dictation: ShellDictation?
-    /// The address of the document last committed, which a session
-    /// outlives only by being loaded again.
-    private var dictationAddress: URL?
 
     public init(
         userAgentSuffix: String = "Hyperkit/0",
@@ -808,15 +805,12 @@ extension ShellScreen: WKNavigationDelegate {
     }
 
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        // A new document at another address: the page that asked to be
-        // heard is gone. The same page loaded again (WebKit lets a page's
-        // process go while the app is away, and loads it afresh) keeps the
-        // session, and can take it up (`status()` says `listening`).
-        let committed = webView.url
-        if committed?.absoluteString != dictationAddress?.absoluteString {
-            dictation?.cancel(reason: "navigated")
-        }
-        dictationAddress = committed
+        // A new document, at the same address or another: dictation goes
+        // on. It follows the person, not the page (`ShellDictation`), and
+        // the new page takes it up if it has somewhere to put the words
+        // (`status()` says `listening`, and it claims it). Ending it here
+        // stopped a session the person was still talking into on another
+        // screen whenever the screen that started it loaded something else.
         restoring = false
         acked = false
         committedSinceLoad = true

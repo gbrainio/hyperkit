@@ -334,7 +334,16 @@ final class ShellDictation {
         try session.setActive(true)
         interruption = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: session, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] note in
+            // Only an interruption that begins and takes the microphone (a
+            // call) ends listening: not one ending, and not one the system
+            // reports for an app that was already suspended (WasSuspended),
+            // which a headphone reconnecting or another app's audio can raise.
+            let info = note.userInfo ?? [:]
+            let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0
+            guard AVAudioSession.InterruptionType(rawValue: raw) == .began,
+                  !(info[AVAudioSessionInterruptionWasSuspendedKey] as? Bool ?? false)
+            else { return }
             Task { @MainActor in await self?.stop(reason: "interrupted") }
         }
         #endif
