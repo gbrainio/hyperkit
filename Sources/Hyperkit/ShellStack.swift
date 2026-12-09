@@ -1867,8 +1867,11 @@ public struct ShellStack: View {
                     // paints in the sheet.
                     .opacity(model.sheetConcealed ? 0 : 1)
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
-                    .modifier(PresentedClose(screen: screen, model: model))
             }
+            // On the sheet, not on the page inside it: the ✕ stands in the
+            // sheet's own bar, level with its title, rather than floating
+            // over what the page says.
+            .modifier(PresentedClose(screen: screen, model: model))
             // A presentation is a tree of its own: the accent set on the
             // shell does not reach it.
             .tint(model.accentColor)
@@ -2771,7 +2774,7 @@ struct SectionSwitch: NSViewRepresentable {
 }
 #endif
 
-/// A Mac sheet's ✕, drawn in the sheet: its NavigationStack materializes
+/// A Mac sheet's ✕, drawn at the sheet's top trailing corner, in its bar: its NavigationStack materializes
 /// no toolbar items at all (the app's own report counted none on the sheet
 /// window, title included), so the toolbar's close never appeared and the
 /// only way out was Escape. A page that declares its own close keeps it. On a phone the
@@ -2800,7 +2803,8 @@ struct PresentedClose: ViewModifier {
                 .glassEffect(.regular.interactive(), in: Circle())
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close")
-                .padding(12)
+                .padding(.top, 9)
+                .padding(.trailing, 12)
             }
         }
         #else
