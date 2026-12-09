@@ -715,7 +715,7 @@ its own: the Web Speech API, or audio sent to its server).
 |---|---|
 | `available` | `true` |
 | `state` | `idle`, `preparing`, `downloading`, `listening` or `stopping`: the last the app said |
-| `start({locale, vocabulary})` | asks for the microphone if it has not been asked for, and starts listening. `locale` is a BCP 47 tag; without one, the device's language. `vocabulary` is words the person is likely to say that a model may not know (names, technical terms; up to 100), given to the model as its context |
+| `start({locale, vocabulary})` | asks for the microphone if it has not been asked for, and starts listening. `locale` is a BCP 47 tag; without one, the device's language. `vocabulary` is words the person is likely to say that a model may not know (names, technical terms; up to 100), given to the model as its context. `silence` is how many seconds without a word heard end the session (`end` reason `silence`): 180 when not given, 0 for never |
 | `stop()` | stops listening and lets the model finish what it heard: the last `transcript` and `end` follow |
 | `cancel()` | stops at once; `end` follows with what was final by then |
 | `status({locale})` | a promise of a `status` event: whether a session could start, before one is asked for. Its `state` is the app's session, whichever screen started it |
@@ -739,7 +739,7 @@ naming its `type`:
 | `shown` | `state` | this page's screen came back into view: `listening` means a session is running, and the page may `claim()` it |
 | `inputs` | `inputs` (each `id`, `name`, `kind`, `default`), `selected` (the pinned `id`, or `null`), `using` (the `id` a session hears or would hear through), `missing` (the pinned microphone's name, when it is not connected), `connecting` (the `id` being opened, from the pick until it hears: an iPhone over Continuity can take seconds), `meters` (whether every input can be measured at once) | answering `inputs()`, and to every page when a microphone comes or goes, the system's input changes, or the pin moves |
 | `meters` | `levels`: `id` to 0...1 | about fifteen times a second while `meter()` lasts |
-| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
+| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `interrupted` (the system took the microphone: a call), `taken` (another screen started one), or `silence` (no words heard for the `silence` given to `start`, 3 minutes by default) |
 
 A session goes on while the app is in the background or the screen is
 locked (an iOS app needs the `audio` background mode for the microphone to
@@ -780,7 +780,7 @@ measure it: AirPods would turn into a telephone and the iPhone's microphone
 would wake. Those, and every input on an iPhone (which hears through one at a
 time), move only while a session hears through them. iOS lists what
 `AVAudioSession` offers; with Bluetooth headphones on, it offers no Bluetooth
-microphone (see above). A microphone is opened away from the app's main thread, so a slow one never stalls the page. A build of 0.19.4 or earlier has no `inputs()`.
+microphone (see above). A microphone is opened away from the app's main thread, so a slow one never stalls the page. A build of 0.19.4 or earlier has no `inputs()`. A session hears for as long as words keep coming, from anyone; after 3 minutes with none (a hum or a fan is not words) it ends itself, keeping what it heard. A build of 0.22.0 or earlier listens until it is stopped.
 
 A Mac app also needs the `com.apple.security.device.audio-input`
 entitlement, or every session ends in `denied`. An app of 0.17.1 or

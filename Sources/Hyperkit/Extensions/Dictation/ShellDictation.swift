@@ -60,6 +60,17 @@ public final class ShellDictation: ShellExtension {
     /// engine the system stops (its audio session reconfigured by a page's
     /// own sound, a route change) can go quiet without saying so.
     private var watchdog: Timer?
+    /// A session that hears no words for this long ends itself (`end`
+    /// reason `silence`): a microphone left on in a pocket or behind another
+    /// app does not listen to an empty room for ever. Words, anyone's, keep
+    /// it going; a fan or a hum does not. Zero: never.
+    static let defaultSilence: Double = 180
+    private var silenceLimit: Double = ShellDictation.defaultSilence
+    /// The page's `silence` (seconds), or the default; never below zero.
+    nonisolated static func silence(from message: [String: Any]) -> Double {
+        (message["silence"] as? NSNumber).map { max(0, $0.doubleValue) } ?? defaultSilence
+    }
+    private var lastWords = CFAbsoluteTimeGetCurrent()
     #if os(iOS)
     private var interruption: NSObjectProtocol?
     #endif
@@ -132,7 +143,9 @@ public final class ShellDictation: ShellExtension {
         let session = Self.active ?? self
         switch dict["op"] as? String {
         case "status": Task { await status(id: id, locale: dict["locale"] as? String) }
-        case "start": start(locale: dict["locale"] as? String, vocabulary: dict["vocabulary"] as? [String] ?? [])
+        case "start":
+            silenceLimit = Self.silence(from: dict)
+            start(locale: dict["locale"] as? String, vocabulary: dict["vocabulary"] as? [String] ?? [])
         case "stop": Task { await session.stop(reason: "stopped") }
         case "cancel": session.cancel(reason: "cancelled")
         // Taken for this screen's own page, even when the session this
@@ -292,6 +305,7 @@ public final class ShellDictation: ShellExtension {
             try await startAudio(into: format, feed: feed, run: run)
             try await analyzer.start(inputSequence: inputs)
             guard run == generation else { return }
+            lastWords = CFAbsoluteTimeGetCurrent()
             set(.listening)
         } catch {
             fail(run, "failed", error.localizedDescription)
@@ -346,6 +360,7 @@ public final class ShellDictation: ShellExtension {
 
     private func heard(_ run: Int, _ text: String, isFinal: Bool) {
         guard run == generation else { return }
+        lastWords = CFAbsoluteTimeGetCurrent()
         if isFinal {
             finalText += text
             volatileText = ""
@@ -522,6 +537,13 @@ public final class ShellDictation: ShellExtension {
             MainActor.assumeIsolated {
                 guard let self, run == self.generation, self.state == .listening || self.state == .preparing else {
                     timer.invalidate()
+                    return
+                }
+                if self.state == .listening, self.silenceLimit > 0,
+                   CFAbsoluteTimeGetCurrent() - self.lastWords > self.silenceLimit {
+                    Self.log.info("no words for \(Int(self.silenceLimit), privacy: .public)s: ending")
+                    timer.invalidate()
+                    Task { await self.stop(reason: "silence") }
                     return
                 }
                 guard let pump = self.pump, !self.reopening else { return }
@@ -716,7 +738,9 @@ public final class ShellDictation: ShellExtension {
         state: "idle",
         start: function(opts) {
           opts = opts || {};
-          post({op: "start", locale: opts.locale || null, vocabulary: Array.isArray(opts.vocabulary) ? opts.vocabulary.map(String) : []});
+          var msg = {op: "start", locale: opts.locale || null, vocabulary: Array.isArray(opts.vocabulary) ? opts.vocabulary.map(String) : []};
+          if (typeof opts.silence === "number") { msg.silence = opts.silence; }
+          post(msg);
         },
         stop: function() { post({op: "stop"}); },
         claim: function() { post({op: "claim"}); },
