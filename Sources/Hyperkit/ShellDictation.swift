@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Speech
 import WebKit
+import os
 #if os(iOS)
 import UIKit
 #endif
@@ -22,6 +23,8 @@ import UIKit
 /// asks, and when the system takes the microphone away.
 @MainActor
 final class ShellDictation {
+    /// What happened to the microphone, for Console (subsystem Hyperkit).
+    nonisolated static let log = Logger(subsystem: "Hyperkit", category: "dictation")
     /// The session running, whichever screen it is on. Held here, not by
     /// its screen, so it outlives a screen that is put aside.
     static var active: ShellDictation?
@@ -52,6 +55,10 @@ final class ShellDictation {
     private var feed: AsyncStream<AnalyzerInput>.Continuation?
     private var engineChanged: NSObjectProtocol?
     private var reopening = false
+    /// Checks the microphone is still delivering while a session runs: an
+    /// engine the system stops (its audio session reconfigured by a page's
+    /// own sound, a route change) can go quiet without saying so.
+    private var watchdog: Timer?
     #if os(iOS)
     private var interruption: NSObjectProtocol?
     #endif
@@ -416,7 +423,16 @@ final class ShellDictation {
             DispatchQueue.main.async { self?.level(level, run: run) }
         }
         #if os(iOS)
-        let wanted = ShellMicrophones.apply(to: AVAudioSession.sharedInstance())
+        // Again, each time: a page's own sound may have changed the app's
+        // session since listening began, and a session that may not record
+        // opens an input that hears nothing.
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playAndRecord {
+            try? session.setCategory(
+                .playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+        }
+        try? session.setActive(true)
+        let wanted = ShellMicrophones.apply(to: session)
         let device: UInt32? = nil
         #else
         let choice = ShellMicrophones.chosen()
@@ -447,7 +463,13 @@ final class ShellDictation {
         // microphone unplugged, its format changed): open it again.
         engineChanged = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.reopen() } }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                ShellDictation.log.info("engine configuration changed: reopening")
+                self?.reopen()
+            }
+        }
+        watch(run: run)
         connecting = nil
         ShellMicrophones.changed()
         // Picked again while this one was connecting.
@@ -493,6 +515,23 @@ final class ShellDictation {
         }
     }
 
+    private func watch(run: Int) {
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, run == self.generation, self.state == .listening || self.state == .preparing else {
+                    timer.invalidate()
+                    return
+                }
+                guard let pump = self.pump, !self.reopening else { return }
+                if pump.silentFor > 1.5 {
+                    Self.log.error("microphone delivered nothing for \(pump.silentFor, privacy: .public)s: reopening")
+                    self.reopen()
+                }
+            }
+        }
+    }
+
     private func closeInput() {
         if let engineChanged { NotificationCenter.default.removeObserver(engineChanged) }
         engineChanged = nil
@@ -506,7 +545,18 @@ final class ShellDictation {
     /// should moves over without stopping.
     func inputsChanged() {
         guard audio != nil else { return }
-        if ShellMicrophones.chosen()?.id != hearing { reopen() }
+        #if os(iOS)
+        // iOS routes the session's input itself; only a pin it no longer
+        // follows needs the input opened again. (A route change mid-session
+        // that stops the engine is caught by the watchdog.)
+        guard let pinned = ShellMicrophones.pinned,
+              ShellMicrophones.inputs().contains(where: { $0.id == pinned }),
+              pinned != hearing else { return }
+        #else
+        guard ShellMicrophones.chosen()?.id != hearing else { return }
+        #endif
+        Self.log.info("input changed: reopening (was \(self.hearing ?? "none", privacy: .public))")
+        reopen()
     }
 
     private func reopen() {
@@ -515,18 +565,35 @@ final class ShellDictation {
         let run = generation
         closeInput()
         Task { [weak self] in
-            // A moment for the device to settle before it is opened again.
-            try? await Task.sleep(for: .milliseconds(150))
-            guard let self else { return }
-            defer { self.reopening = false }
-            guard run == self.generation, self.state != .idle, self.state != .stopping else { return }
-            do { try await self.openInput(run: run) } catch {
-                self.fail(run, "unavailable", "No microphone is connected.")
+            // A moment for the device to settle, then again a few times: a
+            // session the system is reconfiguring may not open at once.
+            var last: Error?
+            for wait in [150, 400, 1000, 2000] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard let self else { return }
+                guard run == self.generation, self.state != .idle, self.state != .stopping else {
+                    self.reopening = false
+                    return
+                }
+                do {
+                    try await self.openInput(run: run)
+                    Self.log.info("microphone reopened")
+                    self.reopening = false
+                    return
+                } catch {
+                    last = error
+                    Self.log.error("reopen failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
+            guard let self else { return }
+            self.reopening = false
+            self.fail(run, "unavailable", last?.localizedDescription ?? "No microphone is connected.")
         }
     }
 
     private func stopAudio() {
+        watchdog?.invalidate()
+        watchdog = nil
         closeInput()
         pump?.finish()
         feed?.finish()
@@ -682,6 +749,12 @@ final class AudioPump: @unchecked Sendable {
     private let target: AVAudioFormat
     private let feed: AsyncStream<AnalyzerInput>.Continuation
     private let onLevel: (Float) -> Void
+    private let lock = NSLock()
+    private var lastBuffer = CFAbsoluteTimeGetCurrent()
+
+    /// Seconds since the microphone last delivered: a running engine
+    /// delivers about ten times a second, silence or not.
+    var silentFor: Double { CFAbsoluteTimeGetCurrent() - lock.withLock { lastBuffer } }
 
     init(from: AVAudioFormat, to: AVAudioFormat, feed: AsyncStream<AnalyzerInput>.Continuation,
          onLevel: @escaping (Float) -> Void) throws {
@@ -699,6 +772,7 @@ final class AudioPump: @unchecked Sendable {
 
     func install(on node: AVAudioInputNode, format: AVAudioFormat) {
         node.installTap(onBus: 0, bufferSize: 1024, format: format) { [self] buffer, _ in
+            lock.withLock { lastBuffer = CFAbsoluteTimeGetCurrent() }
             onLevel(Self.loudness(buffer))
             if let converted = convert(buffer) { feed.yield(AnalyzerInput(buffer: converted)) }
         }
