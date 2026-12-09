@@ -732,7 +732,7 @@ naming its `type`:
 | `claimed` | `state`, `final`, `volatile`, `engine` | this page took the session (`claim()`): what it heard before was another page's |
 | `handoff` | | another page took the session: this page hears no more of it, and keeps what it heard |
 | `shown` | `state` | this page's screen came back into view: `listening` means a session is running, and the page may `claim()` it |
-| `inputs` | `inputs` (each `id`, `name`, `kind`, `default`), `selected` (the pinned `id`, or `null`), `using` (the `id` a session hears or would hear through), `missing` (the pinned microphone's name, when it is not connected), `meters` (whether every input can be measured at once) | answering `inputs()`, and to every page when a microphone comes or goes, the system's input changes, or the pin moves |
+| `inputs` | `inputs` (each `id`, `name`, `kind`, `default`), `selected` (the pinned `id`, or `null`), `using` (the `id` a session hears or would hear through), `missing` (the pinned microphone's name, when it is not connected), `connecting` (the `id` being opened, from the pick until it hears: an iPhone over Continuity can take seconds), `meters` (whether every input can be measured at once) | answering `inputs()`, and to every page when a microphone comes or goes, the system's input changes, or the pin moves |
 | `meters` | `levels`: `id` to 0...1 | about fifteen times a second while `meter()` lasts |
 | `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `interrupted` (the system took the microphone: a call), or `taken` (another screen started one) |
 
@@ -775,7 +775,7 @@ measure it: AirPods would turn into a telephone and the iPhone's microphone
 would wake. Those, and every input on an iPhone (which hears through one at a
 time), move only while a session hears through them. iOS lists what
 `AVAudioSession` offers; with Bluetooth headphones on, it offers no Bluetooth
-microphone (see above). A build of 0.19.4 or earlier has no `inputs()`.
+microphone (see above). A microphone is opened away from the app's main thread, so a slow one never stalls the page. A build of 0.19.4 or earlier has no `inputs()`.
 
 A Mac app also needs the `com.apple.security.device.audio-input`
 entitlement, or every session ends in `denied`. An app of 0.17.1 or
