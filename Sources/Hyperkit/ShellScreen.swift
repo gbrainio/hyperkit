@@ -610,13 +610,13 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         setSuspended(suspended, keepsDictation: false)
     }
 
-    /// `keepsDictation`: the whole app is going to the background, not this
-    /// screen out of view. A person who looks something up in another app
-    /// keeps talking, and the words are waiting when they come back
-    /// (`ShellDictation`); a screen covered or put aside stops hearing, and
-    /// what was said so far is the page's to keep.
+    /// `keepsDictation`: the whole app is going to the background or coming
+    /// back, not this screen in or out of view. Dictation is never ended by
+    /// a screen going out of view: it follows the person to the next screen,
+    /// whose page takes it (`ShellDictation.claim`). A screen coming back
+    /// into view tells its page, which may take it.
     func setSuspended(_ suspended: Bool, keepsDictation: Bool) {
-        if suspended, !keepsDictation { endDictation() }
+        if !suspended, !keepsDictation { dictation?.shown() }
         let js = suspended
             ? "window.liveSocket && window.liveSocket.disconnect()"
             : "window.liveSocket && window.liveSocket.connect()"

@@ -12,16 +12,26 @@ import UIKit
 /// models (`SpeechAnalyzer`), and never leave it.
 ///
 /// One session runs at a time in the whole app: there is one microphone.
-/// A screen that starts one ends any other screen's first. A session ends
-/// when the page asks, when its screen is covered or put aside, when its
-/// document goes, and when the system takes the microphone away.
+/// A screen that starts one ends any other screen's first. There is one
+/// session for the whole app, and it follows the person, not the screen:
+/// covering a screen or putting it aside does not end it. A page on any
+/// screen can ask after it or stop it, and a page that takes it
+/// (`claim`) hears its words from then on, while the page that had them is
+/// told (`handoff`) and keeps what it heard. A screen coming back into view
+/// is told (`shown`) so its page may take it. A session ends when a page
+/// asks, and when the system takes the microphone away.
 @MainActor
 final class ShellDictation {
-    /// The session running, whichever screen it is on.
-    private static weak var active: ShellDictation?
+    /// The session running, whichever screen it is on. Held here, not by
+    /// its screen, so it outlives a screen that is put aside.
+    static var active: ShellDictation?
 
+    /// The page the session's words go to: this screen's, until another
+    /// page claims it.
     private weak var webView: WKWebView?
-    private var state: State = .idle
+    /// This screen's own page.
+    private weak var screenPage: WKWebView?
+    var state: State = .idle
     /// Bumped by every start and end: work of a session that has ended
     /// (a model download, a result still arriving) finds it changed and
     /// says nothing.
@@ -30,7 +40,7 @@ final class ShellDictation {
     private var pump: AudioPump?
     private var analyzer: SpeechAnalyzer?
     private var results: Task<Void, Never>?
-    private var finalText = ""
+    var finalText = ""
     private var volatileText = ""
     private var engineName: String?
     private var localeID: String?
@@ -63,6 +73,7 @@ final class ShellDictation {
 
     init(webView: WKWebView) {
         self.webView = webView
+        self.screenPage = webView
         #if os(iOS)
         let center = NotificationCenter.default
         watchers = [
@@ -100,25 +111,51 @@ final class ShellDictation {
     /// One `{kind: "dictation", op, id?, locale?}` message from the page.
     func handle(_ dict: [String: Any]) {
         let id = dict["id"] as? Int
+        // The session is the app's: stop and cancel reach it from any page.
+        let session = Self.active ?? self
         switch dict["op"] as? String {
         case "status": Task { await status(id: id, locale: dict["locale"] as? String) }
         case "start": start(locale: dict["locale"] as? String, vocabulary: dict["vocabulary"] as? [String] ?? [])
-        case "stop": Task { await stop(reason: "stopped") }
-        case "cancel": cancel(reason: "cancelled")
+        case "stop": Task { await session.stop(reason: "stopped") }
+        case "cancel": session.cancel(reason: "cancelled")
+        case "claim": Self.active?.claim(by: webView)
         default: break
         }
+    }
+
+    /// A page takes the running session: its words go to it from now on.
+    /// The page that had them hears `handoff` (and keeps what it heard);
+    /// the one that takes it hears `claimed`, with what the session has
+    /// heard so far, which was the other page's.
+    func claim(by page: WKWebView?) {
+        guard state != .idle, let page else { return }
+        if let old = webView, old !== page { post(["type": "handoff"], to: old) }
+        webView = page
+        var body: [String: Any] = ["type": "claimed", "state": state.rawValue, "final": finalText, "volatile": volatileText]
+        if let engineName { body["engine"] = engineName }
+        send(body)
+    }
+
+    /// This screen's page came back into view: it hears whether a session
+    /// is running, wherever it is, so it may take it.
+    func shown() {
+        post(["type": "shown", "state": (Self.active?.state ?? state).rawValue], to: screenPage)
     }
 
     /// What the page can expect before it asks: whether the microphone may
     /// be used, and which engine would hear which language.
     private func status(id: Int?, locale: String?) async {
+        // The answer goes to the page that asked: this screen's, even when
+        // the session this object holds hears into another.
+        let page = screenPage
         let wanted = locale.map(Locale.init(identifier:)) ?? Locale.current
         let pick = await Self.module(for: wanted)
         var body: [String: Any] = [
             "type": "status",
             "permission": Self.permission,
             "available": pick != nil,
-            "state": state.rawValue,
+            // The app's session, whichever screen started it.
+            "state": (Self.active?.state ?? state).rawValue,
         ]
         if let id { body["id"] = id }
         if let pick {
@@ -126,7 +163,7 @@ final class ShellDictation {
             body["locale"] = pick.locale.identifier(.bcp47)
             body["installed"] = await AssetInventory.status(forModules: [pick.module]) == .installed
         }
-        send(body)
+        post(body, to: page)
     }
 
     private static var permission: String {
@@ -238,6 +275,7 @@ final class ShellDictation {
         let text = finalText
         set(.idle)
         send(["type": "end", "reason": reason, "text": text])
+        webView = screenPage
     }
 
     private func fail(_ run: Int, _ code: String, _ message: String) {
@@ -397,11 +435,16 @@ final class ShellDictation {
             held!.append(body)
             return
         }
-        guard let webView,
+        post(body, to: webView)
+    }
+
+    /// One message to one page, whatever the session's page is.
+    private func post(_ body: [String: Any], to page: WKWebView?) {
+        guard let page,
               let data = try? JSONSerialization.data(withJSONObject: body),
               let json = String(data: data, encoding: .utf8)
         else { return }
-        webView.evaluateJavaScript("window.__shellDictation && window.__shellDictation(\(json));")
+        page.evaluateJavaScript("window.__shellDictation && window.__shellDictation(\(json));")
     }
 
     enum DictationError: LocalizedError {
@@ -428,6 +471,7 @@ final class ShellDictation {
           post({op: "start", locale: opts.locale || null, vocabulary: Array.isArray(opts.vocabulary) ? opts.vocabulary.map(String) : []});
         },
         stop: function() { post({op: "stop"}); },
+        claim: function() { post({op: "claim"}); },
         cancel: function() { post({op: "cancel"}); },
         status: function(opts) {
           return new Promise(function(resolve) {
