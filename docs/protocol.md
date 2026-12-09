@@ -740,10 +740,11 @@ away) keeps the session: `status()` answers `state: "listening"`, and the
 page can listen for its events again without starting one. A build of
 0.18.0 or earlier ended a session when the app went to the background, and
 on any new document. With Bluetooth headphones on, the app never
-uses their hands-free (telephone) profile: AirPods that record at full
-bandwidth are heard through their own microphone, others keep playing in
-full while the device's microphone hears. A build of 0.18.1 or earlier
-turned AirPods into a telephone for as long as it listened.
+records through them: they keep playing (music goes on, unbroken) and the
+device's own microphone hears. A build of 0.18.1 or earlier turned AirPods
+into a telephone for as long as it listened, and 0.18.2 to 0.19.0 recorded
+through AirPods that could, which cut out what they played as listening
+started and stopped.
 
 `engine` is `speech` where the device has the newer transcriber and
 `dictation` (the keyboard's) where it does not. One session runs in the whole
