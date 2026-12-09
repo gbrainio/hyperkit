@@ -150,6 +150,20 @@ final class ShellDictation {
         // The answer goes to the page that asked: this screen's, even when
         // the session this object holds hears into another.
         let page = screenPage
+        // A session running answers at once: what a page wants then is
+        // whether one runs, and a look at the speech models (seconds, on a
+        // Mac) asked by every page while one hears starved it.
+        if let running = Self.active, running.state != .idle {
+            var body: [String: Any] = [
+                "type": "status", "permission": Self.permission, "available": true,
+                "state": running.state.rawValue, "installed": true,
+            ]
+            if let id { body["id"] = id }
+            if let engine = running.engineName { body["engine"] = engine }
+            if let locale = running.localeID { body["locale"] = locale }
+            post(body, to: page)
+            return
+        }
         let wanted = locale.map(Locale.init(identifier:)) ?? Locale.current
         let pick = await Self.module(for: wanted)
         var body: [String: Any] = [
@@ -182,10 +196,15 @@ final class ShellDictation {
         // Listening already, for any screen: a start from this page brings
         // it here rather than refusing (a press on a page that was handed
         // away from is "listen here", and its answer must reach it).
-        if let running = Self.active, running.state != .idle {
+        if let running = Self.active, running.state == .listening {
             running.claim(by: screenPage)
             return
         }
+        // A session that never got as far as listening (stuck preparing,
+        // or still stopping) gives way to a fresh one: a press is the person
+        // asking for the microphone now.
+        if let other = Self.active, other !== self { other.cancel(reason: "taken") }
+        if state != .idle { cancel(reason: "restarted") }
         guard state == .idle else {
             send(["type": "error", "code": "busy", "message": "Dictation is already running."])
             return
