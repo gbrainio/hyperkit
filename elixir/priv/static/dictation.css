@@ -58,3 +58,7 @@ textarea[data-heard] { color: transparent; caret-color: transparent; }
   [data-box-mirror] .in, [data-mic][data-connecting] svg, .hyperkit-mic-connecting { animation: none; }
   [data-box-mirror] .coming i { transition: none; }
 }
+
+/* A browser, where the app hears (dictate's `app`): the mic crossed out. */
+[data-mic] [data-mic-slash] { display: none; }
+[data-mic][data-elsewhere] [data-mic-slash] { display: inline; }

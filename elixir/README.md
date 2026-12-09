@@ -29,6 +29,13 @@ and its stylesheet, `priv/static/dictation.css` beside it (or copy it and
 restyle). See the
 head of `priv/static/dictation.js` for the options and hooks.
 
+In a browser there is no dictation. Pass `app: {link, note}` and, on a Mac,
+an iPhone or an iPad, the microphone shows crossed out and opens the page in
+your app instead: `link` is your app's URL with `{url}` for the page's
+address (`myapp://open?url={url}`, a scheme your app declares in
+`CFBundleURLTypes` and answers in `onOpenURL`), and `note` is an element of
+yours that says where to get the app. Without `app`, nothing shows.
+
 ## Install
 
 ```elixir
