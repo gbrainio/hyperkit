@@ -124,6 +124,7 @@ public final class ShellStackModel: ObservableObject {
         for (url, present) in wanted where !warm.contains(where: { $0.url == url && $0.present == present }) {
             let screen = makeScreen()
             screen.chromeInset = 0
+            screen.offstage = true // waiting off screen (`ShellScreen.offstage`)
             screen.load(url)
             #if os(iOS)
             screen.warmAttach()
@@ -139,6 +140,7 @@ public final class ShellStackModel: ObservableObject {
         else { return nil }
         // Opened again before its restore came round: restore it now.
         if warmRestoring.contains(ObjectIdentifier(entry.screen)) { restoreWarm(entry.screen) }
+        entry.screen.offstage = false
         return entry.screen
     }
 
@@ -150,6 +152,7 @@ public final class ShellStackModel: ObservableObject {
     private func warmReturned(_ screen: ShellScreen) {
         reconcileWarm()
         guard warm.contains(where: { $0.screen === screen }) else { return }
+        screen.offstage = true // waiting off screen again
         let id = ObjectIdentifier(screen)
         warmRestoring.insert(id)
         Task { @MainActor [weak self, weak screen] in
@@ -247,7 +250,7 @@ public final class ShellStackModel: ObservableObject {
 
     /// One pending prewarmed screen (finger-down started its load); consumed
     /// by the matching push, replaced by the next prewarm, dropped on use.
-    private var prewarmed: (url: URL, screen: ShellScreen)?
+    private(set) var prewarmed: (url: URL, screen: ShellScreen)?
 
     /// The screen a held link is previewing (`ShellScreen.peek`): taken by
     /// the presentation that opens it, stopped when the person lets go.
@@ -266,6 +269,7 @@ public final class ShellStackModel: ObservableObject {
         } else {
             screen = makeScreen()
             if link.present != .push { screen.chromeInset = 0 } // over the bar, as it will open
+            screen.offstage = true // a preview, until it opens (`ShellScreen.offstage`)
             screen.load(link.url)
             #if os(iOS)
             // Laid out at the window's size from its first frame, as a
@@ -317,7 +321,17 @@ public final class ShellStackModel: ObservableObject {
     private func takePeeked(_ url: URL) -> ShellScreen? {
         guard let entry = peeked, entry.url == url else { return nil }
         peeked = nil
+        entry.screen.offstage = false
         return entry.screen
+    }
+
+    /// The screen a finger-down began loading for a URL about to be
+    /// presented, if there is one: it is shown now.
+    private func takePrewarmed(_ url: URL) -> ShellScreen? {
+        guard let pending = prewarmed, Self.sameAddress(pending.url, url) else { return nil }
+        prewarmed = nil
+        pending.screen.offstage = false
+        return pending.screen
     }
 
     /// The keyboard displaces the glass bar (every chat app's rule): while
@@ -724,6 +738,12 @@ public final class ShellStackModel: ObservableObject {
         }
         guard !Self.sameAddress(lanes[i].root.address, url) else { then(); return }
         if let j = lanes[i].kept.firstIndex(where: { Self.sameAddress($0.address, url) }) {
+            // The kept one is shown: a head start the finger began for it
+            // is not needed.
+            if let pending = prewarmed, Self.sameAddress(pending.url, url) {
+                prewarmed = nil
+                pending.screen.stop()
+            }
             setRoot(lanes[i].kept.remove(at: j), in: i)
             then()
             return
@@ -731,6 +751,10 @@ public final class ShellStackModel: ObservableObject {
         let next: ShellScreen
         if let seen = takePeeked(url) {
             next = seen // previewed: already loading, at the window's size
+        } else if let pending = takePrewarmed(url) {
+            // Loading since the finger came down on the drawer's row. Left
+            // aside, it was a second, hidden copy of the page.
+            next = pending
         } else {
             next = makeScreen()
             next.load(url)
@@ -1281,9 +1305,8 @@ public final class ShellStackModel: ObservableObject {
             let screen: ShellScreen
             if let seen = takePeeked(url) {
                 screen = seen // the preview becomes the screen
-            } else if let pending = prewarmed, pending.url == url {
-                screen = pending.screen // already loading since finger-down
-                prewarmed = nil
+            } else if let pending = takePrewarmed(url) {
+                screen = pending // already loading since finger-down
             } else {
                 screen = makeScreen()
                 screen.load(url)
@@ -1588,6 +1611,9 @@ public final class ShellStackModel: ObservableObject {
                 // interceptor, with no click).
                 guard self.prewarmed?.url != url, case .allow = self.decide(url) else { return }
                 let warm = self.makeScreen()
+                // Not shown until the tap: its page keeps to itself till
+                // then (`ShellScreen.offstage`).
+                warm.offstage = true
                 warm.load(url)
                 #if os(iOS)
                 warm.warmAttach()

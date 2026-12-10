@@ -257,6 +257,27 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// can use the microphone.
     var dictation: ShellDictation? { `extension`(ShellDictation.self) }
 
+    /// A screen made ahead of being shown: a link's finger-down head start,
+    /// a held link's preview, a warm destination waiting off screen. Its
+    /// page loads and draws, but what it says to the app's extensions
+    /// waits until it is shown: a page loaded ahead of time must not take
+    /// what belongs to the page in front. (A finger on an agent in a phone's
+    /// drawer loaded a hidden copy of that agent's page, whose message box
+    /// took the dictation running: the words went to a page nobody saw, and
+    /// the one shown never lit.) Shown, what it said is handed over in
+    /// order, and its extensions are told it is in view.
+    public internal(set) var offstage = false {
+        didSet {
+            guard oldValue, !offstage else { return }
+            let waiting = heldForExtensions
+            heldForExtensions = []
+            for message in waiting { receive(message) }
+            extensionsShown()
+        }
+    }
+    /// What the page said to an extension while offstage, oldest first.
+    private var heldForExtensions: [[String: Any]] = []
+
     public init(
         userAgentSuffix: String = "Hyperkit/0",
         build: Int = 0,
@@ -662,6 +683,12 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     func receive(_ body: Any) {
         guard let dict = body as? [String: Any] else { return }
         if let kind = dict["kind"] as? String, let ext = extensions[kind] {
+            if offstage {
+                // Kept for when it is shown; a page that never is says
+                // little, and what is past a short queue is its noise.
+                if heldForExtensions.count < 64 { heldForExtensions.append(dict) }
+                return
+            }
             ext.receive(dict)
             return
         }

@@ -46,6 +46,12 @@ public protocol ShellExtension: AnyObject {
   `kind` is an extension's goes to it; a screen coming back into view calls
   `shown()` on each. Nothing in `ShellScreen` or `ShellStack` names an
   extension.
+- **A page loaded ahead of time waits to be shown.** A screen made before
+  anyone sees it (a link's finger-down head start, a held link's preview, a
+  warm destination) is `offstage`: what its page says to an extension is kept,
+  and handed over, in order, followed by `shown()`, when the screen is shown.
+  Otherwise a hidden copy of the next page took what belonged to the page in
+  front (dictation's session, from a finger resting on a row).
 
 ## The wire
 

@@ -816,13 +816,23 @@ app at a time, and it follows the person, not the screen: a screen covered or
 put aside does not end it. A page that should hear it (one with a box to
 type into) claims it when it loads with `status()` saying `listening`, and
 when its screen comes back (`shown`); a page that has nowhere to put words
-leaves it with the page that had it. `stop()` from any page ends it. A page
+leaves it with the page that had it. A page loaded before it is shown (a
+link's head start as a finger comes down, a held link's preview) is answered,
+and may take it, only once its screen is shown; a build of 0.27.1 or earlier
+let such a hidden page take it, so a finger on an agent in a phone's drawer
+could send the words to a page nobody saw. `stop()` from any page ends it. A page
 should keep what `end` and `handoff` leave it: the text is not said again.
 A build of 0.18.2 or earlier ended a session when its screen was covered or
 put aside (`reason: "hidden"`). A build of 0.19.1 or earlier also ended it when the
 screen that started it loaded another address (`reason: "navigated"`), even
 with the person talking into another screen, and on any audio interruption
 notice, including one ending.
+
+On an iPhone, listening is felt and heard as it starts and stops: a tap, and
+the system's recording tones, played on the app's audio session at the media
+volume, mixed over whatever plays (music in AirPods goes on). A build of 0.27.1
+or earlier played them as system sounds, which the ring switch silences and
+which were not heard with AirPods playing.
 
 The system's input is the default, followed as it changes (a session
 moves with it). A pinned microphone hears whenever it is connected; while it

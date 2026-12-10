@@ -225,6 +225,46 @@ final class PrewarmTests: XCTestCase {
         XCTAssertNil(model.root.pressed, "only a link that opens as a screen is held")
     }
 
+    /// A finger on a row in a phone's drawer starts loading the page; the
+    /// tap shows that screen, not a second copy beside a hidden first one.
+    /// Until the tap it is offstage, and so is a held link's preview.
+    func testTheDrawersHeadStartIsTheScreenTheTapShows() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false
+        let tabs: [[String: Any]] = [
+            ["id": "agents", "label": "Agents", "section": "Agents", "href": "https://x.test/agents",
+             "root": "https://x.test/", "active": true]
+        ]
+        model.root.receive(["kind": "state", "url": "https://x.test/", "values": [:], "tabs": tabs, "header": NSNull()])
+        let lane = model.lanes[0]
+        model.openDrawer(lane.id)
+        let drawer = try XCTUnwrap(model.lanes[0].drawer)
+        let limit = ShellStackModel.arrivalLimit
+        ShellStackModel.arrivalLimit = .milliseconds(40)
+        defer { ShellStackModel.arrivalLimit = limit }
+
+        drawer.onEvent?(drawer, .prewarm(URL(string: "https://x.test/agents/2")!))
+        drawer.receive(["kind": "press", "href": "https://x.test/agents/2", "present": "push"])
+        let ahead = try XCTUnwrap(drawer.peek?(drawer.pressed!), "the preview is the head start")
+        XCTAssertTrue(ahead.offstage, "loaded ahead, not shown")
+        drawer.peekEnded?(ahead, drawer.pressed)
+
+        XCTAssertTrue(model.lanes[0].arriving === ahead || model.lanes[0].root === ahead,
+                      "the tap shows the screen the finger began loading")
+        XCTAssertFalse(ahead.offstage, "shown, it speaks for itself")
+        let landed = await eventually(.seconds(2)) { model.lanes[0].root === ahead }
+        XCTAssertTrue(landed)
+
+        // Without a hold: the finger-down's screen is the one the tap shows.
+        model.openDrawer(lane.id)
+        drawer.onEvent?(drawer, .prewarm(URL(string: "https://x.test/agents/3")!))
+        drawer.receive(["kind": "navigate", "href": "https://x.test/agents/3", "present": "push"])
+        let next = try XCTUnwrap(model.lanes[0].arriving ?? model.lanes[0].root)
+        XCTAssertEqual(next.requestedURL?.path, "/agents/3")
+        XCTAssertFalse(next.offstage)
+        XCTAssertNil(model.prewarmed?.screen, "no second, hidden copy left loading")
+    }
+
     func testPrewarmNeverRunsAnInterceptor() async {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)
         var ran = false
@@ -1656,6 +1696,45 @@ final class ProbeTests: XCTestCase {
         XCTAssertEqual(retaken, "handoff:|shown:listening|claimed:Hello")
         let secondAfter = try await second.webView.evaluateJavaScript("seen.join('|')") as? String
         XCTAssertEqual(secondAfter, "claimed:Hello|status:listening|handoff:")
+    }
+
+    /// A page loaded ahead of being shown (a finger-down head start, a
+    /// held link's preview) does not take the session from the page in
+    /// front: what it says waits until its screen is shown, and then it does.
+    func testAPageNotYetShownTakesDictationOnlyOnceItIs() async throws {
+        let page = "<!doctype html><html><body><script>window.seen = []; addEventListener('shell:dictation', function(e) { if (e.detail.type !== 'inputs') seen.push(e.detail.type + ':' + (e.detail.final || e.detail.state || '')) })</script></body></html>"
+        let front = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
+        let ahead = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
+        ahead.offstage = true
+        front.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/agents/1")!)
+        ahead.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/agents/2")!)
+        for _ in 0..<200 where front.state == nil || ahead.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let session = try XCTUnwrap(front.dictation)
+        session.state = .listening
+        session.finalText = "Hello"
+        ShellDictation.active = session
+        defer { ShellDictation.active = nil }
+
+        // As a page that finds a session running does: asks, and takes it.
+        try await ahead.webView.evaluateJavaScript("window.shellDictation.status(); window.shellDictation.claim(); 1")
+        try await Task.sleep(for: .milliseconds(400))
+        let aheadBefore = try await ahead.webView.evaluateJavaScript("seen.join('|')") as? String
+        let frontBefore = try await front.webView.evaluateJavaScript("seen.join('|')") as? String
+        XCTAssertEqual(aheadBefore, "", "a page not shown is answered nothing and takes nothing")
+        XCTAssertEqual(frontBefore, "", "the page in front keeps the session")
+
+        // Shown: what it asked is answered, in order, and it takes it.
+        ahead.offstage = false
+        for _ in 0..<200 {
+            let got = try await ahead.webView.evaluateJavaScript("seen.join('|')") as? String
+            if got?.contains("shown") == true, got?.contains("status") == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let aheadAfter = try await ahead.webView.evaluateJavaScript("seen.join('|')") as? String
+        let frontAfter = try await front.webView.evaluateJavaScript("seen.join('|')") as? String
+        // The status is answered off the main thread: in any order.
+        XCTAssertEqual(aheadAfter?.split(separator: "|").sorted(), ["claimed:Hello", "shown:listening", "status:listening"])
+        XCTAssertEqual(frontAfter, "handoff:")
     }
 
     func testThePagesScriptReportsTheDOMAndItsHotspots() async throws {

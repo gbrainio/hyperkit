@@ -38,6 +38,11 @@ writing a new one.
   its own, and the one the app-wide session is talking to. A reply to a
   request goes to the screen's own page; events of the session go to its
   current page. Mixing them up left one page waiting forever.
+- **A page loaded ahead of time is not the page in front.** The stack loads
+  pages nobody sees yet (a finger-down head start, a held link's preview, a
+  warm screen). Such a screen is `offstage`: its extension messages wait until
+  it is shown. Before that, a finger on a drawer row loaded a hidden copy of
+  the agent's page that claimed dictation, and the page shown never lit.
 - **Tell a screen when it is back.** A root kept from before, or a pushed
   screen popped back to, comes back with no load. `shown()` is the only
   signal it has to pick something up.
