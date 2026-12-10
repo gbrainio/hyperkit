@@ -96,11 +96,17 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     @Published public private(set) var atTop = true
     /// Where the far edge of the page's own sidebar (`data-shell-sidebar`)
     /// stands, in points from the page's leading edge; 0 when it is not
-    /// shown. The page says so as it changes.
-    @Published public private(set) var sidebarEdge: CGFloat = 0
+    /// shown. The page says so as it changes. A new screen starts where the
+    /// last one said: an app's pages share their columns, and a screen that
+    /// started at 0 moved the bar's title once its page spoke (a flicker on
+    /// every switch, 2026-12-10).
+    @Published public private(set) var sidebarEdge: CGFloat = ShellScreen.lastSidebarEdge
     /// Where the page's trailing column starts (`data-shell-inspector`), 0
-    /// when it shows none.
-    @Published public private(set) var inspectorEdge: CGFloat = 0
+    /// when it shows none. Starts where the last screen's did, as above.
+    @Published public private(set) var inspectorEdge: CGFloat = ShellScreen.lastInspectorEdge
+    /// What the last page to speak said of its columns.
+    @MainActor static var lastSidebarEdge: CGFloat = 0
+    @MainActor static var lastInspectorEdge: CGFloat = 0
     private var documentLoading = false { didSet { loading = documentLoading || pageLoading } }
     private var pageLoading = false {
         didSet {
@@ -755,10 +761,12 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         }
         if dict["kind"] as? String == "sidebar", let edge = dict["edge"] as? Double {
             if sidebarEdge != edge { sidebarEdge = edge }
+            Self.lastSidebarEdge = edge
             return
         }
         if dict["kind"] as? String == "inspector", let edge = dict["edge"] as? Double {
             if inspectorEdge != edge { inspectorEdge = edge }
+            Self.lastInspectorEdge = edge
             return
         }
         if dict["kind"] as? String == "edge", let top = dict["top"] as? Bool {

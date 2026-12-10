@@ -2044,8 +2044,11 @@ struct StartsAt: ViewModifier {
     /// The room put before the content, and where the content then stands
     /// in the window. The room is corrected by how far off the content is,
     /// so it comes out right however the bar places or centres its item.
-    @State private var room: CGFloat = 0
+    @State private var room: CGFloat = StartsAt.lastRoom
     @State private var at: CGFloat = 0
+    /// The room the last title was given: a title made anew (a new screen)
+    /// starts there rather than at the edge and sliding over.
+    @MainActor static var lastRoom: CGFloat = 0
     #endif
 
     func body(content: Content) -> some View {
@@ -2066,6 +2069,7 @@ struct StartsAt: ViewModifier {
         guard lead > 0 else { room = 0; return }
         let next = max(0, room + lead - at)
         if abs(next - room) > 0.5 { room = next }
+        Self.lastRoom = room
     }
     #endif
 }
@@ -2282,16 +2286,16 @@ struct ScreenChrome: ViewModifier {
 
     /// Where the title stands. On a phone, centred, with the way back at
     /// the leading edge and the page's action at the trailing one. On a wide
-    /// window with a section switch, leading, up against the sidebar's fold
-    /// and ‹, since the middle is the switch and the trailing edge is you.
-    /// With no switch the middle is free and the title has it, as a window's
-    /// title does.
+    /// window, leading, over the content it names: past the page's own
+    /// sidebar when it runs under the bar, as a Mac app's window titles its
+    /// content column, not the window (2026-12-10: centred over the whole
+    /// window it stood over nothing in particular).
     private var titlePlacement: ToolbarItemPlacement { titleLeads ? .navigation : .principal }
 
-    /// A wide window's title stands at the leading edge when the middle is
-    /// the section switch. Where the page runs under the bar its sidebar is
-    /// under that edge, so the title starts past it (`titleLead`).
-    private var titleLeads: Bool { wideBar && model.sectionTabs.count > 1 }
+    /// A wide window's title stands at the leading edge. Where the page runs
+    /// under the bar its sidebar is under that edge, so the title starts past
+    /// it (`titleLead`).
+    private var titleLeads: Bool { wideBar }
 
     /// How far a wide window's centred title is moved off the window's
     /// middle, to stand over the middle of what is between the page's own
@@ -2421,11 +2425,9 @@ struct ScreenChrome: ViewModifier {
                 // A phone's centred title stays between the bar's buttons:
                 // a long one ran over ‹ (pushed, in a sheet).
                 .modifier(CappedWidth(max: wideBar ? nil : Self.compactTitleWidth(container.width)))
-                // One line on a wide window, as Finder names a
-                // window beside its toolbar's controls: a second
-                // line under the title is a phone's. A wide window's
-                // centred title, which has the middle to itself, takes it too.
-                if let sub = header?.subtitle, !sub.isEmpty, !titleLeads {
+                // The page's line under the title (an agent's state),
+                // on every window: it is what the title is doing now.
+                if let sub = header?.subtitle, !sub.isEmpty {
                     Text(sub).font(type.font(.caption)).foregroundStyle(Color.secondary)
                         .lineLimit(1).truncationMode(.tail)
                         .modifier(CappedWidth(max: wideBar ? 320 : Self.compactTitleWidth(container.width)))
