@@ -739,7 +739,7 @@ naming its `type`:
 | `shown` | `state` | this page's screen came back into view: `listening` means a session is running, and the page may `claim()` it |
 | `inputs` | `inputs` (each `id`, `name`, `kind`, `default`), `selected` (the pinned `id`, or `null`), `using` (the `id` a session hears or would hear through), `missing` (the pinned microphone's name, when it is not connected), `connecting` (the `id` being opened, from the pick until it hears: an iPhone over Continuity can take seconds), `meters` (whether every input can be measured at once) | answering `inputs()`, and to every page when a microphone comes or goes, the system's input changes, or the pin moves |
 | `meters` | `levels`: `id` to 0...1 | about fifteen times a second while `meter()` lasts |
-| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error`, `interrupted` (the system took the microphone: a call), `taken` (another screen started one), or `silence` (no words heard for the `silence` given to `start`, 3 minutes by default) |
+| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error` (also when the system takes the microphone and it does not open again within about twelve seconds, as in a call; a passing interruption, such as a web view's audio coming or going, only reopens it), `taken` (another screen started one), or `silence` (no words heard for the `silence` given to `start`, 3 minutes by default) |
 
 A session goes on while the app is in the background or the screen is
 locked (an iOS app needs the `audio` background mode for the microphone to

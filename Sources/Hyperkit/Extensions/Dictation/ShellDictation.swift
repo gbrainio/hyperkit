@@ -74,6 +74,7 @@ public final class ShellDictation: ShellExtension {
     private var lastWords = CFAbsoluteTimeGetCurrent()
     #if os(iOS)
     private var interruption: NSObjectProtocol?
+    private var mediaReset: NSObjectProtocol?
     #endif
 
     /// Whether this app can offer dictation: it says why it uses the
@@ -338,6 +339,7 @@ public final class ShellDictation: ShellExtension {
     }
 
     private func end(reason: String) {
+        Self.log.notice("session ended: \(reason, privacy: .public)")
         generation += 1
         results = nil
         analyzer = nil
@@ -434,16 +436,29 @@ public final class ShellDictation: ShellExtension {
         interruption = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: session, queue: .main
         ) { [weak self] note in
-            // Only an interruption that begins and takes the microphone (a
-            // call) ends listening: not one ending, and not one the system
-            // reports for an app that was already suspended (WasSuspended),
-            // which a headphone reconnecting or another app's audio can raise.
+            // An interruption is not the end of listening: a page's own
+            // audio coming or going (a web view made or let go of, as the
+            // person moves between screens) raises one too, for a moment.
+            // The microphone is opened again, as for any input that went
+            // quiet; one that will not come back (a call holds it) ends the
+            // session once the retries run out (`reopen`).
             let info = note.userInfo ?? [:]
             let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0
-            guard AVAudioSession.InterruptionType(rawValue: raw) == .began,
-                  !(info[AVAudioSessionInterruptionWasSuspendedKey] as? Bool ?? false)
-            else { return }
-            Task { @MainActor in await self?.stop(reason: "interrupted") }
+            let type = AVAudioSession.InterruptionType(rawValue: raw)
+            let suspended = info[AVAudioSessionInterruptionWasSuspendedKey] as? Bool ?? false
+            Self.log.notice("interruption \(type == .began ? "began" : "ended", privacy: .public) (was suspended: \(suspended, privacy: .public))")
+            // One that ends finds the microphone open again already, mostly:
+            // only a quiet one is opened again.
+            Task { @MainActor in
+                guard let self else { return }
+                if type == .began || (self.pump?.silentFor ?? 1) > 0.5 { self.reopen() }
+            }
+        }
+        mediaReset = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main
+        ) { [weak self] _ in
+            Self.log.notice("media services were reset: reopening")
+            Task { @MainActor in self?.reopen() }
         }
         #endif
         target = format
@@ -510,7 +525,7 @@ public final class ShellDictation: ShellExtension {
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                ShellDictation.log.info("engine configuration changed: reopening")
+                ShellDictation.log.notice("engine configuration changed: reopening")
                 self?.reopen()
             }
         }
@@ -570,7 +585,7 @@ public final class ShellDictation: ShellExtension {
                 }
                 if self.state == .listening, self.silenceLimit > 0,
                    CFAbsoluteTimeGetCurrent() - self.lastWords > self.silenceLimit {
-                    Self.log.info("no words for \(Int(self.silenceLimit), privacy: .public)s: ending")
+                    Self.log.notice("no words for \(Int(self.silenceLimit), privacy: .public)s: ending")
                     timer.invalidate()
                     Task { await self.stop(reason: "silence") }
                     return
@@ -607,7 +622,7 @@ public final class ShellDictation: ShellExtension {
         #else
         guard ShellMicrophones.chosen()?.id != hearing else { return }
         #endif
-        Self.log.info("input changed: reopening (was \(self.hearing ?? "none", privacy: .public))")
+        Self.log.notice("input changed: reopening (was \(self.hearing ?? "none", privacy: .public))")
         reopen()
     }
 
@@ -620,7 +635,10 @@ public final class ShellDictation: ShellExtension {
             // A moment for the device to settle, then again a few times: a
             // session the system is reconfiguring may not open at once.
             var last: Error?
-            for wait in [150, 400, 1000, 2000] {
+            // Twelve seconds in all: long enough for a web view's audio or
+            // a headphone to settle, short of holding a dead microphone on
+            // through a call.
+            for wait in [150, 400, 1000, 2000, 3500, 5000] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard let self else { return }
                 guard run == self.generation, self.state != .idle, self.state != .stopping else {
@@ -629,7 +647,7 @@ public final class ShellDictation: ShellExtension {
                 }
                 do {
                     try await self.openInput(run: run)
-                    Self.log.info("microphone reopened")
+                    Self.log.notice("microphone reopened")
                     self.reopening = false
                     return
                 } catch {
@@ -655,6 +673,8 @@ public final class ShellDictation: ShellExtension {
         #if os(iOS)
         if let interruption { NotificationCenter.default.removeObserver(interruption) }
         interruption = nil
+        if let mediaReset { NotificationCenter.default.removeObserver(mediaReset) }
+        mediaReset = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         #endif
     }

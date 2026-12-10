@@ -1603,7 +1603,7 @@ final class ProbeTests: XCTestCase {
     }
 
     func testDictationFollowsThePersonToTheScreenThatTakesIt() async throws {
-        let page = "<!doctype html><html><body><script>window.seen = []; addEventListener('shell:dictation', function(e) { seen.push(e.detail.type + ':' + (e.detail.final || e.detail.state || '')) })</script></body></html>"
+        let page = "<!doctype html><html><body><script>window.seen = []; addEventListener('shell:dictation', function(e) { if (e.detail.type !== 'inputs') seen.push(e.detail.type + ':' + (e.detail.final || e.detail.state || '')) })</script></body></html>"
         let first = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
         let second = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellDictation.self])
         first.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
