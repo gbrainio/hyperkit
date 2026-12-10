@@ -267,7 +267,9 @@ app that owns it. Every `preview` link in the page is in the row, in the
 page's order, opened at the one pressed (the forty nearest it, when there are
 more). The file is `data-shell-share`, or the link's `href` without one, and
 is fetched with the page's session; a file of another origin is left out. The
-page draws no viewer of its own for the app. A browser follows the link, and
+page draws no viewer of its own for the app. On an iPhone or iPad the viewer
+opens out of the picture pressed and a flick down sends it back there (0.26.1;
+before that it rose as a sheet with no place to go back to). A browser follows the link, and
 so does a build of 0.23.2 or earlier, so point `href` at a page that shows
 the file.
 

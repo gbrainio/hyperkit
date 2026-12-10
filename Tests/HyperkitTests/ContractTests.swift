@@ -2668,4 +2668,18 @@ final class ExtensionTests: XCTestCase {
         // An edge that makes no sense is not followed.
         XCTAssertEqual(ScreenChrome.titleShift(window: 1200, sidebar: 288, inspector: 100), 144)
     }
+
+    func testAFileToLookAtKeepsItsPlaceInThePage() {
+        let message: [String: Any] = [
+            "kind": "preview",
+            "files": ["https://x.test/a.png", "https://x.test/b.png", "https://x.test/c.png"],
+            "frames": [[10.0, 20.0, 100.0, 80.0], [0.0, 0.0, 0.0, 0.0], [1.0, 2.0]],
+            "at": 0,
+        ]
+        let frames = ShellScreen.previewFrames(message)
+        XCTAssertEqual(frames[URL(string: "https://x.test/a.png")!], CGRect(x: 10, y: 20, width: 100, height: 80))
+        // One with no size, or not four numbers, has no place.
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertTrue(ShellScreen.previewFrames(["files": ["https://x.test/a.png"]]).isEmpty)
+    }
 }

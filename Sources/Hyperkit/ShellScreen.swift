@@ -681,7 +681,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         }
         if dict["kind"] as? String == "preview" {
             let (files, at) = Self.previewFiles(dict, origin: origin)
-            if !files.isEmpty { ShellPreview.show(files, at: at, from: webView) }
+            if !files.isEmpty {
+                ShellPreview.show(files, at: at, frames: Self.previewFrames(dict), from: webView)
+            }
             return
         }
         if dict["kind"] as? String == "press" {
@@ -932,6 +934,19 @@ extension ShellScreen: WKNavigationDelegate {
         }
         guard let pressed else { return ([], 0) }
         return (files, pressed)
+    }
+
+    /// Where each file a `preview` message names stands in the page, by its
+    /// address: the viewer opens out of there and closes back into it.
+    static func previewFrames(_ message: [String: Any]) -> [URL: CGRect] {
+        guard let named = message["files"] as? [String],
+              let frames = message["frames"] as? [[Double]] else { return [:] }
+        var found: [URL: CGRect] = [:]
+        for (raw, frame) in zip(named, frames) where frame.count == 4 && frame[2] > 0 && frame[3] > 0 {
+            guard let url = URL(string: raw) else { continue }
+            found[url] = CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
+        }
+        return found
     }
 
     /// Fetch a file of the app's own with the page's session and hand it to

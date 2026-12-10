@@ -26,6 +26,9 @@ final class ShellPreview: NSObject {
 
     private let folder: URL
     private var files: [URL] = []
+    /// Where each fetched file's picture stands in the page.
+    private var frames: [URL: CGRect] = [:]
+    private weak var page: WKWebView?
     #if os(macOS)
     private var chain: Responder?
     private var closing: NSObjectProtocol?
@@ -36,7 +39,7 @@ final class ShellPreview: NSObject {
     /// Fetch `urls` (already known to be the app's own) and show them, opened
     /// at `index`. A file that does not come is left out; if the one pressed
     /// does not come, nothing is shown.
-    static func show(_ urls: [URL], at index: Int, from webView: WKWebView) {
+    static func show(_ urls: [URL], at index: Int, frames: [URL: CGRect] = [:], from webView: WKWebView) {
         guard urls.indices.contains(index) else { return }
         let (wanted, pressed) = nearest(urls, to: index)
         Task { @MainActor in
@@ -50,6 +53,10 @@ final class ShellPreview: NSObject {
             }
             let preview = ShellPreview(folder: folder)
             preview.files = wanted.indices.compactMap { fetched[$0] }
+            preview.page = webView
+            for (index, url) in wanted.enumerated() {
+                if let file = fetched[index], let frame = frames[url] { preview.frames[file] = frame }
+            }
             showing?.close()
             showing = preview
             preview.present(at: preview.files.firstIndex(of: first) ?? 0, from: webView)
@@ -146,6 +153,19 @@ extension ShellPreview: QLPreviewControllerDataSource, @preconcurrency QLPreview
     }
 
     func previewControllerDidDismiss(_ controller: QLPreviewController) { close() }
+
+    // The picture's own place in the page: with it the system opens the
+    // viewer out of the picture, and a flick down sends it back there, as
+    // Photos and Messages do.
+    func previewController(
+        _ controller: QLPreviewController, frameFor item: QLPreviewItem,
+        inSourceView view: AutoreleasingUnsafeMutablePointer<UIView?>
+    ) -> CGRect {
+        guard let page, let file = item.previewItemURL, let frame = frames[file],
+              page.bounds.intersects(frame) else { return .zero }
+        view.pointee = page
+        return frame
+    }
 }
 #else
 extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
