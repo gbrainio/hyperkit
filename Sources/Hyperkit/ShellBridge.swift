@@ -513,6 +513,23 @@ public enum ShellBridge {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { return; }
         var present = a.getAttribute("data-shell") || (deeper(a) ? "push" : null);
         if (present === "push" && inPlaceOnWide(a)) { present = null; }
+        // Files to look at (a picture, a PDF): the system's own viewer
+        // shows them, every such link in the page in the row, opened at
+        // the one pressed. The file is the link's data-shell-share, else
+        // where it leads.
+        if (present === "preview") {
+          e.preventDefault();
+          e.stopPropagation();
+          var files = [], seen = {}, at = 0;
+          Array.prototype.forEach.call(document.querySelectorAll('a[data-shell="preview"]'), function(l) {
+            var file;
+            try { file = new URL(l.getAttribute("data-shell-share") || l.href, location.href).href; } catch (err) { return; }
+            if (seen[file] == null) { seen[file] = files.length; files.push(file); }
+            if (l === a) { at = seen[file]; }
+          });
+          post({ kind: "preview", files: files, at: at });
+          return;
+        }
         if (["push", "sheet", "popover", "window", "dismiss", "external"].indexOf(present) === -1) { return; }
         e.preventDefault();
         e.stopPropagation();

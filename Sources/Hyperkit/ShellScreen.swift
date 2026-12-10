@@ -661,6 +661,11 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             onEvent?(self, .navigate(url, present, under))
             return
         }
+        if dict["kind"] as? String == "preview" {
+            let (files, at) = Self.previewFiles(dict, origin: origin)
+            if !files.isEmpty { ShellPreview.show(files, at: at, from: webView) }
+            return
+        }
         if dict["kind"] as? String == "press" {
             // The link under the finger, should it be held (`peek`).
             if let url = (dict["href"] as? String).flatMap(URL.init(string:)),
@@ -888,6 +893,23 @@ extension ShellScreen: WKNavigationDelegate {
         _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
     ) {
         download.delegate = self
+    }
+
+    /// The files a `preview` message names that are the app's own (they are
+    /// fetched with the page's session), and where the one pressed stands
+    /// among them. None when the one pressed is not the app's own.
+    static func previewFiles(_ message: [String: Any], origin: URL?) -> ([URL], Int) {
+        guard let origin, let named = message["files"] as? [String] else { return ([], 0) }
+        let at = message["at"] as? Int ?? 0
+        var files: [URL] = []
+        var pressed: Int?
+        for (index, raw) in named.enumerated() {
+            guard let url = URL(string: raw), url.isSameOrigin(as: origin) else { continue }
+            if index == at { pressed = files.count }
+            files.append(url)
+        }
+        guard let pressed else { return ([], 0) }
+        return (files, pressed)
     }
 
     /// Fetch a file of the app's own with the page's session and hand it to

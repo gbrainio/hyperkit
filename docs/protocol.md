@@ -254,6 +254,23 @@ renders afresh, and nothing reloads it. Whatever the landing declares, the
 pop wins. A build of 0.2.0 or earlier loads every landing by the rules above.
 A browser has no stack and follows the link.
 
+**Files to look at.** A link that says `preview` stands for a file the system
+can show (a picture, a PDF):
+
+```html
+<a href="/photos/42" data-shell="preview" data-shell-share="/files/42.jpg">…</a>
+```
+
+The app shows it in Quick Look, the system's own viewer, which moves from one
+file to the next, makes one larger, shares one and, on a Mac, opens one in the
+app that owns it. Every `preview` link in the page is in the row, in the
+page's order, opened at the one pressed (the forty nearest it, when there are
+more). The file is `data-shell-share`, or the link's `href` without one, and
+is fetched with the page's session; a file of another origin is left out. The
+page draws no viewer of its own for the app. A browser follows the link, and
+so does a build of 0.23.2 or earlier, so point `href` at a page that shows
+the file.
+
 **Press and hold.** On an iPhone or iPad, a link that says `push`, `sheet`
 or `popover` can be pressed and held: the system's preview rises with the
 page the link goes to, loaded in a screen of its own. Tapping the preview

@@ -2520,4 +2520,52 @@ final class ExtensionTests: XCTestCase {
         XCTAssertTrue(ShellExtensions.builtIn.contains { $0.kind == "dictation" })
         XCTAssertFalse(ShellExtensions.available(in: Bundle(for: Self.self)).contains { $0.kind == "dictation" })
     }
+
+    func testFilesToLookAtAreTheAppsOwnAndOpenAtTheOnePressed() {
+        let origin = URL(string: "https://x.test")!
+        let message: [String: Any] = [
+            "kind": "preview",
+            "files": ["https://x.test/a.png", "https://elsewhere.test/b.png", "https://x.test/c.png"],
+            "at": 2,
+        ]
+        let (files, at) = ShellScreen.previewFiles(message, origin: origin)
+        XCTAssertEqual(files.map(\.path), ["/a.png", "/c.png"])
+        XCTAssertEqual(at, 1)
+        // The one pressed is somebody else's: nothing is shown.
+        var other = message
+        other["at"] = 1
+        XCTAssertTrue(ShellScreen.previewFiles(other, origin: origin).0.isEmpty)
+        XCTAssertTrue(ShellScreen.previewFiles(message, origin: nil).0.isEmpty)
+    }
+
+    func testALookTakesTheFilesNearestTheOnePressed() {
+        let urls = (0..<100).map { URL(string: "https://x.test/\($0).png")! }
+        let (near, at) = ShellPreview.nearest(urls, to: 90)
+        XCTAssertEqual(near.count, ShellPreview.most)
+        XCTAssertEqual(near[at], urls[90])
+        let (start, first) = ShellPreview.nearest(urls, to: 0)
+        XCTAssertEqual(start[first], urls[0])
+        let (few, same) = ShellPreview.nearest(Array(urls.prefix(3)), to: 2)
+        XCTAssertEqual(few.count, 3)
+        XCTAssertEqual(same, 2)
+    }
+
+    func testAFetchedFileCarriesThePagesCookiesForItsHostAndPath() {
+        func cookie(_ name: String, domain: String, path: String = "/", secure: Bool = false) -> HTTPCookie {
+            var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: "v", .domain: domain, .path: path]
+            if secure { properties[.secure] = "TRUE" }
+            return HTTPCookie(properties: properties)!
+        }
+        let all = [
+            cookie("session", domain: "x.test"),
+            cookie("wide", domain: ".x.test"),
+            cookie("other", domain: "y.test"),
+            cookie("deep", domain: "x.test", path: "/admin"),
+            cookie("safe", domain: "x.test", secure: true),
+        ]
+        let names = { (url: String) in ShellPreview.cookies(all, for: URL(string: url)!).map(\.name).sorted() }
+        XCTAssertEqual(names("http://x.test/files/a.png"), ["session", "wide"])
+        XCTAssertEqual(names("https://sub.x.test/a.png"), ["wide"])
+        XCTAssertEqual(names("https://x.test/admin/a.png"), ["deep", "safe", "session", "wide"])
+    }
 }
