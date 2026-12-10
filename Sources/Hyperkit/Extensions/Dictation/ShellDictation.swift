@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import Foundation
 import Speech
 import WebKit
@@ -377,11 +378,36 @@ public final class ShellDictation: ShellExtension {
     }
 
     private func set(_ next: State) {
+        let was = state
         state = next
+        cue(from: was, to: next)
         var body: [String: Any] = ["type": "state", "state": next.rawValue]
         if let engineName { body["engine"] = engineName }
         if let localeID { body["locale"] = localeID }
         send(body)
+    }
+
+    /// Felt and heard as the microphone goes on and off, as the system's own
+    /// dictation is: a tap the moment the press is taken, the "began" tone
+    /// when it truly hears, and the "ended" tone with a tap when it lets go.
+    /// The tones are the system's own recording tones; they follow the ring
+    /// switch and the volume, the taps do not. Nothing on a Mac.
+    private func cue(from was: State, to next: State) {
+        #if os(iOS)
+        guard was != next else { return }
+        switch (was, next) {
+        case (.idle, .preparing):
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case (_, .listening):
+            AudioServicesPlaySystemSound(1113)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case (.listening, .stopping), (.listening, .idle):
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            AudioServicesPlaySystemSound(1114)
+        default:
+            break
+        }
+        #endif
     }
 
     // MARK: The microphone
@@ -401,6 +427,9 @@ public final class ShellDictation: ShellExtension {
         try session.setCategory(
             .playAndRecord, mode: .default,
             options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+        // The taps and tones of the microphone going on and off (`cue`): a
+        // session that records silences both unless told otherwise.
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try session.setActive(true)
         interruption = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: session, queue: .main
