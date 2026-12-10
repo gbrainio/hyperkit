@@ -515,6 +515,26 @@ public enum ShellBridge {
         post({ kind: "feedback", style: f.getAttribute("data-shell-feedback") || "light" });
       }, true);
 
+      // A web popover that has a page of its own: the button that opens it
+      // (popovertarget) names that page (data-shell-href) and how the app
+      // shows it (data-shell: popover or sheet). The app opens the page its
+      // own way; the web's popover, which a browser shows, stays shut.
+      window.addEventListener("click", function(e) {
+        var b = e.target && e.target.closest && e.target.closest("[popovertarget][data-shell][data-shell-href]");
+        if (!b || b.disabled) { return; }
+        var how = b.getAttribute("data-shell");
+        if (how !== "popover" && how !== "sheet") { return; }
+        e.preventDefault();
+        e.stopPropagation();
+        post({
+          kind: "navigate",
+          href: new URL(b.getAttribute("data-shell-href"), location.href).href,
+          present: how,
+          under: null,
+          anchor: null
+        });
+      }, true);
+
       window.addEventListener("click", function(e) {
         var a = e.target && e.target.closest && e.target.closest("a[href]");
         if (!a) { return; }

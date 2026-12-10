@@ -163,6 +163,17 @@ Three places can say it. The first that speaks wins.
 
 An unknown value is the same as nothing said.
 
+A web popover can have a page of its own. The button that opens it says how
+the app shows that page and where it is:
+
+```html
+<button popovertarget="accounts" data-shell="popover" data-shell-href="/agents/9/account">GBrain</button>
+<div id="accounts" popover>…the same choices, for a browser…</div>
+```
+
+A browser opens the web's popover. The app opens `/agents/9/account` as its
+own popover (or `sheet`), and the web's stays shut.
+
 `data-shell-under="<url>"` on a `push` link names the screen that belongs
 beneath it, so back from a deep link goes up, not to wherever the person came
 from.
