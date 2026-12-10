@@ -662,6 +662,27 @@ public enum ShellBridge {
           if (el && window.ResizeObserver) { railWatch = new ResizeObserver(tellSidebar); railWatch.observe(el); }
         }
         tellSidebar();
+        measureInspector();
+      }
+
+      // The page's trailing column (an inspector, a detail column), the
+      // same way: where its near edge stands, 0 when it is not shown. A
+      // window whose toolbar lies over the page centres its title between
+      // the two columns, over what is in the middle.
+      var side = null, sideEdge = -1, sideWatch = null;
+      function tellInspector() {
+        var box = side ? side.getBoundingClientRect() : null;
+        var edge = box && box.width > 0 ? Math.round(box.left) : 0;
+        if (edge !== sideEdge) { sideEdge = edge; post({ kind: "inspector", edge: edge }); }
+      }
+      function measureInspector() {
+        var el = document.querySelector("[data-shell-inspector]");
+        if (el !== side) {
+          if (sideWatch) { sideWatch.disconnect(); sideWatch = null; }
+          side = el;
+          if (el && window.ResizeObserver) { sideWatch = new ResizeObserver(tellInspector); sideWatch.observe(el); }
+        }
+        tellInspector();
       }
 
       var moT = null;

@@ -2568,4 +2568,15 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(names("https://sub.x.test/a.png"), ["wide"])
         XCTAssertEqual(names("https://x.test/admin/a.png"), ["deep", "safe", "session", "wide"])
     }
+
+    func testAWideWindowsCentredTitleStandsOverWhatIsBetweenThePagesColumns() {
+        // No columns: the window's own middle.
+        XCTAssertEqual(ScreenChrome.titleShift(window: 1200, sidebar: 0, inspector: 0), 0)
+        // A sidebar alone: the middle of what is past it.
+        XCTAssertEqual(ScreenChrome.titleShift(window: 1200, sidebar: 288, inspector: 0), 144)
+        // A sidebar and a trailing column: the middle of what is between.
+        XCTAssertEqual(ScreenChrome.titleShift(window: 1400, sidebar: 288, inspector: 1080), -16)
+        // An edge that makes no sense is not followed.
+        XCTAssertEqual(ScreenChrome.titleShift(window: 1200, sidebar: 288, inspector: 100), 144)
+    }
 }

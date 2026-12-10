@@ -484,6 +484,17 @@ declared `push` or is deeper than the current page: picking a row switches the
 detail beside the list rather than pushing a screen. A phone is unchanged:
 there the sidebar's links push as any other link does.
 
+**Where a wide window's title stands.** With a section switch in the middle of
+the bar, the title leads: it stands at the leading edge, past the page's
+sidebar where the page runs under the bar. With no switch the title has the
+middle, as a window's title does, with the page's `data-shell-subtitle` under
+it. Where the page runs under the bar and shows columns of its own, the title
+is centred over what is between them: from the far edge of `data-shell-sidebar`
+to the near edge of the element that says `data-shell-inspector` (the page's
+trailing column), or the window's edge without one. A build of 0.24.0 or
+earlier leads the title on every wide window, shows no subtitle there and does
+not read `data-shell-inspector`.
+
 The element with id `facet-rail` is read the same way and always will be; it
 is the name GBrain's pages used before the attribute existed. A build of
 0.1.2 or earlier reads only that id, so on an old app a sidebar marked only with

@@ -2254,20 +2254,41 @@ struct ScreenChrome: ViewModifier {
     }
 
     /// Where the title stands. On a phone, centred, with the way back at
-    /// the leading edge and the page's action at the trailing one. On a wide window,
-    /// leading, up against the sidebar's fold and ‹, since the middle is
-    /// the section switch and the trailing edge is you.
+    /// the leading edge and the page's action at the trailing one. On a wide
+    /// window with a section switch, leading, up against the sidebar's fold
+    /// and ‹, since the middle is the switch and the trailing edge is you.
+    /// With no switch the middle is free and the title has it, as a window's
+    /// title does.
     private var titlePlacement: ToolbarItemPlacement { titleLeads ? .navigation : .principal }
 
-    /// A wide window's title stands at the leading edge. Where the page
-    /// runs under the bar its sidebar is under that edge, so the title
-    /// starts past it (`titleLead`).
-    private var titleLeads: Bool { wideBar }
+    /// A wide window's title stands at the leading edge when the middle is
+    /// the section switch. Where the page runs under the bar its sidebar is
+    /// under that edge, so the title starts past it (`titleLead`).
+    private var titleLeads: Bool { wideBar && model.sectionTabs.count > 1 }
+
+    /// How far a wide window's centred title is moved off the window's
+    /// middle, to stand over the middle of what is between the page's own
+    /// columns (its sidebar, its trailing column) when the page runs under
+    /// the bar and shows them.
+    private var titleShift: CGFloat {
+        guard wideBar, !titleLeads, model.pageUnderBar, !presented, container.width > 0 else { return 0 }
+        return Self.titleShift(
+            window: container.width, sidebar: screen.sidebarEdge, inspector: screen.inspectorEdge)
+    }
+
+    /// The middle of the stretch between a sidebar ending at `sidebar` and a
+    /// trailing column starting at `inspector` (0: none), less the middle
+    /// of a window `window` wide.
+    static func titleShift(window: CGFloat, sidebar: CGFloat, inspector: CGFloat) -> CGFloat {
+        let from = min(max(sidebar, 0), window)
+        let to = inspector > from && inspector <= window ? inspector : window
+        return ((from + to) / 2 - window / 2).rounded()
+    }
 
     /// How far from the window's leading edge the title starts: just past
     /// the page's sidebar when the page runs under the bar and shows one.
     private var titleLead: CGFloat {
-        guard wideBar, model.pageUnderBar, !presented, screen.sidebarEdge > 0 else { return 0 }
+        guard titleLeads, model.pageUnderBar, !presented, screen.sidebarEdge > 0 else { return 0 }
         return screen.sidebarEdge + 20
     }
 
@@ -2375,11 +2396,12 @@ struct ScreenChrome: ViewModifier {
                 .modifier(CappedWidth(max: wideBar ? nil : Self.compactTitleWidth(container.width)))
                 // One line on a wide window, as Finder names a
                 // window beside its toolbar's controls: a second
-                // line under the title is a phone's.
-                if let sub = header?.subtitle, !sub.isEmpty, !wideBar {
+                // line under the title is a phone's. A wide window's
+                // centred title, which has the middle to itself, takes it too.
+                if let sub = header?.subtitle, !sub.isEmpty, !titleLeads {
                     Text(sub).font(type.font(.caption)).foregroundStyle(Color.secondary)
                         .lineLimit(1).truncationMode(.tail)
-                        .modifier(CappedWidth(max: Self.compactTitleWidth(container.width)))
+                        .modifier(CappedWidth(max: wideBar ? 320 : Self.compactTitleWidth(container.width)))
                 }
             }
         }
@@ -2495,7 +2517,7 @@ struct ScreenChrome: ViewModifier {
                 // no items is not made, and then a window with its title
                 // bar hidden has nothing to drag by.
                 ToolbarItem(placement: titlePlacement) {
-                    titleControl.modifier(StartsAt(lead: titleLead))
+                    titleControl.modifier(StartsAt(lead: titleLead)).offset(x: titleShift)
                 }
                 // A Mac's toolbar wraps each item in a glass capsule; a title
                 // is not a button and wears none (2026-10-22).
@@ -2504,7 +2526,7 @@ struct ScreenChrome: ViewModifier {
                 // With nothing in the middle a Mac's bar stands the page's
                 // items right after the title: the middle is held, so they
                 // go to the trailing edge, where a window's actions are.
-                if wideBar, !presented, model.sectionTabs.count <= 1 {
+                if titleLeads, !presented, model.sectionTabs.count <= 1 {
                     ToolbarItem(placement: .principal) {
                         Color.clear.frame(width: 1, height: 1)
                     }

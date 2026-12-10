@@ -98,6 +98,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// stands, in points from the page's leading edge; 0 when it is not
     /// shown. The page says so as it changes.
     @Published public private(set) var sidebarEdge: CGFloat = 0
+    /// Where the page's trailing column starts (`data-shell-inspector`), 0
+    /// when it shows none.
+    @Published public private(set) var inspectorEdge: CGFloat = 0
     private var documentLoading = false { didSet { loading = documentLoading || pageLoading } }
     private var pageLoading = false {
         didSet {
@@ -704,6 +707,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         }
         if dict["kind"] as? String == "sidebar", let edge = dict["edge"] as? Double {
             if sidebarEdge != edge { sidebarEdge = edge }
+            return
+        }
+        if dict["kind"] as? String == "inspector", let edge = dict["edge"] as? Double {
+            if inspectorEdge != edge { inspectorEdge = edge }
             return
         }
         if dict["kind"] as? String == "edge", let top = dict["top"] as? Bool {

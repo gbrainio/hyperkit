@@ -213,6 +213,7 @@ it instead. A popover whose pages declare `popover` lands the same way.
 | `data-shell-menu` | a `<nav>` of links (optionally `role="group"` sections) | a native menu under the bar's title; a title that is a link is a button that clicks it |
 | `data-shell-heading`, `data-shell-mark` | the page | the large title, and the picture beside the bar's title |
 | `data-shell-sidebar` | the page's own sidebar | on a wide window its links switch the detail in place instead of pushing (the id `facet-rail` is read the same way, as legacy) |
+| `data-shell-inspector` | the page's own trailing column | a window whose toolbar lies over the page centres its title between the sidebar and this |
 | `X-Shell-Minimum-Build` | response header | the oldest app build the server still serves |
 
 The native chrome is tinted with the page's CSS `accent-color` on `:root`, when it
