@@ -417,9 +417,15 @@ public final class ShellStackModel: ObservableObject {
         #else
         let pageWide = false
         #endif
+        #if os(macOS)
+        let titleInPage = configuration.pageUnderBar
+        #else
+        let titleInPage = false
+        #endif
         let main = ShellLane(root: ShellScreen(
             userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
-            queries: configuration.queries, origin: origin, widePageChrome: pageWide, probes: configuration.probes))
+            queries: configuration.queries, origin: origin, widePageChrome: pageWide,
+            titleInPage: titleInPage, probes: configuration.probes))
         self.lanes = [main]
         self.visibleLaneID = main.id
         self.mainLaneID = main.id
@@ -1497,7 +1503,8 @@ public final class ShellStackModel: ObservableObject {
     private func makeScreen() -> ShellScreen {
         let screen = ShellScreen(
             userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
-            queries: configuration.queries, origin: origin, widePageChrome: pageChromeOnWide, probes: configuration.probes)
+            queries: configuration.queries, origin: origin, widePageChrome: pageChromeOnWide,
+            titleInPage: pageUnderBar, probes: configuration.probes)
         adopt(screen)
         return screen
     }
@@ -2299,6 +2306,14 @@ struct ScreenChrome: ViewModifier {
     /// window it stood over nothing in particular).
     private var titlePlacement: ToolbarItemPlacement { titleLeads ? .navigation : .principal }
 
+    /// The page draws a wide window's title itself (`ShellHeader.drawsTitle`),
+    /// under the bar: the bar draws none, and nothing is measured. While a
+    /// page under the bar has not yet said, none either: a guess flashed.
+    private var pageDrawsTitle: Bool {
+        guard wideBar, model.pageUnderBar, !presented else { return false }
+        return header == nil || header?.drawsTitle == true
+    }
+
     /// A wide window's title stands at the leading edge. Where the page runs
     /// under the bar its sidebar is under that edge, so the title starts past
     /// it (`titleLead`).
@@ -2557,7 +2572,13 @@ struct ScreenChrome: ViewModifier {
                 // no items is not made, and then a window with its title
                 // bar hidden has nothing to drag by.
                 ToolbarItem(placement: titlePlacement) {
-                    titleControl.modifier(StartsAt(lead: titleLead)).offset(x: titleShift)
+                    if pageDrawsTitle {
+                        // Something in the bar, so a Mac's toolbar is made
+                        // and the window has an edge to drag by.
+                        Color.clear.frame(width: 1, height: 1)
+                    } else {
+                        titleControl.modifier(StartsAt(lead: titleLead)).offset(x: titleShift)
+                    }
                 }
                 // A Mac's toolbar wraps each item in a glass capsule; a title
                 // is not a button and wears none (2026-10-22).

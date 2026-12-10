@@ -107,13 +107,19 @@ public struct ShellHeader: Codable, Equatable {
     /// How the title's link opens (its `data-shell`): a title that opens
     /// something over the page (a sheet, a popover) wears a chevron.
     public var titlePresent: String?
+    /// The page draws its own title on a wide window, in the strip the bar
+    /// lies over (`data-shell-title-drawn` on the header): the bar draws
+    /// none. A title of the page's own is laid out with the page, where a
+    /// bar's had to be measured into place against the page's columns.
+    public var drawsTitle: Bool?
 
-    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = [], titleHref: String? = nil, titlePresent: String? = nil) {
+    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = [], titleHref: String? = nil, titlePresent: String? = nil, drawsTitle: Bool? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.items = items
         self.titleHref = titleHref
         self.titlePresent = titlePresent
+        self.drawsTitle = drawsTitle
     }
 
     /// Whether the title opens something over the page rather than

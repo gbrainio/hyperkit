@@ -192,6 +192,7 @@ public enum ShellBridge {
           // marked element's words.
           title: h.getAttribute("data-shell-title") || (name ? (name.textContent || "").replace(/\\s+/g, " ").trim() : null) || null,
           subtitle: sub ? ((sub.textContent || "").replace(/\\s+/g, " ").trim() || null) : null,
+          drawsTitle: h.hasAttribute("data-shell-title-drawn") ? true : null,
           items: items
         };
       }

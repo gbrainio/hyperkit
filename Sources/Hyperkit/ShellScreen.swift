@@ -297,6 +297,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         queries: [String: ShellQuery] = ShellQuery.defaults,
         origin: URL? = nil,
         widePageChrome: Bool = false,
+        titleInPage: Bool = false,
         probes: Bool = true,
         extensions: [any ShellExtension.Type]? = nil
     ) {
@@ -318,7 +319,8 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // header under the native bar for that round trip. The ack
         // still hands the page the chrome's geometry (§7).
         controller.addUserScript(WKUserScript(
-            source: (widePageChrome ? "window.__lvShellPageWide = true;\n" : "") + Self.markScript,
+            source: (widePageChrome ? "window.__lvShellPageWide = true;\n" : "")
+                + (titleInPage ? "window.__lvShellTitleInPage = true;\n" : "") + Self.markScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
@@ -598,6 +600,11 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
       }
       mark();
       if (compact.addEventListener) { compact.addEventListener("change", mark); }
+      // Where a wide window's page runs under its toolbar (a Mac's), a page
+      // may draw its own title in the strip the toolbar lies over
+      // (data-shell-title-drawn) and the toolbar then draws none: this says
+      // the app does that, so the page draws it only where it is honoured.
+      if (window.__lvShellTitleInPage === true) { document.documentElement.classList.add("shell-page-title"); }
     })();
     """#
 
