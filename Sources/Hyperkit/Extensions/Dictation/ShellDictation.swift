@@ -392,8 +392,7 @@ public final class ShellDictation: ShellExtension {
     /// Felt and heard as the microphone goes on and off, as the system's own
     /// dictation is: a tap the moment the press is taken, the "began" tone
     /// when it truly hears, and the "ended" tone with a tap when it lets go.
-    /// The tones are the system's own recording tones; they follow the ring
-    /// switch and the volume, the taps do not. Nothing on a Mac.
+    /// Nothing on a Mac.
     private func cue(from was: State, to next: State) {
         #if os(iOS)
         guard was != next else { return }
@@ -401,16 +400,86 @@ public final class ShellDictation: ShellExtension {
         case (.idle, .preparing):
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case (_, .listening):
-            AudioServicesPlaySystemSound(1113)
+            Self.tone(.began)
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         case (.listening, .stopping), (.listening, .idle):
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            AudioServicesPlaySystemSound(1114)
+            Self.tone(.ended)
         default:
             break
         }
         #endif
     }
+
+    #if os(iOS)
+    /// The system's recording tones (the files behind system sounds 1113
+    /// and 1114), played on the app's own audio session rather than as
+    /// system sounds. A system sound is a ringer sound: the ring switch
+    /// silences it, and with AirPods playing music it was not heard at all.
+    /// Played on the session that records, it is a sound like any the app
+    /// makes: at the media volume, through whatever is playing (AirPods,
+    /// the speaker), mixed over the music, never stopping it.
+    enum Tone: String {
+        case began = "begin_record", ended = "end_record"
+        var systemSound: SystemSoundID { self == .began ? 1113 : 1114 }
+        var file: URL { URL(fileURLWithPath: "/System/Library/Audio/UISounds/\(rawValue).caf") }
+    }
+    /// The tone playing, held until it ends; the session is let go after it.
+    private static var tonePlayer: AVAudioPlayer?
+    private static var toneEnds: CFAbsoluteTime = 0
+    /// Below the media volume: a cue, not a sound to listen to.
+    static let toneVolume: Float = 0.6
+
+    static func tone(_ tone: Tone) {
+        let session = AVAudioSession.sharedInstance()
+        // Mixed, never taking the output from what plays: the category the
+        // session records in (or will), so playing it changes nothing.
+        if session.category != .playAndRecord {
+            try? session.setCategory(
+                .playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+        }
+        guard (try? session.setActive(true)) != nil,
+              let player = try? AVAudioPlayer(contentsOf: tone.file)
+        else {
+            // No file to play (a system that moved it): the system sound.
+            AudioServicesPlaySystemSound(tone.systemSound)
+            return
+        }
+        player.volume = toneVolume
+        player.prepareToPlay()
+        guard player.play() else {
+            AudioServicesPlaySystemSound(tone.systemSound)
+            return
+        }
+        tonePlayer = player
+        toneEnds = CFAbsoluteTimeGetCurrent() + player.duration
+        // Played after the microphone let go (a cancel, an error): the
+        // session it woke goes back once the tone is over.
+        if active == nil { letGoOfSession() }
+    }
+
+    /// Bumped each time a session opens the app's audio session: a letting
+    /// go that was waiting on a tone leaves alone one opened since.
+    private static var opened = 0
+
+    /// Lets go of the app's audio session once the microphone is closed and
+    /// no tone is still sounding (deactivating under a tone cut it off).
+    /// Others are told, so music that ducked comes back.
+    static func letGoOfSession() { letGoOfSession(since: opened) }
+
+    private static func letGoOfSession(since: Int) {
+        guard since == opened else { return }
+        let left = toneEnds - CFAbsoluteTimeGetCurrent()
+        if left > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + left + 0.15) {
+                MainActor.assumeIsolated { letGoOfSession(since: since) }
+            }
+            return
+        }
+        tonePlayer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    #endif
 
     // MARK: The microphone
 
@@ -432,6 +501,7 @@ public final class ShellDictation: ShellExtension {
         // The taps and tones of the microphone going on and off (`cue`): a
         // session that records silences both unless told otherwise.
         try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        Self.opened += 1
         try session.setActive(true)
         interruption = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: session, queue: .main
@@ -675,7 +745,8 @@ public final class ShellDictation: ShellExtension {
         interruption = nil
         if let mediaReset { NotificationCenter.default.removeObserver(mediaReset) }
         mediaReset = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // Once the "ended" tone, which may be sounding, is over.
+        Self.letGoOfSession()
         #endif
     }
 
