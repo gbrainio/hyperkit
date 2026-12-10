@@ -140,8 +140,16 @@ export const engine = () => {
 // an end. The sound output is opened by the press on the
 // microphone (a browser allows sound only after one), and suspended again
 // once the chime has played: left running it holds the speakers open.
+//
+// Not in the app on an iPhone or an iPad: there the app taps and plays the
+// system's tones itself, and a page's sound output shares the app's audio
+// session with the microphone. Opening, suspending or letting go of it
+// (a page thrown away as the person moves to another project) can take the
+// session, and listening with it.
 let ears = null, hush = null
+const silentHere = () => !!window.webkit?.messageHandlers?.shell && navigator.maxTouchPoints > 0
 const prime = () => {
+  if (silentHere()) return
   try {
     ears = ears || new (window.AudioContext || window.webkitAudioContext)()
     if (ears.state === "suspended") ears.resume()
