@@ -32,6 +32,10 @@ final class ShellPreview: NSObject {
     #if os(macOS)
     private var chain: Responder?
     private var closing: NSObjectProtocol?
+    #else
+    /// The picture's stand-in over the page while the viewer zooms out of
+    /// it or back into it.
+    private var stand: UIView?
     #endif
 
     private init(folder: URL) { self.folder = folder }
@@ -129,6 +133,10 @@ final class ShellPreview: NSObject {
             panel.delegate = nil
         }
         #endif
+        #if os(iOS)
+        stand?.removeFromSuperview()
+        stand = nil
+        #endif
         try? FileManager.default.removeItem(at: folder)
         if Self.showing === self { Self.showing = nil }
     }
@@ -143,7 +151,10 @@ extension ShellPreview: QLPreviewControllerDataSource, @preconcurrency QLPreview
         viewer.dataSource = self
         viewer.delegate = self
         viewer.currentPreviewItemIndex = index
-        top.present(viewer, animated: true)
+        top.present(viewer, animated: true) { [weak self] in
+            self?.stand?.removeFromSuperview()
+            self?.stand = nil
+        }
     }
 
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { files.count }
@@ -165,6 +176,28 @@ extension ShellPreview: QLPreviewControllerDataSource, @preconcurrency QLPreview
               page.bounds.intersects(frame) else { return .zero }
         view.pointee = page
         return frame
+    }
+
+    // Without a view to zoom, iOS 18 and later turn off the flick down that
+    // closes the viewer. The view is a copy of the picture laid over the
+    // page where it stands, so the viewer grows out of it and goes back into
+    // it; it goes once the viewer is up or closed. A picture scrolled out of
+    // sight has no place to go back to, so the viewer itself is given and it
+    // just falls away.
+    func previewController(_ controller: QLPreviewController, transitionViewFor item: QLPreviewItem) -> UIView? {
+        stand?.removeFromSuperview()
+        stand = nil
+        guard let page, let file = item.previewItemURL, let frame = frames[file],
+              page.bounds.intersects(frame), let picture = UIImage(contentsOfFile: file.path)
+        else { return controller.isBeingDismissed ? controller.view : nil }
+        let view = UIImageView(image: picture)
+        view.contentMode = .scaleAspectFill
+        view.clipsToBounds = true
+        view.isUserInteractionEnabled = false
+        view.frame = frame
+        page.addSubview(view)
+        stand = view
+        return view
     }
 }
 #else
