@@ -507,6 +507,14 @@ public enum ShellBridge {
       // can stand under the title.
       var fromTitle = false;
 
+      // A press on something marked data-shell-feedback is felt: the
+      // system's tap, light unless it says "medium" or "heavy".
+      window.addEventListener("click", function(e) {
+        var f = e.target && e.target.closest && e.target.closest("[data-shell-feedback]");
+        if (!f || f.disabled) { return; }
+        post({ kind: "feedback", style: f.getAttribute("data-shell-feedback") || "light" });
+      }, true);
+
       window.addEventListener("click", function(e) {
         var a = e.target && e.target.closest && e.target.closest("a[href]");
         if (!a) { return; }

@@ -503,6 +503,19 @@ is the name GBrain's pages used before the attribute existed. A build of
 the attribute pushes its links on a wide window. A browser ignores the
 attribute.
 
+### A press that is felt
+
+```html
+<button type="submit" data-shell-feedback>Send</button>
+```
+
+A press on an element with `data-shell-feedback` (or inside one) is felt: on
+an iPhone, the system's light tap, as its own controls give; on a Mac, the
+trackpad's. `data-shell-feedback="medium"` or `"heavy"` is a firmer tap. A
+disabled button gives none. Keep it to the presses that change something,
+such as sending; a tap on every control is noise. A build of 0.27.0 or earlier,
+and a browser, ignore the attribute.
+
 ### The chrome's colour
 
 The native chrome (the tab bar's lit tab, toolbar buttons, a menu's

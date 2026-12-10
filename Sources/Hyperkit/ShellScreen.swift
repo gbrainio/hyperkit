@@ -679,6 +679,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             onEvent?(self, .navigate(url, present, under))
             return
         }
+        if dict["kind"] as? String == "feedback" {
+            Self.feel(dict["style"] as? String)
+            return
+        }
         if dict["kind"] as? String == "preview" {
             let (files, at) = Self.previewFiles(dict, origin: origin)
             if !files.isEmpty {
@@ -917,6 +921,17 @@ extension ShellScreen: WKNavigationDelegate {
         _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
     ) {
         download.delegate = self
+    }
+
+    /// The system's tap for a press the page marked `data-shell-feedback`.
+    static func feel(_ style: String?) {
+        #if os(iOS)
+        let strength: UIImpactFeedbackGenerator.FeedbackStyle =
+            switch style { case "medium": .medium; case "heavy": .heavy; default: .light }
+        UIImpactFeedbackGenerator(style: strength).impactOccurred()
+        #else
+        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        #endif
     }
 
     /// The files a `preview` message names that are the app's own (they are
