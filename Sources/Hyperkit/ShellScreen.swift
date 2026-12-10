@@ -101,11 +101,18 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// started at 0 moved the bar's title once its page spoke (a flicker on
     /// every switch, 2026-12-10).
     @Published public private(set) var sidebarEdge: CGFloat = ShellScreen.lastSidebarEdge
+    /// Whether this document has said where its sidebar ends (every page
+    /// says, 0 for none, once it has loaded).
+    @Published public private(set) var sidebarKnown = false
     /// Where the page's trailing column starts (`data-shell-inspector`), 0
     /// when it shows none. Starts where the last screen's did, as above.
     @Published public private(set) var inspectorEdge: CGFloat = ShellScreen.lastInspectorEdge
     /// What the last page to speak said of its columns.
-    @MainActor static var lastSidebarEdge: CGFloat = 0
+    /// Kept across launches, so the first screen of a new launch starts
+    /// where the last launch's ended.
+    @MainActor static var lastSidebarEdge: CGFloat = CGFloat(UserDefaults.standard.double(forKey: "HyperkitLastSidebarEdge")) {
+        didSet { UserDefaults.standard.set(Double(lastSidebarEdge), forKey: "HyperkitLastSidebarEdge") }
+    }
     @MainActor static var lastInspectorEdge: CGFloat = 0
     private var documentLoading = false { didSet { loading = documentLoading || pageLoading } }
     private var pageLoading = false {
@@ -761,7 +768,8 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         }
         if dict["kind"] as? String == "sidebar", let edge = dict["edge"] as? Double {
             if sidebarEdge != edge { sidebarEdge = edge }
-            Self.lastSidebarEdge = edge
+            if !sidebarKnown { sidebarKnown = true }
+            if Self.lastSidebarEdge != edge { Self.lastSidebarEdge = edge }
             return
         }
         if dict["kind"] as? String == "inspector", let edge = dict["edge"] as? Double {
@@ -866,6 +874,7 @@ extension ShellScreen: WKNavigationDelegate {
         mark = nil
         atTop = true
         headingKnown = false // the new document speaks for its own heading
+        sidebarKnown = false // and for its sidebar
         headingVisible = false
         documentPending = true
         navigating = true

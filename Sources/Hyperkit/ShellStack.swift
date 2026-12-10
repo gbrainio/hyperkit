@@ -2046,6 +2046,11 @@ struct StartsAt: ViewModifier {
     /// so it comes out right however the bar places or centres its item.
     @State private var room: CGFloat = StartsAt.lastRoom
     @State private var at: CGFloat = 0
+    /// Whether the content has once been seen standing where it should. Until
+    /// then it is not drawn: its first frame stood at the window's edge and
+    /// the next moved it over the sidebar's (a jump on every load,
+    /// 2026-12-10).
+    @State private var placed = false
     /// The room the last title was given: a title made anew (a new screen)
     /// starts there rather than at the edge and sliding over.
     @MainActor static var lastRoom: CGFloat = 0
@@ -2057,6 +2062,7 @@ struct StartsAt: ViewModifier {
             Color.clear.frame(width: lead > 0 ? room : 0, height: 1)
             content.background(alignment: .leading) { WindowX(x: $at).frame(width: 1, height: 1) }
         }
+        .opacity(lead > 0 && !placed ? 0 : 1)
         .onChange(of: at) { settle() }
         .onChange(of: lead) { settle() }
         #else
@@ -2068,7 +2074,8 @@ struct StartsAt: ViewModifier {
     private func settle() {
         guard lead > 0 else { room = 0; return }
         let next = max(0, room + lead - at)
-        if abs(next - room) > 0.5 { room = next }
+        // Measured, and where it stands needs no more moving: it is placed.
+        if abs(next - room) > 0.5 { room = next } else if at > 0, !placed { placed = true }
         Self.lastRoom = room
     }
     #endif
@@ -2434,6 +2441,10 @@ struct ScreenChrome: ViewModifier {
                 }
             }
         }
+        // A wide window's title waits for its page to say where its sidebar
+        // ends, as it waits for the heading: drawn on a guess it stood at
+        // the old edge and then jumped.
+        .opacity(titleLeads && model.pageUnderBar && !presented && !screen.sidebarKnown ? 0 : 1)
         .animation(.easeInOut(duration: 0.18), value: headingShown)
     }
 
