@@ -65,6 +65,11 @@ Say these were not checked unless a device was used:
 - Sign-in flows that hand off to the system (Sign in with Apple, passkeys).
 - Performance on an older phone, and memory with warm screens open.
 - App Store and TestFlight builds (see `hyperkit-ship`).
+- The keyboard moving the document: what WebKit does to a web view's scroll
+  view when a field is focused, and anything native that holds or restores
+  it. A hold of the document's scroll view passed every simulator check and
+  on a phone left the field at the top over a blank page (0.33.0, pulled in
+  0.33.1). Ship such a change only after a device walk.
 
 ## Report
 
