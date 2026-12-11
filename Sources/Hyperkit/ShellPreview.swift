@@ -58,11 +58,27 @@ final class ShellPreview: NSObject {
         Task { @MainActor in
             let folder = FileManager.default.temporaryDirectory
                 .appendingPathComponent("preview-" + UUID().uuidString, isDirectory: true)
-            let fetched = await fetch(wanted, from: webView, into: folder, answer: answer)
-            guard let first = fetched[pressed] else {
+            // The one pressed comes first, alone, with a ring over its
+            // picture filling as it arrives: on a slow link the person sees
+            // it coming, and nothing else shares the link with it.
+            let ring = ShellPreviewRing.show(over: webView, at: frames[wanted[pressed]])
+            let first = await Fetch.file(
+                wanted[pressed], by: webView,
+                into: folder.appendingPathComponent(String(pressed), isDirectory: true),
+                answer: answer, progress: { ring.fraction = $0 })
+            ring.remove()
+            guard let first else {
                 try? FileManager.default.removeItem(at: folder)
                 return
             }
+            // The rest come along if they are quick (a local network: every
+            // one, and the viewer pages through them); the pressed one is
+            // never held up for long by those that are not.
+            var others = Array(wanted.indices)
+            others.remove(at: pressed)
+            var fetched = await fetch(others.map { wanted[$0] }, from: webView, into: folder,
+                                      folders: others, answer: answer, within: Self.othersWait)
+            fetched[pressed] = first
             let preview = ShellPreview(folder: folder)
             preview.files = wanted.indices.compactMap { fetched[$0] }
             preview.page = webView
@@ -75,6 +91,9 @@ final class ShellPreview: NSObject {
         }
     }
 
+    /// How long the files beside the pressed one have, once it is in.
+    static var othersWait: Duration = .milliseconds(500)
+
     /// The stretch of `urls` around `index`, no longer than `most`, and where
     /// `index` stands in it.
     static func nearest(_ urls: [URL], to index: Int) -> ([URL], Int) {
@@ -84,20 +103,32 @@ final class ShellPreview: NSObject {
     }
 
     /// Every file at once, each into a folder of its own (two may share a
-    /// name), by where it stood in `urls`.
-    static func fetch(_ urls: [URL], from webView: WKWebView, into folder: URL,
-                      answer: Answer?) async -> [Int: URL] {
-        await withTaskGroup(of: (Int, URL?).self) { group in
-            for (index, url) in urls.enumerated() {
-                let own = folder.appendingPathComponent(String(index), isDirectory: true)
-                group.addTask { @MainActor in
-                    (index, await Fetch.file(url, by: webView, into: own, answer: answer))
+    /// name: `folders` names them, by default by where each stood), by where
+    /// it stood in `urls`. With `within`, those not in by then are stopped
+    /// and left out.
+    static func fetch(_ urls: [URL], from webView: WKWebView, into folder: URL, folders: [Int]? = nil,
+                      answer: Answer?, within: Duration? = nil) async -> [Int: URL] {
+        let names = folders ?? Array(urls.indices)
+        let all = Task { @MainActor in
+            await withTaskGroup(of: (Int, URL?).self) { group in
+                for (index, url) in urls.enumerated() {
+                    let own = folder.appendingPathComponent(String(names[index]), isDirectory: true)
+                    group.addTask { @MainActor in
+                        (names[index], await Fetch.file(url, by: webView, into: own, answer: answer))
+                    }
                 }
+                var found: [Int: URL] = [:]
+                for await (index, file) in group { if let file { found[index] = file } }
+                return found
             }
-            var found: [Int: URL] = [:]
-            for await (index, file) in group { if let file { found[index] = file } }
-            return found
         }
+        if let within {
+            Task { @MainActor in
+                try? await Task.sleep(for: within)
+                all.cancel()
+            }
+        }
+        return await all.value
     }
 
     /// One file, downloaded by the page's web view. Only a 200 is kept: a
@@ -106,22 +137,53 @@ final class ShellPreview: NSObject {
     final class Fetch: NSObject, WKDownloadDelegate {
         private let folder: URL
         private let answer: Answer?
+        private let progress: ((Double?) -> Void)?
         private var file: URL?
         private var done: CheckedContinuation<URL?, Never>?
+        private var download: WKDownload?
+        private var watching: NSKeyValueObservation?
+        private var stopped = false
 
-        private init(folder: URL, answer: Answer?) {
+        private init(folder: URL, answer: Answer?, progress: ((Double?) -> Void)?) {
             self.folder = folder
             self.answer = answer
+            self.progress = progress
         }
 
-        static func file(_ url: URL, by webView: WKWebView, into folder: URL, answer: Answer?) async -> URL? {
-            let fetch = Fetch(folder: folder, answer: answer)
-            return await withCheckedContinuation { done in
-                fetch.done = done
-                webView.startDownload(using: URLRequest(url: url)) { download in
-                    download.delegate = fetch
+        /// The file, or nil. `progress` hears how much of it is in, 0 to 1,
+        /// or nil while its size is not known. A task cancelled stops it.
+        static func file(_ url: URL, by webView: WKWebView, into folder: URL, answer: Answer?,
+                         progress: ((Double?) -> Void)? = nil) async -> URL? {
+            let fetch = Fetch(folder: folder, answer: answer, progress: progress)
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { done in
+                    fetch.done = done
+                    if Task.isCancelled { return fetch.finish(nil) }
+                    webView.startDownload(using: URLRequest(url: url)) { download in
+                        download.delegate = fetch
+                        fetch.started(download)
+                    }
                 }
+            } onCancel: {
+                Task { @MainActor in fetch.stop() }
             }
+        }
+
+        private func started(_ download: WKDownload) {
+            self.download = download
+            if stopped { return download.cancel(nil) }
+            guard let progress else { return }
+            watching = download.progress.observe(\.fractionCompleted) { seen, _ in
+                let known = seen.totalUnitCount > 0
+                let fraction = seen.fractionCompleted
+                Task { @MainActor in progress(known ? fraction : nil) }
+            }
+        }
+
+        private func stop() {
+            stopped = true
+            download?.cancel(nil)
+            finish(nil)
         }
 
         func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
@@ -147,6 +209,7 @@ final class ShellPreview: NSObject {
         func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { finish(nil) }
 
         private func finish(_ file: URL?) {
+            watching = nil
             guard let done else { return }
             self.done = nil
             done.resume(returning: file)
