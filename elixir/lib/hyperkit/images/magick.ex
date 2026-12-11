@@ -14,7 +14,7 @@ defmodule Hyperkit.Images.Magick do
 
   @impl true
   def resize(source, side, dest) when is_integer(side) and side > 0 do
-    args = [source <> "[0]", "-auto-orient", "-resize", "#{side}x#{side}>", "-strip", dest]
+    args = [source <> "[0]", "-auto-orient", "-resize", "#{side}x>", "-strip", dest]
 
     case tool(:convert) do
       {program, prefix} -> if Driver.run(program, prefix ++ args), do: :ok, else: :error

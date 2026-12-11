@@ -40,7 +40,7 @@ defmodule Hyperkit.ImagesTest do
       original = write(dir, "shot-#{inspect(driver)}.png", png(1600, 900))
 
       small = Images.sized(original, 480, driver: driver)
-      assert small == Path.rootname(original) <> ".480.png"
+      assert small == Path.rootname(original) <> ".w480.png"
       assert driver.dimensions(small) == {:ok, {480, 270}}
       assert <<137, 80, 78, 71, _::binary>> = File.read!(small)
 
@@ -55,12 +55,21 @@ defmodule Hyperkit.ImagesTest do
   end
 
   @tag skip: @none
+  test "a tall picture is made the side wide, its height in proportion", %{tmp_dir: dir} do
+    for driver <- drivers() do
+      tall = write(dir, "tall-#{inspect(driver)}.png", png(1200, 6000))
+      small = Images.sized(tall, 480, driver: driver)
+      assert driver.dimensions(small) == {:ok, {480, 2400}}
+    end
+  end
+
+  @tag skip: @none
   test "a picture no larger than the side is the picture, and nothing is written",
        %{tmp_dir: dir} do
     for driver <- drivers() do
       tiny = write(dir, "tiny-#{inspect(driver)}.png", png(100, 50))
       assert Images.sized(tiny, 480, driver: driver) == tiny
-      refute File.exists?(Path.rootname(tiny) <> ".480.png")
+      refute File.exists?(Path.rootname(tiny) <> ".w480.png")
     end
   end
 
@@ -82,7 +91,7 @@ defmodule Hyperkit.ImagesTest do
     path = write(dir, "a.png", png(800, 800))
     assert Images.sized(path, nil) == path
     assert Images.sized(path, 160, driver: nil) == path
-    refute File.exists?(Path.join(dir, "a.160.png"))
+    refute File.exists?(Path.join(dir, "a.w160.png"))
   end
 
   test "a picture a driver cannot read is the original", %{tmp_dir: dir} do

@@ -10,8 +10,8 @@ defmodule Hyperkit.Images.Driver do
   @callback available?() :: boolean()
 
   @doc """
-  Write a copy of `source` to `dest`, at most `side` pixels on its longer
-  side, in the format `dest`'s extension names. `dest` is a temporary name:
+  Write a copy of `source` to `dest`, `side` pixels wide (its height in
+  proportion), in the format `dest`'s extension names. `dest` is a temporary name:
   `Hyperkit.Images.sized/3` moves it into place.
   """
   @callback resize(source :: Path.t(), side :: pos_integer(), dest :: Path.t()) :: :ok | :error

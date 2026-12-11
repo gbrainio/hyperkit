@@ -59,8 +59,14 @@ defmodule Hyperkit.Images do
   @resized ~w(.png .jpg .jpeg)
 
   @doc """
-  The path of a copy of the picture at `path`, at most `side` pixels on its
-  longer side: `photo.480.png` beside `photo.png`.
+  The path of a copy of the picture at `path`, at most `side` pixels wide:
+  `photo.w480.png` beside `photo.png`.
+
+  Wide, not on its longer side: `srcset`'s `480w` tells the browser the copy
+  is 480 pixels wide, and it picks by that. A tall screenshot (a whole page,
+  1290 by 8000) bounded on its longer side came out 77 pixels wide, and a
+  grid's square or a column's width drew it stretched and blurred, while the
+  browser, told it was 480 wide, never asked for more.
 
   The copy is made the first time it is asked for and kept; later calls
   find it. It is written under a temporary name and moved into place, so a
@@ -86,7 +92,7 @@ defmodule Hyperkit.Images do
 
   def sized(path, side, opts) when is_integer(side) and side > 0 do
     ext = Path.extname(path)
-    small = Path.rootname(path) <> ".#{side}" <> ext
+    small = Path.rootname(path) <> ".w#{side}" <> ext
 
     cond do
       String.downcase(ext) not in @resized -> path
@@ -161,7 +167,7 @@ defmodule Hyperkit.Images do
 
     try do
       with {:ok, {w, h}} <- driver.dimensions(path),
-           true <- max(w, h) > side,
+           true <- is_integer(h) and w > side,
            :ok <- driver.resize(path, side, tmp),
            true <- File.regular?(tmp),
            :ok <- File.rename(tmp, small) do

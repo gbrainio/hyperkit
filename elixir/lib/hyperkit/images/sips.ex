@@ -12,7 +12,7 @@ defmodule Hyperkit.Images.Sips do
 
   @impl true
   def resize(source, side, dest) when is_integer(side) and side > 0 do
-    if Driver.run("sips", ["-Z", Integer.to_string(side), source, "--out", dest]),
+    if Driver.run("sips", ["--resampleWidth", Integer.to_string(side), source, "--out", dest]),
       do: :ok,
       else: :error
   end
