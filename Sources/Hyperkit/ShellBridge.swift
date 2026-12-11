@@ -364,6 +364,21 @@ public enum ShellBridge {
         return Math.ceil(b.scrollHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0));
       }
 
+      // The page's columns that are pages of their own: data-shell-pane on
+      // the sidebar or the inspector names the page that column is.
+      function readPanes() {
+        var out = {};
+        [["sidebar", "[data-shell-sidebar][data-shell-pane]"],
+         ["inspector", "[data-shell-inspector][data-shell-pane]"]].forEach(function(pair) {
+          var el = document.querySelector(pair[1]);
+          if (!el) { return; }
+          // No address of its own: the column is this same page's (shown
+          // alone in the pane), at the cost of drawing the page twice.
+          try { out[pair[0]] = new URL(el.getAttribute("data-shell-pane") || location.href, location.href).href; } catch (e) {}
+        });
+        return out;
+      }
+
       function state(nav) {
         measureSidebar();
         watchHeading();
@@ -382,6 +397,7 @@ public enum ShellBridge {
           warm: readWarm(),
           themeColors: readThemeColors(),
           height: (reportedHeight = pageHeight()),
+          panes: readPanes(),
           nav: nav || null
         });
       }
@@ -641,6 +657,21 @@ public enum ShellBridge {
         }
       };
 
+      // Go to a page in place, as a live link does: the main pane when a
+      // row in the sidebar beside it is picked. LiveView takes the click
+      // (a live navigation, the same connection); a page without it loads.
+      window.__lvShellGo = function(href) {
+        var a = document.createElement("a");
+        a.href = href;
+        a.setAttribute("data-phx-link", "redirect");
+        a.setAttribute("data-phx-link-state", "push");
+        a.setAttribute("data-shell", "inline");
+        a.hidden = true;
+        (document.querySelector("[data-phx-main]") || document.body).appendChild(a);
+        a.click();
+        a.remove();
+      };
+
       // Handshake ack: only called by native AFTER its chrome is rendered.
       window.__lvShellAck = function(mode) {
         // A phone-shaped window only: a wide one keeps the web's chrome
@@ -651,6 +682,28 @@ public enum ShellBridge {
         // The screen to the left of a section's root has no native bar
         // over it, so its page keeps its own header.
         if (mode === "drawer") { document.documentElement.classList.add("shell-drawer"); }
+        // A column of a wide window's split (the sidebar, the inspector):
+        // the window's toolbar is over it and the split draws its edges.
+        if (mode === "sidebar" || mode === "inspector") {
+          var html = document.documentElement;
+          html.classList.remove("shell-native", "shell-toolbar");
+          html.classList.add("shell-pane", "shell-pane-" + mode);
+          // The same page as the main pane's, in a pane (data-shell-pane
+          // with no address of its own): only its own column shows, filling
+          // the pane. A page made for the pane has no such column, and is
+          // left as it is.
+          if (!document.getElementById("shell-pane-style")) {
+            var col = mode === "sidebar" ? "[data-shell-sidebar]" : "[data-shell-inspector]";
+            var css = document.createElement("style");
+            css.id = "shell-pane-style";
+            css.textContent =
+              "html.shell-pane:has(" + col + ") body * { visibility: hidden; }" +
+              "html.shell-pane " + col + ", html.shell-pane " + col + " * { visibility: visible; }" +
+              "html.shell-pane " + col + " { position: fixed !important; inset: 0 !important; width: auto !important;" +
+              " display: flex !important; overflow: auto; z-index: 2147483647; }";
+            document.head.appendChild(css);
+          }
+        }
       };
 
       window.addEventListener("phx:navigate", function(e) {
@@ -730,7 +783,7 @@ public enum ShellBridge {
       function start() {
         mo.observe(document.documentElement, {
           subtree: true, childList: true,
-          attributes: true, attributeFilter: ["aria-selected", "aria-current", "data-shell-tab", "data-shell-tabs"]
+          attributes: true, attributeFilter: ["aria-selected", "aria-current", "data-shell-tab", "data-shell-tabs", "data-shell-pane"]
         });
         // A page that grows or shrinks with no node added (a row shown, a
         // picture loaded) says its new height, so a sheet that fits it

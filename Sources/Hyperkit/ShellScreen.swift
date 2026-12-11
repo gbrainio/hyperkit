@@ -319,7 +319,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // header under the native bar for that round trip. The ack
         // still hands the page the chrome's geometry (§7).
         controller.addUserScript(WKUserScript(
-            source: (widePageChrome ? "window.__lvShellPageWide = true;\n" : "")
+            source: Self.panesAlways + (widePageChrome ? "window.__lvShellPageWide = true;\n" : "")
                 + (titleInPage ? "window.__lvShellTitleInPage = true;\n" : "") + Self.markScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
@@ -553,6 +553,24 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         #endif
     }
 
+    /// A message on the bus between panes, delivered to this one's page
+    /// as a `shell:message` event.
+    public func deliver(from: String, name: String, detail: Any?) {
+        let message: [String: Any] = ["from": from, "name": name, "detail": detail ?? NSNull()]
+        guard JSONSerialization.isValidJSONObject(message),
+              let data = try? JSONSerialization.data(withJSONObject: message),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        webView.evaluateJavaScript("window.__lvShellDeliver && window.__lvShellDeliver(\(json));")
+    }
+
+    /// Go to a page in place, as a live link in it would (`__lvShellGo`):
+    /// the main pane when its sidebar's row is picked.
+    public func go(_ url: URL) {
+        requestedURL = url
+        webView.evaluateJavaScript("window.__lvShellGo(\(jsString(url.absoluteString)))")
+    }
+
     /// Native tab tap → click the real anchor. Native never routes (design doc §2).
     public func activate(tab id: String) {
         webView.evaluateJavaScript("window.__lvShellActivate(\(jsString(id)))")
@@ -585,6 +603,16 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// The page's own
     /// breakpoint decides, live, so an iPad split that narrows the window
     /// gets the bar and the mark together.
+    /// A Mac's windows are all wide: its pages hide their pane copies at
+    /// any width (`shell-panes`).
+    static var panesAlways: String {
+        #if os(macOS)
+        "window.__lvShellPanesAlways = true;\n"
+        #else
+        ""
+        #endif
+    }
+
     public static let markScript = #"""
     (function () {
       // Any window the app opens has the toolbar, which draws the page's
@@ -605,6 +633,70 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
       // (data-shell-title-drawn) and the toolbar then draws none: this says
       // the app does that, so the page draws it only where it is honoured.
       if (window.__lvShellTitleInPage === true) { document.documentElement.classList.add("shell-page-title"); }
+      // A wide window draws a page's panes (data-shell-pane) natively, in
+      // a split beside it: the page hides its own copy from the first frame.
+      // On a Mac every window is wide, so it is there for good: toggled by
+      // width, a window widened fast showed the page's own sidebar for a
+      // frame before the change event added the class.
+      var panesAlways = window.__lvShellPanesAlways === true;
+      function panes() { document.documentElement.classList.toggle("shell-panes", panesAlways || !compact.matches); }
+      panes();
+      if (compact.addEventListener) { compact.addEventListener("change", panes); }
+
+      // The bus between the panes of a window (client to client, never the
+      // server): shellBus.post(to, name, detail) with to "main", "sidebar",
+      // "inspector" or "*". It arrives as a "shell:message" event on the
+      // other pane's window, detail {from, name, detail}. Files and blobs
+      // anywhere in the detail travel too, as files again on arrival.
+      function pack(v) {
+        if (typeof Blob !== "undefined" && v instanceof Blob) {
+          return new Promise(function (done, fail) {
+            var r = new FileReader();
+            r.onload = function () {
+              var url = String(r.result), comma = url.indexOf(",");
+              done({ __shellFile: true, name: v.name || "", type: v.type || "", lastModified: v.lastModified || 0, data: url.slice(comma + 1) });
+            };
+            r.onerror = function () { fail(r.error); };
+            r.readAsDataURL(v);
+          });
+        }
+        if (typeof FileList !== "undefined" && v instanceof FileList) { v = Array.prototype.slice.call(v); }
+        if (Array.isArray(v)) { return Promise.all(v.map(pack)); }
+        if (v && typeof v === "object") {
+          var keys = Object.keys(v);
+          return Promise.all(keys.map(function (k) { return pack(v[k]); })).then(function (vals) {
+            var o = {}; keys.forEach(function (k, i) { o[k] = vals[i]; }); return o;
+          });
+        }
+        return Promise.resolve(v === undefined ? null : v);
+      }
+      function unpack(v) {
+        if (Array.isArray(v)) { return v.map(unpack); }
+        if (v && typeof v === "object") {
+          if (v.__shellFile) {
+            var bin = atob(v.data), bytes = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+            return new File([bytes], v.name, { type: v.type, lastModified: v.lastModified || Date.now() });
+          }
+          var o = {}; Object.keys(v).forEach(function (k) { o[k] = unpack(v[k]); }); return o;
+        }
+        return v;
+      }
+      window.shellBus = {
+        // The last message of each name, for a page whose listener came
+        // after it (a sidebar told where the main pane is while it loaded).
+        last: {},
+        post: function (to, name, detail) {
+          return pack(detail).then(function (d) {
+            window.webkit.messageHandlers.shell.postMessage({ kind: "bus", to: String(to), name: String(name), detail: d });
+          });
+        }
+      };
+      window.__lvShellDeliver = function (m) {
+        var message = { from: m.from, name: m.name, detail: unpack(m.detail) };
+        window.shellBus.last[m.name] = message;
+        window.dispatchEvent(new CustomEvent("shell:message", { detail: message }));
+      };
     })();
     """#
 
@@ -615,15 +707,38 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     public func ackChrome() {
         guard !acked else { return }
         acked = true
-        webView.evaluateJavaScript(isDrawer ? "window.__lvShellAck(\"drawer\");" : "window.__lvShellAck();")
-        setChromeInset(isDrawer ? 0 : chromeInset)
+        let mode = pane ?? (isDrawer ? "drawer" : nil)
+        webView.evaluateJavaScript(mode.map { "window.__lvShellAck(\($0 == "drawer" ? "\"drawer\"" : jsString($0)));" } ?? "window.__lvShellAck();")
+        setChromeInset(isDrawer || pane != nil ? 0 : chromeInset)
         sendTopInset()
+        if leadingInset > 0 { sendLeadingInset() }
     }
 
     /// The height of a toolbar the page runs under (a Mac's,
     /// `ShellConfiguration.pageUnderBar`); 0 where the page ends under
     /// the bar. The page pads by `var(--shell-inset-top, 0px)`.
     public private(set) var topInset: CGFloat = 0
+
+    /// How much of the bar's leading edge is the window's own over this
+    /// page (a split whose sidebar is folded: the lights and the sidebar's
+    /// button). The page keeps a title it draws there clear by
+    /// `var(--shell-inset-leading, 0px)`; `shell-sidebar-folded` says why.
+    public private(set) var leadingInset: CGFloat = 0
+
+    public func setLeadingInset(_ inset: CGFloat) {
+        guard inset != leadingInset else { return }
+        leadingInset = inset
+        sendLeadingInset()
+    }
+
+    private func sendLeadingInset() {
+        webView.evaluateJavaScript(
+            """
+            document.documentElement.style.setProperty("--shell-inset-leading", "\(Int(leadingInset))px");
+            document.documentElement.classList.toggle("shell-sidebar-folded", \(leadingInset > 0));
+            """
+        )
+    }
 
     public func setTopInset(_ inset: CGFloat) {
         guard inset != topInset else { return }
@@ -644,6 +759,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// native bar over it, so its page keeps its own header, and no glass
     /// bar under it.
     public var isDrawer = false
+    /// The column of a wide window's split this screen is ("sidebar",
+    /// "inspector"), nil for any other screen. Its page is told on the ack
+    /// (`shell-pane`, `shell-pane-sidebar`).
+    public var pane: String?
 
     /// The container's current chrome inset (physical bottom edge → top of
     /// the glass bar; 0 while the keyboard has the bar's place). Owned and
@@ -724,6 +843,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             }
             navigatedFromTitle = (dict["anchor"] as? String) == "title"
             onEvent?(self, .navigate(url, present, under))
+            return
+        }
+        if dict["kind"] as? String == "bus", let to = dict["to"] as? String, let name = dict["name"] as? String {
+            onEvent?(self, .bus(to: to, name: name, detail: dict["detail"]))
             return
         }
         if dict["kind"] as? String == "feedback" {
@@ -825,7 +948,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // hub with no tabs still has a header for native to draw, and the
         // web header must hide for it. SwiftUI renders both from this same
         // state synchronously, so the ack holds its promise either way.
-        if !state.tabs.isEmpty || state.header != nil { ackChrome() }
+        // A pane of a split is always the shell's: its page is told so even
+        // with no tabs or header of its own (the sidebar's list).
+        if !state.tabs.isEmpty || state.header != nil || pane != nil { ackChrome() }
         // A document's own declaration never promotes it: how a page opens
         // is the link's word (or the server's, on the response); the
         // page's word only keeps a sheet already up. Redirect chains into sign-in say sheet on

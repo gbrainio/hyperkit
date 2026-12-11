@@ -533,6 +533,68 @@ final class SheetCompletionTests: XCTestCase {
         XCTAssertNil(model.activeSection, "no section is lit on the switcher")
     }
 
+    /// A wide window whose page names its sidebar as a page of its own
+    /// (`data-shell-pane`): the split's sidebar is that page, a row picked
+    /// in it takes the main screen there in place, the inspector follows the
+    /// main screen's page, and the bus carries a message between them.
+    func testPanesSplitAWideWindowAndTheBusRunsBetweenThem() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = true
+        model.root.receive(["kind": "state", "url": "https://x.test/threads/7", "values": [:], "tabs": [], "header": NSNull(),
+                            "panes": ["sidebar": "https://x.test/threads", "inspector": "https://x.test/threads/7/details"]])
+        XCTAssertTrue(model.splits(model.lanes[0]), "a declared sidebar splits a wide window")
+        XCTAssertFalse(model.hasDrawer(model.root), "no screen pulled in from the edge: the split has the sidebar")
+        let sidebar = model.lanes[0].drawer!
+        XCTAssertEqual(sidebar.requestedURL?.path, "/threads")
+        XCTAssertEqual(sidebar.pane, "sidebar")
+        let inspector = model.lanes[0].inspector!
+        XCTAssertEqual(inspector.requestedURL?.path, "/threads/7/details")
+        XCTAssertEqual(inspector.pane, "inspector")
+        XCTAssertTrue(model.hasInspectorPane(model.root))
+
+        // A row in the sidebar: the main screen goes there in place, the
+        // sidebar stays the page it was.
+        sidebar.receive(["kind": "navigate", "href": "https://x.test/threads/8", "present": "push"])
+        XCTAssertEqual(model.root.requestedURL?.path, "/threads/8", "the main screen took the row")
+        XCTAssertTrue(model.lanes[0].path.isEmpty, "not a push over it")
+        XCTAssertTrue(model.lanes[0].drawer === sidebar)
+        XCTAssertEqual(sidebar.requestedURL?.path, "/threads")
+
+        // The main screen's new page names its own details: the inspector goes there.
+        model.root.receive(["kind": "state", "url": "https://x.test/threads/8", "values": [:], "tabs": [], "header": NSNull(),
+                            "panes": ["sidebar": "https://x.test/threads", "inspector": "https://x.test/threads/8/details"]])
+        XCTAssertTrue(model.lanes[0].inspector === inspector, "one inspector, moved")
+        XCTAssertEqual(inspector.requestedURL?.path, "/threads/8/details")
+
+        // The bus: from the sidebar to the main screen, and to every other.
+        let (from, toMain) = model.busTargets(from: sidebar, to: "main")
+        XCTAssertEqual(from, "sidebar")
+        XCTAssertTrue(toMain.count == 1 && toMain[0] === model.root)
+        let (_, toAll) = model.busTargets(from: sidebar, to: "*")
+        XCTAssertEqual(toAll.count, 2, "the main screen and the inspector, never itself")
+        XCTAssertFalse(toAll.contains { $0 === sidebar })
+        let (fromInspector, toSidebar) = model.busTargets(from: inspector, to: "sidebar")
+        XCTAssertEqual(fromInspector, "inspector")
+        XCTAssertTrue(toSidebar.first === sidebar)
+
+        // A page that names no inspector: the column closes.
+        model.root.receive(["kind": "state", "url": "https://x.test/settings", "values": [:], "tabs": [], "header": NSNull(),
+                            "panes": ["sidebar": "https://x.test/threads"]])
+        XCTAssertNil(model.inspectorURL(for: model.lanes[0]))
+        XCTAssertFalse(model.hasInspectorPane(model.root))
+    }
+
+    /// A phone keeps the page's columns to the page: no split, whatever it declares.
+    func testAPhoneIgnoresPanes() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false
+        model.root.receive(["kind": "state", "url": "https://x.test/threads/7", "values": [:], "tabs": [], "header": NSNull(),
+                            "panes": ["sidebar": "https://x.test/threads", "inspector": "https://x.test/threads/7/details"]])
+        XCTAssertFalse(model.splits(model.lanes[0]))
+        XCTAssertNil(model.lanes[0].inspector)
+        XCTAssertNil(model.inspectorURL(for: model.lanes[0]))
+    }
+
     /// The screen to the left: a tab that names a root
     /// opens it, its own page is the drawer beside it, a link followed in
     /// the drawer opens on the main screen and the drawer closes.

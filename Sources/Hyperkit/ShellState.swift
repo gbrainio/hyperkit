@@ -37,6 +37,11 @@ public struct ShellState: Codable, Equatable {
     /// pixels: a popover under the title and a sheet that fits are sized
     /// to it.
     public var height: Double?
+    /// The parts of the page that are pages of their own
+    /// (`data-shell-pane` on `[data-shell-sidebar]` or
+    /// `[data-shell-inspector]`), as absolute URLs: a wide window shows
+    /// each in a column of its own, natively, beside this page.
+    public var panes: ShellPanes = ShellPanes()
 
     /// From the "title" query: `meta[name="shell:title"]`, else `<title>`.
     public var title: String? { values["title"] ?? nil }
@@ -72,7 +77,7 @@ public struct ShellState: Codable, Equatable {
 
     // Keys a snapshot may lack (an older bridge, a test fixture) decode to
     // nothing rather than failing (design doc §9).
-    enum CodingKeys: String, CodingKey { case url, values, tabs, tabsHidden, header, menu, warm, height, themeColors }
+    enum CodingKeys: String, CodingKey { case url, values, tabs, tabsHidden, header, menu, warm, height, themeColors, panes }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -84,10 +89,25 @@ public struct ShellState: Codable, Equatable {
         menu = (try? c.decodeIfPresent([ShellMenuGroup].self, forKey: .menu)) ?? []
         height = try? c.decodeIfPresent(Double.self, forKey: .height)
         themeColors = (try? c.decodeIfPresent([ShellThemeColor].self, forKey: .themeColors)) ?? []
+        panes = (try? c.decodeIfPresent(ShellPanes.self, forKey: .panes)) ?? ShellPanes()
         // An entry with a presentation this build does not know is dropped.
         warm = ((try? c.decodeIfPresent([ShellWarmLink].self, forKey: .warm)) ?? []).filter {
             $0.presentation == .popover || $0.presentation == .sheet
         }
+    }
+}
+
+/// The columns a page declares as pages of their own: the list to its
+/// left and the details to its right. A wide window (a Mac, an iPad at
+/// full width) draws each natively, in a split view a person can resize
+/// and fold, and the page hides its own copy (`html.shell-panes`). A
+/// phone-shaped window leaves them to the page.
+public struct ShellPanes: Codable, Equatable {
+    public var sidebar: String?
+    public var inspector: String?
+    public init(sidebar: String? = nil, inspector: String? = nil) {
+        self.sidebar = sidebar
+        self.inspector = inspector
     }
 }
 
@@ -288,6 +308,11 @@ public enum ShellScreenEvent {
     /// The page asked native to act (interfaces §5 `action`), with string
     /// params. No verbs exist on main; unknown names degrade to nothing (§9).
     case action(String, [String: String])
+    /// The page posted a message to another pane of its window
+    /// (`shellBus.post(to, name, detail)`): the bus between clients, which
+    /// never leaves the device. `to` is "main", "sidebar", "inspector" or
+    /// "*" (every other pane).
+    case bus(to: String, name: String, detail: Any?)
 }
 
 /// Semantic icon → SF Symbol. The server says `bubble`, `brain`, `gear`

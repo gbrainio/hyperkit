@@ -515,6 +515,131 @@ is the name GBrain's pages used before the attribute existed. A build of
 the attribute pushes its links on a wide window. A browser ignores the
 attribute.
 
+### Panes: columns that are pages of their own
+
+```html
+<aside data-shell-sidebar data-shell-pane="/threads">…</aside>
+<main>…</main>
+<aside data-shell-inspector data-shell-pane="/threads/7/details">…</aside>
+```
+
+`data-shell-pane` on the page's sidebar or its trailing column says that column
+is also a page of its own, at that address. A wide window (a Mac, an iPad at
+full width) then draws it natively: the platform's split view, with the
+sidebar as a column a person can drag wider or narrower and fold away, and the
+trailing column as the platform's inspector, with its own show and hide. Each
+pane is a web view of its own, with its own connection. The main page hides its
+own copy of the column from its first frame (`html.shell-panes`, below). A
+phone, and a browser, are unchanged: the page lays the columns out itself, as it
+always has.
+
+**Panes are a leaky abstraction, and you pay for them in your templates.**
+Everywhere else in this protocol a page is one document and the app works out
+the rest. Panes are the exception: to get a native sidebar you have to be able
+to render the sidebar on its own, apart from the page beside it, and the same
+goes for the inspector. A sidebar that lives inside your layout and reads the
+page's own data (the record in view, the user's filters) has to be pulled out
+into something that can stand at its own address and learn what it needs some
+other way: from the session, from its own queries, or from the main pane over
+the bus (below). Think about this when you lay out your server-side views:
+for each column, ask whether it can render without the page it stands beside.
+If it can't, it isn't ready to be a pane. It is a real price. It buys a window
+that resizes, folds and looks like the platform's own, and that is worth
+paying for.
+
+There are two ways to pay it:
+
+- **Its own page (the efficient way).** Give the column an address that renders
+  that column and nothing else: `data-shell-pane="/threads"`. The sidebar then
+  stays loaded while the main pane moves, and nothing is drawn twice.
+- **The same page, shown in part (the easy way).** `data-shell-pane` with no
+  value means the same address as the page. The pane loads the whole page again
+  and shows only that column, pinned to fill the pane. Nothing in your templates
+  has to move, but the server draws the whole page once per pane, every script
+  on it runs once per pane, and a sidebar shown this way loads again each time
+  the main pane goes somewhere else. It suits a trailing column that follows
+  the page anyway; it is a poor sidebar.
+
+**Where a pane's links go.** A link in the sidebar opens in the main pane, in
+place (a live navigation where the page is LiveView, a load where it is not),
+however it is declared, unless it is a `sheet`, `popover`, `window` or
+`external` link, which open as they say. A link in the inspector opens as it
+would from the main pane: a `push` or a link deeper than the main page pushes
+onto it. The inspector follows the main pane: when the main pane's page names a
+different `data-shell-pane` for its trailing column, the inspector goes there,
+and when it names none, the inspector closes.
+
+**What a pane's page is told.** The document in a pane is marked
+`shell-pane` and `shell-pane-sidebar` or `shell-pane-inspector` on its
+`<html>`, not `shell-native` or `shell-toolbar`: the window's toolbar is over
+the pane and the split draws its edges. `--shell-inset-top` is the toolbar's
+height, as for the main page.
+
+**A folded sidebar.** When a person folds the split's sidebar, the main pane
+runs to the window's leading edge, under the window's buttons and the
+sidebar's. The main page is marked `shell-sidebar-folded` and told how wide
+that strip is, `--shell-inset-leading`: a title the page draws under the bar
+keeps clear of it with `padding-left: var(--shell-inset-leading, 0px)`. A sidebar pane stands on the platform's sidebar
+material: make its page's background transparent
+(`html.shell-pane-sidebar body { background: transparent }`) and the material
+shows through.
+
+**What the main page is told.** `shell-panes` is on the `<html>` of every page
+in a wide window, from the first byte (on a Mac, every page at any width, so a
+window widened fast never shows the copy for a frame). Hide the copies:
+
+```css
+html.shell-panes [data-shell-pane] { display: none; }
+```
+
+**The sidebar's toggle and the inspector's.** In a split the toolbar has the
+platform's own sidebar button, so a `data-shell-item="sidebar"` the page
+declares is not drawn. A `data-shell-item="inspector"` is still drawn, and opens
+and closes the inspector pane instead of clicking the page's element. A page
+with an inspector pane and no such item gets a button anyway.
+
+A build of 0.30 or earlier ignores `data-shell-pane` and lays the page out as a
+browser does.
+
+### The bus between panes
+
+The panes of a window talk to each other on the device, without the server:
+
+```js
+// From any pane, to "main", "sidebar", "inspector" or "*" (every other):
+shellBus.post("main", "files", {agent: "a1", files: [file]})
+
+// In the pane it is sent to:
+addEventListener("shell:message", e => {
+  const {from, name, detail} = e.detail // from: "main", "sidebar", "inspector", "sheet" or "shell"
+})
+```
+
+`detail` is anything JSON can carry, and files: a `File`, a `Blob` or a
+`FileList` anywhere in it arrives as a `File` again, with its name and type
+(read into memory and copied, so keep it to what a person drops, not gigabytes).
+A message goes to the panes of the window it was posted in, never further, and
+is gone if no pane is listening.
+
+So a page has two buses. The server's (LiveView, PubSub, or whatever your
+framework pushes over) is for anything that is true: what is selected, what
+changed, counts. This one is for what happens in a moment on one device: a file
+dropped on a row of the sidebar, handed to the main pane's form. Use either, or
+both: a pane can hear something on this bus and tell its server, which tells
+every pane that cares.
+
+**What the app says on it.** The app posts `"main"` from `"shell"` to the
+sidebar and the inspector, `{url}`, whenever the main pane's page changes, and
+to a pane that has just loaded. `shellBus.last` keeps the last message of each
+name, for a listener added after it arrived:
+
+```js
+const at = shellBus.last.main?.detail.url
+```
+
+`shellBus` is on `window` from the document's first script, in every screen
+the app shows. A browser has none: check for it.
+
 ### A press that is felt
 
 ```html

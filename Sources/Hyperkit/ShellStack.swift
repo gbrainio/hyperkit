@@ -23,6 +23,10 @@ public struct ShellLane: Identifiable {
     /// page. Made as soon as the root names it, kept alive and connected
     /// after, so it is current the moment it is pulled in.
     public var drawer: ShellScreen?
+    /// The column to the right of a wide window's main screen, when the
+    /// page in view declares one (`ShellPanes.inspector`): one screen per
+    /// lane, taken to each page's own as the main screen moves.
+    public var inspector: ShellScreen?
     /// Roots this lane showed before, most recent last: alive and
     /// connected, so going back to one is a swap, not a load. The server
     /// keeps each current; the shell only bounds how many there are
@@ -300,6 +304,12 @@ public final class ShellStackModel: ObservableObject {
         // From the screen to the left, a link opens on the main one.
         if let laneID = drawerLane(of: s) {
             navigateFromDrawer(url, as: present, laneID: laneID)
+            return
+        }
+        // From the column to the right, a link opens as it would from the
+        // main screen beside it: deeper is pushed there.
+        if lanes.contains(where: { $0.inspector === s }) {
+            self.present(url, as: present == .inline ? .push : present, under: under)
             return
         }
         // A sheet or a popover is a flow of its own: a page beneath
@@ -622,7 +632,15 @@ public final class ShellStackModel: ObservableObject {
     /// The drawer's page for a lane: its tab's href, when the tab names a
     /// root of its own.
     public func drawerURL(for lane: ShellLane) -> URL? {
-        guard !wideLayout,
+        // A wide window: the sidebar the root's page declares as a page of
+        // its own, beside it in a split. Before the root has said, the one
+        // the last did, so a launch opens split rather than growing one.
+        if wideLayout {
+            let raw = lane.root.state.map { $0.panes.sidebar } ?? Self.lastSidebarPane
+            guard let raw, let url = URL(string: raw), url.isSameOrigin(as: origin) else { return nil }
+            return url
+        }
+        guard
               let tab = lineageTabs.first(where: { $0.id == lane.boundTab }), tab.root != nil,
               let href = tab.href, let url = URL(string: href, relativeTo: origin)?.absoluteURL,
               url.isSameOrigin(as: origin)
@@ -636,7 +654,8 @@ public final class ShellStackModel: ObservableObject {
 
     /// Whether this screen, as a lane's root, has a screen to its left.
     public func hasDrawer(_ screen: ShellScreen) -> Bool {
-        guard let lane = lanes.first(where: { $0.root === screen }) else { return false }
+        // A wide window's is a split's sidebar, not a screen pulled in.
+        guard !wideLayout, let lane = lanes.first(where: { $0.root === screen }) else { return false }
         return drawerURL(for: lane) != nil
     }
 
@@ -670,6 +689,7 @@ public final class ShellStackModel: ObservableObject {
         }
         let drawer = makeScreen()
         drawer.isDrawer = true
+        if wideLayout { drawer.pane = "sidebar" }
         drawer.load(url)
         #if os(iOS)
         drawer.warmAttach()
@@ -706,6 +726,21 @@ public final class ShellStackModel: ObservableObject {
     /// either way. The drawer shows one page; it is never navigated.
     private func navigateFromDrawer(_ url: URL, as present: ShellPresentation, laneID: UUID) {
         guard let i = laneIndex(laneID) else { return }
+        // A wide window's sidebar stands beside the main screen: a row picked
+        // there takes the main screen to it in place (its page's own live
+        // navigation, one connection), back to the lane's root.
+        if wideLayout {
+            switch present {
+            case .push, .inline, .root:
+                lanes[i].path.removeAll()
+                let root = lanes[i].root
+                if let at = root.state.flatMap({ URL(string: $0.url) }), Self.sameAddress(at, url) { return }
+                root.go(url)
+            default:
+                self.present(url, as: present)
+            }
+            return
+        }
         switch present {
         case .push, .inline, .root:
             // The list stays until the page is ready to be seen: it slides
@@ -719,6 +754,143 @@ public final class ShellStackModel: ObservableObject {
             closeDrawer()
             self.present(url, as: present)
         }
+    }
+
+    // MARK: - A wide window's panes
+
+    /// The sidebar page the last root declared, so a launch opens split.
+    static var lastSidebarPane: String? {
+        get { UserDefaults.standard.string(forKey: "hyperkit.v2.sidebarPane") }
+        set { UserDefaults.standard.set(newValue, forKey: "hyperkit.v2.sidebarPane") }
+    }
+
+    /// Whether the sidebar column stands beside the main screen: what a
+    /// person folded stays folded.
+    @Published public var sidebarColumns: NavigationSplitViewVisibility = .all {
+        didSet { if sidebarColumns != oldValue { tellLeadingInsets() } }
+    }
+
+    /// How much of the toolbar's leading edge stands over a main page whose
+    /// sidebar is folded: the window's lights and the sidebar's button.
+    /// The page keeps what it draws there clear (`--shell-inset-leading`).
+    static var foldedLeading: CGFloat {
+        #if os(macOS)
+        let lights = NSApp.windows.compactMap { $0.standardWindowButton(.zoomButton)?.frame.maxX }.max() ?? 70
+        return lights + 64
+        #else
+        return 64
+        #endif
+    }
+
+    /// Each main page told how much of the bar's leading edge is the
+    /// window's: nothing beside an open sidebar, the lights and the
+    /// sidebar's button once it is folded.
+    func tellLeadingInsets() {
+        let folded = sidebarColumns == .detailOnly
+        for lane in lanes {
+            let inset: CGFloat = splits(lane) && folded ? Self.foldedLeading : 0
+            for screen in [lane.root] + lane.path + lane.kept { screen.setLeadingInset(inset) }
+        }
+    }
+    /// Whether the column to the right is open, where a page has one.
+    @Published public var inspectorShown: Bool = UserDefaults.standard.object(forKey: "hyperkit.v2.inspectorShown") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(inspectorShown, forKey: "hyperkit.v2.inspectorShown") }
+    }
+
+    /// Whether a lane is drawn as a split: a wide window whose root's page
+    /// declares its sidebar as a page of its own.
+    public func splits(_ lane: ShellLane) -> Bool {
+        wideLayout && drawerURL(for: lane) != nil
+    }
+
+    /// Whether the window in view is split: the page's own sidebar fold
+    /// is the split's, then, not the page's.
+    public var splitShown: Bool { splits(visible) }
+
+    /// The main screen of a lane: what is pushed on top, else its root.
+    func mainScreen(of lane: ShellLane) -> ShellScreen { lane.path.last ?? lane.root }
+
+    /// Whether a screen is the main screen of a lane whose column to the
+    /// right stands in the split.
+    public func hasInspectorPane(_ screen: ShellScreen) -> Bool {
+        lanes.contains { mainScreen(of: $0) === screen && $0.inspector != nil && inspectorURL(for: $0) != nil }
+    }
+
+    /// The page to the right of a lane's main screen, as it declares it.
+    public func inspectorURL(for lane: ShellLane) -> URL? {
+        guard wideLayout,
+              let raw = mainScreen(of: lane).state?.panes.inspector,
+              let url = URL(string: raw), url.isSameOrigin(as: origin)
+        else { return nil }
+        return url
+    }
+
+    /// The column to the right, made or taken to the page the main screen
+    /// declares: in place, as a live link would, once it has a page.
+    @discardableResult
+    func prepareInspector(_ laneID: UUID) -> ShellScreen? {
+        guard let i = laneIndex(laneID), let url = inspectorURL(for: lanes[i]) else { return nil }
+        if let inspector = lanes[i].inspector {
+            let at = inspector.state.flatMap { URL(string: $0.url) } ?? inspector.requestedURL
+            if at.map({ !Self.sameAddress($0, url) }) ?? true {
+                if inspector.state != nil { inspector.go(url) } else { inspector.load(url) }
+            }
+            return inspector
+        }
+        let inspector = makeScreen()
+        inspector.pane = "inspector"
+        inspector.load(url)
+        lanes[i].inspector = inspector
+        return inspector
+    }
+
+    /// Where each lane's main screen was last said to be, to its panes.
+    private var toldPanes: [UUID: String] = [:]
+
+    /// After a screen reports a page: a main screen that moved tells the
+    /// panes beside it where it is now ("main", `{url}`), and takes the
+    /// column to the right to its page; a pane that just loaded is told
+    /// where the main screen is.
+    func tellPanes(after s: ShellScreen) {
+        guard wideLayout else { return }
+        for lane in lanes {
+            let main = mainScreen(of: lane)
+            guard let url = main.state?.url else { continue }
+            if main === s {
+                prepareInspector(lane.id)
+                s.setLeadingInset(splits(lane) && sidebarColumns == .detailOnly ? Self.foldedLeading : 0)
+                if toldPanes[lane.id] == url { continue }
+                toldPanes[lane.id] = url
+                for pane in [lane.drawer, lane.inspector].compactMap({ $0 }) {
+                    pane.deliver(from: "shell", name: "main", detail: ["url": url])
+                }
+            } else if lane.drawer === s || lane.inspector === s {
+                s.deliver(from: "shell", name: "main", detail: ["url": url])
+            }
+        }
+    }
+
+    /// A message on the bus between panes: from a pane of a lane to
+    /// another of the same lane ("main", "sidebar", "inspector", or "*"
+    /// for every other), as `{from, name, detail}`. A sheet or popover
+    /// speaks for the lane in view. It never leaves the device.
+    func route(from s: ShellScreen, to: String, name: String, detail: Any?) {
+        let (role, targets) = busTargets(from: s, to: to)
+        for screen in targets { screen.deliver(from: role, name: name, detail: detail) }
+    }
+
+    /// Who a message on the bus is from, and the screens it goes to.
+    func busTargets(from s: ShellScreen, to: String) -> (String, [ShellScreen]) {
+        let lane = lanes.first(where: { $0.root === s || $0.drawer === s || $0.inspector === s || $0.path.contains(where: { $0 === s }) }) ?? visible
+        let role = s === lane.drawer ? "sidebar"
+            : s === lane.inspector ? "inspector"
+            : (s === sheet || s === popover) ? "sheet" : "main"
+        let panes: [(String, ShellScreen?)] = [("main", mainScreen(of: lane)), ("sidebar", lane.drawer), ("inspector", lane.inspector)]
+        let targets = panes.compactMap { pane, screen -> ShellScreen? in
+            guard let screen, screen !== s, to == "*" || to == pane else { return nil }
+            return screen
+        }
+        return (role, targets)
     }
 
     /// How many roots a lane keeps alive beside the one in view. Each is a
@@ -1643,6 +1815,8 @@ public final class ShellStackModel: ObservableObject {
                 if self.perform(self.decide(url), url: url) { return }
                 self.follow(url, as: present, under: under, from: s)
 
+            case .bus(let to, let name, let detail):
+                self.route(from: s, to: to, name: name, detail: detail)
             case .scroll(let down):
                 if s === (self.visible.path.last ?? self.visible.root) { self.pageScrolled(down: down) }
             case .state(let state):
@@ -1658,9 +1832,11 @@ public final class ShellStackModel: ObservableObject {
                 self.bindLane(rootedAt: s, state: state)
                 // The screen to the left is made as soon as the root names
                 // it, so the first pull shows a page, not a load.
-                if !self.wideLayout, let lane = self.lanes.first(where: { $0.root === s }) {
+                if let lane = self.lanes.first(where: { $0.root === s }) {
+                    if self.wideLayout, let sidebar = state.panes.sidebar { Self.lastSidebarPane = sidebar }
                     _ = self.prepareDrawer(lane.id)
                 }
+                self.tellPanes(after: s)
                 self.remember(state, of: s)
                 self.rememberThemeColors(state.themeColors)
                 // A lane root left the section its lanes belonged to (‹ out
@@ -1963,20 +2139,46 @@ struct LaneView: View {
         open ? drawerWidth + min(max(closing, -drawerWidth), 0) : min(max(drag, 0), drawerWidth)
     }
 
+    private var stack: some View {
+        NavigationStack(path: $lane.path) {
+            // Lazy lanes inherit the current theme while loading —
+            // never a foreign black flash.
+            ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChrome || model.pageUnderBar, underBar: model.pageUnderBar)
+                // A root swapped for a kept one is another web view.
+                .id(ObjectIdentifier(lane.root))
+                .modifier(ScreenChrome(screen: lane.root, model: model, pushed: false, active: lane.id == model.visibleLaneID))
+                .navigationDestination(for: ShellScreen.self) { screen in
+                    ShellScreenView(screen: screen, fallbackColor: model.themeColor, toTop: model.pageUnderBar, underBar: model.pageUnderBar)
+                        .modifier(ScreenChrome(screen: screen, model: model, pushed: true, active: lane.id == model.visibleLaneID))
+                }
+        }
+    }
+
     var body: some View {
-        ZStack(alignment: .leading) {
-            NavigationStack(path: $lane.path) {
-                // Lazy lanes inherit the current theme while loading —
-                // never a foreign black flash.
-                ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChrome || model.pageUnderBar, underBar: model.pageUnderBar)
-                    // A root swapped for a kept one is another web view.
-                    .id(ObjectIdentifier(lane.root))
-                    .modifier(ScreenChrome(screen: lane.root, model: model, pushed: false, active: lane.id == model.visibleLaneID))
-                    .navigationDestination(for: ShellScreen.self) { screen in
-                        ShellScreenView(screen: screen, fallbackColor: model.themeColor, toTop: model.pageUnderBar, underBar: model.pageUnderBar)
-                            .modifier(ScreenChrome(screen: screen, model: model, pushed: true, active: lane.id == model.visibleLaneID))
-                    }
+        // A wide window whose page declares its sidebar as a page of its
+        // own: the platform's split, the sidebar a person can resize and
+        // fold, and the column to the right where the page has one.
+        if model.splits(lane), let sidebar = lane.drawer {
+            NavigationSplitView(columnVisibility: $model.sidebarColumns) {
+                ShellScreenView(screen: sidebar, fallbackColor: model.themeColor, toTop: true, underBar: true, clear: true)
+                    .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 440)
+                    .id(ObjectIdentifier(sidebar))
+            } detail: {
+                stack.modifier(InspectorPane(lane: lane, model: model))
             }
+        } else {
+            drawn
+                // A launch that remembers a split makes its sidebar at once,
+                // rather than after the root's page has said.
+                .task(id: model.wideLayout) {
+                    if model.wideLayout, lane.drawer == nil { model.prepareDrawer(lane.id) }
+                }
+        }
+    }
+
+    private var drawn: some View {
+        ZStack(alignment: .leading) {
+            stack
             .offset(x: shift)
             .overlay {
                 if shift > 0 {
@@ -2035,6 +2237,46 @@ struct LaneView: View {
                 let far = closing != 0 && (t.width < -drawerWidth / 3 || value.predictedEndTranslation.width < -drawerWidth / 2)
                 closing = 0
                 if far { model.closeDrawer() }
+            }
+    }
+}
+
+/// The column to the right of a split's main screen, where the page in
+/// view declares one (`ShellPanes.inspector`): the platform's inspector, a
+/// person resizes and closes it, and the toolbar's button brings it back.
+struct InspectorPane: ViewModifier {
+    let lane: ShellLane
+    @ObservedObject var model: ShellStackModel
+
+    private var has: Bool { model.inspectorURL(for: lane) != nil && lane.inspector != nil }
+
+    func body(content: Content) -> some View {
+        content
+            .inspector(isPresented: Binding(
+                get: { has && model.inspectorShown },
+                set: { if has { model.inspectorShown = $0 } }
+            )) {
+                Group {
+                    if let inspector = lane.inspector {
+                        ShellScreenView(screen: inspector, fallbackColor: model.themeColor, toTop: true, underBar: true)
+                            .id(ObjectIdentifier(inspector))
+                    } else {
+                        Color.clear
+                    }
+                }
+                .inspectorColumnWidth(min: 260, ideal: 320, max: 520)
+            }
+            .toolbar {
+                // A page that declares its own fold has it drawn by its
+                // chrome, which toggles this one (`ScreenChrome`).
+                if has, model.mainScreen(of: lane).state?.header?.inspector == nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { model.inspectorShown.toggle() } label: {
+                            Label(model.inspectorShown ? "Hide details" : "Show details", systemImage: "sidebar.right")
+                        }
+                        .help(model.inspectorShown ? "Hide details" : "Show details")
+                    }
+                }
             }
     }
 }
@@ -2529,7 +2771,8 @@ struct ScreenChrome: ViewModifier {
                 // HIG puts it: a tap clicks the page's own fold, which the
                 // page hides under this one. Declared
                 // before the title, which stands after it on a wide window.
-                if model.wideLayout, let fold = header?.sidebar {
+                // A split has the platform's own, so the page's goes.
+                if model.wideLayout, !model.splitShown, let fold = header?.sidebar {
                     ToolbarItem(placement: .navigation) {
                         Button {
                             screen.activate(item: fold.id)
@@ -2675,10 +2918,13 @@ struct ScreenChrome: ViewModifier {
                 // The trailing column's show/hide (an inspector, a detail
                 // column), at the far trailing edge of a wide window: a tap
                 // clicks the page's own fold, as the sidebar's does.
+                // Where the column is a pane of the split, the button opens
+                // and closes the split's (`InspectorPane`), not the page's.
                 if model.wideLayout, !presented, let fold = header?.inspector {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
-                            screen.activate(item: fold.id)
+                            if model.hasInspectorPane(screen) { model.inspectorShown.toggle() }
+                            else { screen.activate(item: fold.id) }
                         } label: {
                             Label(fold.label, systemImage: ShellIconMap.symbol(for: "inspector"))
                         }
@@ -2971,12 +3217,16 @@ public struct ShellScreenView: View {
     /// The page runs under a toolbar that is still drawn (a Mac's,
     /// `ShellConfiguration.pageUnderBar`): it is told the bar's height.
     var underBar: Bool = false
+    /// Nothing painted behind the page: a split's sidebar, whose page is
+    /// clear so the platform's sidebar material shows through it.
+    var clear: Bool = false
 
-    public init(screen: ShellScreen, fallbackColor: Color? = nil, toTop: Bool = false, underBar: Bool = false) {
+    public init(screen: ShellScreen, fallbackColor: Color? = nil, toTop: Bool = false, underBar: Bool = false, clear: Bool = false) {
         self.screen = screen
         self.fallbackColor = fallbackColor
         self.toTop = toTop
         self.underBar = underBar
+        self.clear = clear
     }
 
     /// DEBUG origin hint for the offline card — the app injects it so the
@@ -3016,9 +3266,9 @@ public struct ShellScreenView: View {
                 screen.setTopInset(inset)
             }
         .background(
-            (screen.state?.themeColor.flatMap(Color.cssHex)
+            (clear ? Color.clear : (screen.state?.themeColor.flatMap(Color.cssHex)
                 ?? fallbackColor
-                ?? Color.platformBackground)
+                ?? Color.platformBackground))
                 .ignoresSafeArea()
         )
     }
