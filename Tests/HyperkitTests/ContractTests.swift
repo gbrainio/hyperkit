@@ -2857,6 +2857,30 @@ final class ExtensionTests: XCTestCase {
         XCTAssertEqual(same, 2)
     }
 
+    /// A server known by its own certificate refused every file Quick Look
+    /// asked for (0.34.0): the download had none of the screen's trust.
+    @MainActor func testAFileToLookAtIsFetchedWithTheScreensAnswerToItsServer() async throws {
+        final class Sender: NSObject, URLAuthenticationChallengeSender {
+            func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+            func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+            func cancel(_ challenge: URLAuthenticationChallenge) {}
+        }
+        let challenge = URLAuthenticationChallenge(
+            protectionSpace: URLProtectionSpace(host: "x.test", port: 443, protocol: "https", realm: nil,
+                                                authenticationMethod: NSURLAuthenticationMethodServerTrust),
+            proposedCredential: nil, previousFailureCount: 0, failureResponse: nil, error: nil, sender: Sender())
+        var asked = 0
+        let trust = ShellPreview.Trust { _ in asked += 1; return (.cancelAuthenticationChallenge, nil) }
+        let (disposition, _) = await trust.urlSession(URLSession.shared, didReceive: challenge)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(disposition, .cancelAuthenticationChallenge)
+        // The screen hands its own answer over.
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Hyperkit/ShellScreen.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("await self?.answer(challenge)"))
+    }
+
     func testAFetchedFileCarriesThePagesCookiesForItsHostAndPath() {
         func cookie(_ name: String, domain: String, path: String = "/", secure: Bool = false) -> HTTPCookie {
             var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: "v", .domain: domain, .path: path]

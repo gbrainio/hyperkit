@@ -879,7 +879,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         if dict["kind"] as? String == "preview" {
             let (files, at) = Self.previewFiles(dict, origin: origin)
             if !files.isEmpty {
-                ShellPreview.show(files, at: at, frames: Self.previewFrames(dict), from: webView)
+                ShellPreview.show(files, at: at, frames: Self.previewFrames(dict), from: webView) { [weak self] challenge in
+                    await self?.answer(challenge) ?? (.performDefaultHandling, nil)
+                }
             }
             return
         }

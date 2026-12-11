@@ -36,17 +36,24 @@ final class ShellPreview: NSObject {
 
     private init(folder: URL) { self.folder = folder }
 
+    /// What the screen says to a challenge from its own origin
+    /// (`ShellScreen.answer`): the same certificate the page is trusted with.
+    typealias Answer = @MainActor (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?)
+
     /// Fetch `urls` (already known to be the app's own) and show them, opened
     /// at `index`. A file that does not come is left out; if the one pressed
-    /// does not come, nothing is shown.
-    static func show(_ urls: [URL], at index: Int, frames: [URL: CGRect] = [:], from webView: WKWebView) {
+    /// does not come, nothing is shown. `answer` meets the server's
+    /// challenges as the page's web view does: a server known by its pinned
+    /// certificate (`ShellConfiguration.trustServer`) is trusted here too.
+    static func show(_ urls: [URL], at index: Int, frames: [URL: CGRect] = [:], from webView: WKWebView,
+                     answer: Answer? = nil) {
         guard urls.indices.contains(index) else { return }
         let (wanted, pressed) = nearest(urls, to: index)
         Task { @MainActor in
             let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
             let folder = FileManager.default.temporaryDirectory
                 .appendingPathComponent("preview-" + UUID().uuidString, isDirectory: true)
-            let fetched = await fetch(wanted, cookies: cookies, into: folder)
+            let fetched = await fetch(wanted, cookies: cookies, into: folder, answer: answer)
             guard let first = fetched[pressed] else {
                 try? FileManager.default.removeItem(at: folder)
                 return
@@ -85,8 +92,22 @@ final class ShellPreview: NSObject {
         }
     }
 
-    private static func fetch(_ urls: [URL], cookies: [HTTPCookie], into folder: URL) async -> [Int: URL] {
-        let session = URLSession(configuration: .ephemeral)
+    /// A download's challenges, answered by the screen.
+    final class Trust: NSObject, URLSessionDelegate, @unchecked Sendable {
+        let answer: Answer
+        init(_ answer: @escaping Answer) { self.answer = answer }
+
+        func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
+            async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            await answer(challenge)
+        }
+    }
+
+    static func fetch(_ urls: [URL], cookies: [HTTPCookie], into folder: URL,
+                      answer: Answer? = nil) async -> [Int: URL] {
+        // Without the screen's answer a server with its own certificate
+        // refuses every download, and nothing is shown.
+        let session = URLSession(configuration: .ephemeral, delegate: answer.map(Trust.init), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         return await withTaskGroup(of: (Int, URL?).self) { group in
             for (index, url) in urls.enumerated() {
