@@ -788,18 +788,6 @@ When a non-patch `phx:navigate` arrives, the script removes
 served. The new page says its presentation with `data-shell-present` in its
 body.
 
-### A page that fits its window
-
-On iPhone and iPad, a page whose document is no longer than its window (an
-app shell: `html { overflow: hidden }`, parts that scroll themselves) is
-held still. WebKit otherwise moves such a document: it scrolls it to "reveal"
-a focused field above the keyboard in a view that already ends at the
-keyboard, which leaves a blank band under the page, and it rubber-bands the
-whole page under a drag. The app holds the document's own scroll view at
-rest in the moment it is moved, so nothing is drawn out of place. The page
-needs no script to put it back. A page longer than its window, or one zoomed
-in, scrolls as it always did. Scrolling areas inside the page are untouched.
-
 ### Screens that are not showing
 
 A screen that is covered, or in a tab that is not selected, is told to let go
