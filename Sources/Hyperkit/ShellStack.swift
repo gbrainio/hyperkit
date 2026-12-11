@@ -2928,7 +2928,13 @@ struct MarkView: View {
         #if os(iOS)
         return UIImage(data: data).map(Image.init(uiImage:))
         #else
-        return NSImage(data: data).map(Image.init(nsImage:))
+        // Sized here as well as framed: where a narrow window's toolbar puts
+        // the title in its » menu, AppKit draws the image at its own size and
+        // the frame means nothing; the mark filled the menu.
+        guard let image = NSImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = 22 / max(image.size.width, image.size.height)
+        image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        return Image(nsImage: image)
         #endif
     }
 
