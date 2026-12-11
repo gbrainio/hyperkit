@@ -16,7 +16,7 @@ defmodule Hyperkit.Images do
 
   ## The page
 
-      <img src={"/files/#{id}?s=960"}
+      <img src={"/files/#{id}?w=960"}
            srcset={Hyperkit.Images.srcset("/files/#{id}")}
            sizes="(max-width: 767px) 100vw, 28rem"
            loading="lazy" decoding="async" alt="...">
@@ -32,7 +32,7 @@ defmodule Hyperkit.Images do
 
       def show(conn, %{"id" => id} = params) do
         original = MyApp.Files.path!(id)
-        path = Hyperkit.Images.sized(original, Hyperkit.Images.side(params["s"]))
+        path = Hyperkit.Images.sized(original, Hyperkit.Images.side(params["w"]))
 
         conn
         |> put_resp_content_type(MIME.from_path(path))
@@ -103,7 +103,7 @@ defmodule Hyperkit.Images do
   end
 
   @doc """
-  The side a request asks for (`?s=480`), when it is on the list of sizes the
+  The side a request asks for (`?w=480`), when it is on the list of sizes the
   server makes; else `nil`, which `sized/3` serves as the original.
 
       iex> Hyperkit.Images.side("480")
@@ -131,13 +131,13 @@ defmodule Hyperkit.Images do
   def side(_value, _sides), do: nil
 
   @doc """
-  A `srcset` asking for the picture at `url` at each side, by the `s` query
+  A `srcset` asking for the picture at `url` at each side, by the `w` query
   parameter.
 
       iex> Hyperkit.Images.srcset("/files/7")
-      "/files/7?s=480 480w, /files/7?s=960 960w"
+      "/files/7?w=480 480w, /files/7?w=960 960w"
       iex> Hyperkit.Images.srcset("/files/7?v=2", [160, 480])
-      "/files/7?v=2&s=160 160w, /files/7?v=2&s=480 480w"
+      "/files/7?v=2&w=160 160w, /files/7?v=2&w=480 480w"
 
   Give the `<img>` a `sizes` too (see the module's docs), and a `src` for
   browsers that do not read `srcset`.
@@ -145,7 +145,7 @@ defmodule Hyperkit.Images do
   @spec srcset(String.t(), [pos_integer()]) :: String.t()
   def srcset(url, sides \\ @srcset) do
     joiner = if String.contains?(url, "?"), do: "&", else: "?"
-    Enum.map_join(sides, ", ", fn side -> "#{url}#{joiner}s=#{side} #{side}w" end)
+    Enum.map_join(sides, ", ", fn side -> "#{url}#{joiner}w=#{side} #{side}w" end)
   end
 
   @doc "The driver `sized/3` uses with these options: named, configured, or the first available."

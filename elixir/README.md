@@ -203,7 +203,7 @@ The page names the sizes it could use; the browser asks for the one that fits:
 
 ```heex
 <img
-  src={"/files/#{@id}?s=960"}
+  src={"/files/#{@id}?w=960"}
   srcset={Hyperkit.Images.srcset("/files/#{@id}")}
   sizes="(max-width: 767px) 100vw, 28rem"
   loading="lazy"
@@ -212,7 +212,7 @@ The page names the sizes it could use; the browser asks for the one that fits:
 />
 ```
 
-`srcset/2` writes `"/files/7?s=480 480w, /files/7?s=960 960w"` (other sides:
+`srcset/2` writes `"/files/7?w=480 480w, /files/7?w=960 960w"` (other sides:
 `srcset(url, [160, 480])`). `sizes` says how wide the picture is drawn: the
 whole width on a phone and 28rem on a wide window, above; a square in a grid is
 `sizes="8rem"`. Without `sizes` the browser takes the screen's width. It
@@ -224,7 +224,7 @@ The server makes the copy once and keeps it:
 ```elixir
 def show(conn, %{"id" => id} = params) do
   original = MyApp.Files.path!(id)
-  path = Hyperkit.Images.sized(original, Hyperkit.Images.side(params["s"]))
+  path = Hyperkit.Images.sized(original, Hyperkit.Images.side(params["w"]))
 
   conn
   |> put_resp_content_type(MIME.from_path(path))
@@ -233,14 +233,14 @@ def show(conn, %{"id" => id} = params) do
 end
 ```
 
-- `sized(path, side, opts)` gives the path of a copy at most `side` pixels on its
-  longer side, `photo.480.png` beside `photo.png`. It is made the first time and
+- `sized(path, side, opts)` gives the path of a copy at most `side` pixels wide
+  (its height in proportion, as a `srcset` width promises), `photo.w480.png` beside `photo.png`. It is made the first time and
   found after that, written under a temporary name and moved into place. PNG
   stays PNG (a screenshot keeps its edges), JPEG stays JPEG. The original comes
   back, and nothing is written, for anything but PNG and JPEG, a picture no
   larger than the side, a `nil` side, or no way to resize. The original's folder
   must be writable.
-- `side(value, sides \\ [160, 480, 960])` takes `?s=` only when it is on the
+- `side(value, sides \\ [160, 480, 960])` takes `?w=` only when it is on the
   list, else `nil`, so a stranger cannot fill the disk by asking for every size.
 
 What resizes is a driver: ImageMagick when it is on the `PATH` (version 7's
