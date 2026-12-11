@@ -102,6 +102,7 @@ public final class ShellDictation: ShellExtension {
     public init(page webView: WKWebView) {
         self.webView = webView
         self.screenPage = webView
+        Self.watchSleep()
         ShellMicrophones.register(webView)
         ShellMicrophones.onChange = { ShellDictation.active?.inputsChanged() }
         #if os(iOS)
@@ -120,6 +121,40 @@ public final class ShellDictation: ShellExtension {
     deinit {
         #if os(iOS)
         for watcher in watchers { NotificationCenter.default.removeObserver(watcher) }
+        #endif
+    }
+
+    /// The device put to sleep: a phone locked, a Mac's screen asleep or
+    /// locked, or the Mac asleep. Nobody is there to dictate, so the
+    /// session stops, keeping what was said until then: what the room says
+    /// after is not the person's message. (Going to another app is not
+    /// this: listening goes on.)
+    private static var sleepWatchers: [NSObjectProtocol]?
+    private static func watchSleep() {
+        guard sleepWatchers == nil else { return }
+        let asleep: @Sendable (Notification) -> Void = { _ in
+            MainActor.assumeIsolated {
+                guard let session = ShellDictation.active, session.state != .idle else { return }
+                log.notice("device asleep: stopping")
+                Task { await session.stop(reason: "asleep") }
+            }
+        }
+        #if os(iOS)
+        // Sent as a phone with a passcode locks; with none, iOS says
+        // nothing, and listening goes on.
+        sleepWatchers = [NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main, using: asleep)]
+        #elseif os(macOS)
+        let workspace = NSWorkspace.shared.notificationCenter
+        sleepWatchers = [
+            workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: asleep),
+            workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: asleep),
+            workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: asleep),
+            DistributedNotificationCenter.default().addObserver(
+                forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main, using: asleep),
+        ]
+        #else
+        sleepWatchers = []
         #endif
     }
 
@@ -383,6 +418,11 @@ public final class ShellDictation: ShellExtension {
         let was = state
         state = next
         cue(from: was, to: next)
+        #if os(iOS)
+        // A phone stays awake while it listens, as a call does: it never
+        // locks itself on someone speaking. Locked by a press, it stops.
+        UIApplication.shared.isIdleTimerDisabled = next != .idle
+        #endif
         var body: [String: Any] = ["type": "state", "state": next.rawValue]
         if let engineName { body["engine"] = engineName }
         if let localeID { body["locale"] = localeID }

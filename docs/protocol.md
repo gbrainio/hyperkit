@@ -961,11 +961,20 @@ naming its `type`:
 | `shown` | `state` | this page's screen came back into view: `listening` means a session is running, and the page may `claim()` it |
 | `inputs` | `inputs` (each `id`, `name`, `kind`, `default`), `selected` (the pinned `id`, or `null`), `using` (the `id` a session hears or would hear through), `missing` (the pinned microphone's name, when it is not connected), `connecting` (the `id` being opened, from the pick until it hears: an iPhone over Continuity can take seconds), `meters` (whether every input can be measured at once) | answering `inputs()`, and to every page when a microphone comes or goes, the system's input changes, or the pin moves |
 | `meters` | `levels`: `id` to 0...1 | about fifteen times a second while `meter()` lasts |
-| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error` (also when the system takes the microphone and it does not open again within about twelve seconds, as in a call; a passing interruption, such as a web view's audio coming or going, only reopens it), `taken` (another screen started one), or `silence` (no words heard for the `silence` given to `start`, 3 minutes by default) |
+| `end` | `text`, `reason` | the session is over. `reason` is `stopped`, `cancelled`, `error` (also when the system takes the microphone and it does not open again within about twelve seconds, as in a call; a passing interruption, such as a web view's audio coming or going, only reopens it), `taken` (another screen started one), `silence` (no words heard for the `silence` given to `start`, 3 minutes by default), or `asleep` (the device was put to sleep, below; 0.32) |
 
-A session goes on while the app is in the background or the screen is
-locked (an iOS app needs the `audio` background mode for the microphone to
-stay open); the page is handed what it missed when the app comes back: the
+A session goes on while the app is in the background, as when the person
+switches to another app (an iOS app needs the `audio` background mode for the
+microphone to stay open), but not while the device sleeps: nobody is there to
+dictate, and what a room says after is not their message. A phone does not
+lock itself while it listens (as a call keeps it awake), and a phone locked by
+a press ends the session with reason `asleep`, keeping what was said until
+then; so does a Mac whose screen sleeps or locks, or that goes to sleep. With
+no passcode an iPhone does not say it has locked, and listening goes on there.
+A page that wants a phone to sleep sooner gives `start` a shorter `silence`:
+the session ends, and the phone locks on its own schedule. A build of 0.31 or
+earlier listened on through a locked screen and let a phone lock itself. The
+page is handed what it missed when the app comes back: the
 newest transcript, and every state, error and end, without the levels. The
 same page loaded again (WebKit may let a page's process go while the app is
 away) keeps the session: `status()` answers `state: "listening"`, and the
