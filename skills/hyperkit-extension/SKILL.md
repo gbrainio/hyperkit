@@ -76,6 +76,19 @@ writing a new one.
 - **Stop is a promise.** A stop whose end never comes back (the session went
   to another page) must still let go after a moment, or the control is dead.
 
+## Traps purchases found
+
+- **`id` on the wire is the request's.** An answer carries the request's
+  `id` back, so what the answer is about (a product, a purchase) goes under a
+  name of its own (`purchase: {id, ...}`), never beside it.
+- **Hand over, then let go.** What the system wants acknowledged (a
+  transaction finished) is acknowledged only after the page took it. A page
+  that went while the system's sheet was up took nothing; the system offers
+  it again.
+- **A seam where the system cannot be played.** The App Store is not in a
+  test: the extension talks to a protocol (`ShellStorefront`), and the
+  contract tests answer for it.
+
 ## Check before calling it done
 
 - `swift test`, with the contract test for what changed.

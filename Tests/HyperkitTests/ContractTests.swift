@@ -2772,6 +2772,49 @@ final class SheetFitTests: XCTestCase {
     }
 }
 
+/// The App Store, played: what a page is answered without one.
+final class FakeStorefront: ShellStorefront, @unchecked Sendable {
+    var catalog: [ShellProduct] = []
+    var buying: ShellBuying = .cancelled
+    var entitled: [ShellPurchase] = []
+    var fails = false
+    var asked: [String] = []
+    var finished: [String] = []
+    private var saying: AsyncStream<ShellPurchase>.Continuation?
+    struct Unreachable: Error {}
+
+    /// A purchase whose finishing is seen.
+    func purchase(_ id: String, receipt: String, expires: Date? = nil) -> ShellPurchase {
+        ShellPurchase(id: id, receipt: receipt, expires: expires) { [weak self] in
+            await MainActor.run { self?.finished.append(id) }
+        }
+    }
+
+    /// The store says something on its own (a renewal).
+    func say(_ purchase: ShellPurchase) { saying?.yield(purchase) }
+
+    @MainActor func products(_ ids: [String]) async throws -> [ShellProduct] {
+        if fails { throw Unreachable() }
+        return ids.compactMap { id in catalog.first { $0.id == id } }
+    }
+    @MainActor func buy(_ id: String, account: UUID?) async -> ShellBuying {
+        asked.append("buy \(id) \(account?.uuidString ?? "-")")
+        return buying
+    }
+    @MainActor func current(_ ids: [String]?) async -> [ShellPurchase] {
+        asked.append("current")
+        return entitled.filter { ids?.contains($0.id) ?? true }
+    }
+    @MainActor func sync() async throws {
+        asked.append("sync")
+        if fails { throw Unreachable() }
+    }
+    func manage(from page: WKWebView?) async { asked.append("manage") }
+    func updates() -> AsyncStream<ShellPurchase> {
+        AsyncStream { self.saying = $0 }
+    }
+}
+
 /// An extension as the screens see one: its script on the page, its
 /// messages routed to it by `kind`, and told when its screen is back.
 @MainActor
@@ -2826,6 +2869,194 @@ final class ExtensionTests: XCTestCase {
         // The test bundle explains no microphone: no dictation.
         XCTAssertTrue(ShellExtensions.builtIn.contains { $0.kind == "dictation" })
         XCTAssertFalse(ShellExtensions.available(in: Bundle(for: Self.self)).contains { $0.kind == "dictation" })
+    }
+
+    // MARK: Purchases
+
+    private func purchasesScreen(_ store: FakeStorefront) async throws -> ShellScreen {
+        ShellPurchases.store = store
+        ShellPurchases.untold = [:]
+        ShellPurchases.listen()
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [ShellPurchases.self])
+        screen.webView.loadHTMLString(
+            "<!doctype html><html><head></head><body><script>window.seen = []; addEventListener('shell:purchases', function(e) { if (e.detail.type === 'purchase') seen.push(e.detail.purchase) })</script></body></html>",
+            baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        return screen
+    }
+
+    private func ask(_ screen: ShellScreen, _ script: String) async throws -> String? {
+        try await screen.webView.callAsyncJavaScript("return JSON.stringify(await (\(script)))", contentWorld: .page) as? String
+    }
+
+    func testAPageFindsPurchasesOnlyWhereTheAppOffersThem() async throws {
+        let page = "<!doctype html><html><head></head><body><p>hi</p></body></html>"
+        let off = ShellScreen(origin: URL(string: "https://x.test")!, extensions: [])
+        off.webView.loadHTMLString(page, baseURL: URL(string: "https://x.test/a")!)
+        for _ in 0..<200 where off.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let none = try await off.webView.evaluateJavaScript(
+            "[typeof window.shellPurchases, document.documentElement.classList.contains('shell-purchases')].join()") as? String
+        XCTAssertEqual(none, "undefined,false", "a page in an app that cannot sell sees nothing, as in a browser")
+
+        let on = try await purchasesScreen(FakeStorefront())
+        let found = try await on.webView.evaluateJavaScript(
+            "[window.shellPurchases.available, document.documentElement.classList.contains('shell-purchases')].join()") as? String
+        XCTAssertEqual(found, "true,true")
+        XCTAssertTrue(ShellExtensions.builtIn.contains { $0.kind == "purchases" })
+    }
+
+    func testAPageAsksWhatTheStoreKnowsOfItsProducts() async throws {
+        let store = FakeStorefront()
+        store.catalog = [
+            ShellProduct(id: "pro.monthly", name: "Pro", description: "Everything", price: "$4.99",
+                         period: ShellPeriod(unit: "month", count: 1),
+                         intro: .init(kind: "free_trial", period: ShellPeriod(unit: "week", count: 2), price: "Free")),
+            ShellProduct(id: "tip", name: "Tip", description: "Thanks", price: "€1,00"),
+        ]
+        let screen = try await purchasesScreen(store)
+        let listed = try await ask(screen, "window.shellPurchases.products(['tip', 'nothing', 'pro.monthly'])")
+        let products = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((listed ?? "").utf8)) as? [[String: Any]])
+        XCTAssertEqual(products.map { $0["id"] as? String }, ["tip", "pro.monthly"], "an id the store does not know is absent")
+        XCTAssertEqual(products[0]["price"] as? String, "€1,00")
+        XCTAssertTrue(products[0]["period"] is NSNull, "bought once: no period")
+        XCTAssertTrue(products[0]["intro"] is NSNull)
+        XCTAssertEqual(products[1]["name"] as? String, "Pro")
+        XCTAssertEqual(products[1]["description"] as? String, "Everything")
+        XCTAssertEqual(products[1]["period"] as? [String: AnyHashable], ["unit": "month", "count": 1])
+        let intro = try XCTUnwrap(products[1]["intro"] as? [String: Any])
+        XCTAssertEqual(intro["kind"] as? String, "free_trial")
+        XCTAssertEqual(intro["price"] as? String, "Free")
+        XCTAssertEqual(intro["period"] as? [String: AnyHashable], ["unit": "week", "count": 2])
+
+        // A store that does not answer is no products, not a promise left waiting.
+        store.fails = true
+        let unreachable = try await ask(screen, "window.shellPurchases.products(['tip'])")
+        XCTAssertEqual(unreachable, "[]")
+    }
+
+    func testAPurchaseIsHandedToThePageAsAppleSignedItAndThenFinished() async throws {
+        let store = FakeStorefront()
+        let screen = try await purchasesScreen(store)
+        let expires = Date(timeIntervalSince1970: 1_800_000_000)
+        store.buying = .bought(store.purchase("pro.monthly", receipt: "eyJ.signed.jws", expires: expires))
+        let account = "0F0E0D0C-0B0A-4908-8706-050403020100"
+        let bought = try await ask(screen, "window.shellPurchases.buy('pro.monthly', {account: '\(account)'})")
+        let answer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((bought ?? "").utf8)) as? [String: Any])
+        XCTAssertEqual(answer["status"] as? String, "bought")
+        XCTAssertEqual(answer["id"] as? String, "pro.monthly")
+        XCTAssertEqual(answer["receipt"] as? String, "eyJ.signed.jws")
+        XCTAssertEqual((answer["expires"] as? NSNumber)?.int64Value, 1_800_000_000_000, "milliseconds, as a page's Date counts")
+        XCTAssertEqual(store.asked, ["buy pro.monthly \(account)"], "the account goes to the store as a UUID")
+        for _ in 0..<40 where store.finished.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(store.finished, ["pro.monthly"], "finished once the page has it")
+
+        store.buying = .cancelled
+        let cancelled = try await ask(screen, "window.shellPurchases.buy('pro.monthly')")
+        XCTAssertEqual(cancelled, #"{"status":"cancelled"}"#)
+        store.buying = .pending
+        let pending = try await ask(screen, "window.shellPurchases.buy('pro.monthly')")
+        XCTAssertEqual(pending, #"{"status":"pending"}"#)
+        store.buying = .failed("No network.")
+        let failed = try await ask(screen, "window.shellPurchases.buy('pro.monthly').then(r => [r.status, r.reason])")
+        XCTAssertEqual(failed, #"["failed","No network."]"#)
+
+        // An account that is not a UUID never reaches the store.
+        store.asked = []
+        let wrong = try await ask(screen, "window.shellPurchases.buy('pro.monthly', {account: 'user-7'}).then(r => r.status)")
+        XCTAssertEqual(wrong, #""failed""#)
+        XCTAssertEqual(store.asked, [])
+        XCTAssertEqual(store.finished, ["pro.monthly"], "nothing else was finished")
+    }
+
+    func testAPurchaseThePageNeverHeardOfIsNotFinished() async throws {
+        let store = FakeStorefront()
+        ShellPurchases.store = store
+        store.buying = .bought(store.purchase("tip", receipt: "jws"))
+        var gone: ShellPurchases? = ShellPurchases(page: WKWebView())
+        // The page went while the sheet was up: nobody to hand it to.
+        await gone?.answer(["kind": "purchases", "op": "buy", "id": 1, "product": "tip"])
+        gone = nil
+        XCTAssertEqual(store.finished, [], "the App Store offers it again")
+    }
+
+    func testAPageAsksWhatTheCustomerHasAndRestoresIt() async throws {
+        let store = FakeStorefront()
+        store.entitled = [store.purchase("pro.monthly", receipt: "jws-1", expires: Date(timeIntervalSince1970: 2)),
+                          store.purchase("lifetime", receipt: "jws-2")]
+        let screen = try await purchasesScreen(store)
+        let mine = try await ask(screen, "window.shellPurchases.current(['lifetime', 'other']).then(r => r.map(p => [p.id, p.receipt, p.expires]))")
+        XCTAssertEqual(mine, #"[["lifetime","jws-2",null]]"#, "among the ids asked for")
+        let all = try await ask(screen, "window.shellPurchases.current().then(r => r.map(p => p.id + ':' + p.expires))")
+        XCTAssertEqual(all, #"["pro.monthly:2000","lifetime:null"]"#, "with no ids, all of it")
+        XCTAssertFalse(store.asked.contains("sync"))
+
+        let restored = try await ask(screen, "window.shellPurchases.restore().then(r => r.map(p => p.id))")
+        XCTAssertEqual(restored, #"["pro.monthly","lifetime"]"#)
+        XCTAssertEqual(store.asked.suffix(2), ["sync", "current"], "the App Store is asked afresh first")
+        // Signing in cancelled: what the device knows is still the answer.
+        store.fails = true
+        let offline = try await ask(screen, "window.shellPurchases.restore(['lifetime']).then(r => r.map(p => p.id))")
+        XCTAssertEqual(offline, #"["lifetime"]"#)
+        XCTAssertEqual(store.finished, [], "what is only read is not finished")
+
+        let managed = try await ask(screen, "window.shellPurchases.manage()")
+        XCTAssertEqual(managed, "true")
+        XCTAssertEqual(store.asked.last, "manage")
+    }
+
+    func testWhatTheStoreSaysOnItsOwnReachesAPageThatAskedAboutPurchases() async throws {
+        let store = FakeStorefront()
+        let screen = try await purchasesScreen(store)
+        // Nobody has asked yet: kept, and not finished.
+        store.say(store.purchase("pro.monthly", receipt: "renewed-1", expires: Date(timeIntervalSince1970: 5)))
+        for _ in 0..<40 where ShellPurchases.untold.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(ShellPurchases.untold.keys.sorted(), ["pro.monthly"])
+        XCTAssertEqual(store.finished, [])
+        let before = try await screen.webView.evaluateJavaScript("seen.length") as? Int
+        XCTAssertEqual(before, 0, "a page that never asked about purchases is told nothing")
+
+        // The page asks: it hears what waited, and what comes after.
+        _ = try await ask(screen, "window.shellPurchases.current()")
+        for _ in 0..<40 where store.finished.count < 1 { try await Task.sleep(for: .milliseconds(25)) }
+        store.say(store.purchase("pro.monthly", receipt: "renewed-2", expires: Date(timeIntervalSince1970: 9)))
+        for _ in 0..<40 where store.finished.count < 2 { try await Task.sleep(for: .milliseconds(25)) }
+        let seen = try await screen.webView.evaluateJavaScript("seen.map(function(p) { return [p.id, p.receipt, p.expires].join(':') }).join('|')") as? String
+        XCTAssertEqual(seen, "pro.monthly:renewed-1:5000|pro.monthly:renewed-2:9000")
+        XCTAssertEqual(store.finished, ["pro.monthly", "pro.monthly"], "each finished once a page heard it")
+        XCTAssertTrue(ShellPurchases.untold.isEmpty)
+    }
+
+    func testAnOpThisAppDoesNotKnowIsStillAnswered() async throws {
+        let screen = try await purchasesScreen(FakeStorefront())
+        let heard = try await screen.webView.callAsyncJavaScript("""
+            return await new Promise(function(resolve) {
+              addEventListener("shell:purchases", function(e) { resolve([e.detail.type, e.detail.op, e.detail.id].join()) });
+              window.webkit.messageHandlers.shell.postMessage({kind: "purchases", op: "gift", id: 41});
+            });
+            """, contentWorld: .page) as? String
+        XCTAssertEqual(heard, "unknown,gift,41")
+    }
+
+    #if canImport(StoreKit)
+    func testTheStoresWordsBecomeTheWiresWords() {
+        XCTAssertEqual([.day, .week, .month, .year].map(ShellPeriod.unit), ["day", "week", "month", "year"])
+        XCTAssertEqual(ShellProduct.Intro.kind(.freeTrial), "free_trial")
+        XCTAssertEqual(ShellProduct.Intro.kind(.payAsYouGo), "pay_as_you_go")
+        XCTAssertEqual(ShellProduct.Intro.kind(.payUpFront), "pay_up_front")
+    }
+    #endif
+
+    func testAPurchaseIsOfferedByAnAppTheStoreCanKnow() throws {
+        // The test runner is no app: nothing here reaches the App Store.
+        XCTAssertFalse(ShellPurchases.available(in: .main))
+        XCTAssertFalse(ShellPurchases.available(in: Bundle(for: Self.self)))
+        XCTAssertNil(ShellScreen(origin: URL(string: "https://x.test")!).extension(ShellPurchases.self))
+        XCTAssertFalse(ShellPurchases.available(in: Bundle(path: NSTemporaryDirectory())!), "no bundle identifier: nothing the App Store knows it by")
+        #if os(macOS)
+        // An app with an identifier is offered it.
+        let app = try XCTUnwrap(Bundle(path: "/System/Applications/Calculator.app"))
+        XCTAssertTrue(ShellPurchases.available(in: app))
+        #endif
     }
 
     func testFilesToLookAtAreTheAppsOwnAndOpenAtTheOnePressed() {

@@ -1,12 +1,13 @@
 {
   "name": "hyperkit",
-  "description": "The page's half of Hyperkit: import \"hyperkit/dictation\", \"hyperkit/shell\".",
+  "description": "The page's half of Hyperkit: import \"hyperkit/dictation\", \"hyperkit/purchases\", \"hyperkit/shell\".",
   "license": "MIT",
   "type": "module",
   "exports": {
     "./dictation": "./priv/static/dictation.js",
     "./dictation.css": "./priv/static/dictation.css",
     "./mic_picker": "./priv/static/mic_picker.js",
+    "./purchases": "./priv/static/purchases.js",
     "./shell": "./priv/static/shell.js"
   }
 }

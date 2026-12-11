@@ -373,6 +373,17 @@ entitlement. The
 events and what each says are in [docs/protocol.md](docs/protocol.md), under
 "Dictation".
 
+## Purchases
+
+A page can sell through the App Store: `window.shellPurchases.products(ids)`
+for what the store says of the product ids the server names (names and
+prices in the customer's language and currency), `buy(id)` for the system's
+sheet, `current()` and `restore()` for what the customer already has. The
+app knows no product and unlocks nothing: a purchase comes back as the
+transaction Apple signed, and the server verifies it. A browser has no
+`window.shellPurchases`, so a page sells its own way there. The methods and
+events are in [docs/protocol.md](docs/protocol.md), under "Purchases".
+
 ## Phoenix helpers
 
 [`elixir/`](elixir/README.md) is a small Elixir package for the server's side:
@@ -395,7 +406,7 @@ and pictures served at the size the screen needs. The markup needs none of it.
 - `hyperkit-self-hosted`: an app whose server address the person types.
 - `hyperkit-mac-windows`: several windows, one model each.
 - `hyperkit-verify`: the check in a simulator and a browser before calling it done.
-- `hyperkit-extension`: adding to what the app offers pages (dictation is the first), and the traps it found.
+- `hyperkit-extension`: adding to what the app offers pages (dictation is the first, purchases the second), and the traps it found.
 - `hyperkit-debug`: finding whether a fault is the page's or the frame's.
 - `hyperkit-perf`: a screen that drags: the probe's reports, its heat map, and what fixes each kind of cost.
 - `hyperkit-ship`: TestFlight builds with Xcode Cloud.

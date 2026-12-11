@@ -37,6 +37,15 @@ opens an https address in the system's browser (a new tab in a browser).
 `onBeforeElUpdated`), `saidSince` (for a page that keeps words said after it
 went) and `sharesMicrophone`.
 
+`priv/static/purchases.js` is buying through the App Store, where the app
+offers it (the protocol's "Purchases"): `available()`, `products(ids)`,
+`buy(id, {account})`, `current(ids)`, `restore()`, `manage()` and
+`onPurchase(fn)`. In a browser `available()` is false and the rest answer
+empty, so a page offers its own way of paying. What `buy` hands back is the
+transaction as Apple signed it: post it to your server and verify it there
+(Apple's App Store Server Library, or any JWS check against Apple's root
+certificate) before anything is unlocked.
+
 In a browser there is no dictation. Pass `app: {link, note}` and, on a Mac,
 an iPhone or an iPad, the microphone shows crossed out and opens the page in
 your app instead: `link` is your app's URL with `{url}` for the page's

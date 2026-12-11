@@ -1027,6 +1027,109 @@ A Mac app also needs the `com.apple.security.device.audio-input`
 entitlement, or every session ends in `denied`. An app of 0.17.1 or
 earlier has no `window.shellDictation`.
 
+### Purchases
+
+An extension (docs/extensions.md). A page sells through the App Store: the
+server names the products, the app asks the store about them and shows the
+system's sheet, and what was bought comes back as the transaction Apple
+signed. The app knows no product, keeps no record and unlocks nothing; the
+server does, once it has verified what it was handed. A Phoenix app has it
+as a module, from the Phoenix package:
+`import {products, buy} from "hyperkit/elixir/priv/static/purchases.js"`.
+
+Nothing is declared and there is nothing to turn on: an app with a bundle
+identifier, which is what the App Store knows it by, offers it. A page looks
+for the object the app puts on `window`, before any of the page's own scripts
+run:
+
+```js
+if (window.shellPurchases) { /* offer to buy here */ }
+```
+
+The `<html>` element also gets the `shell-purchases` class, so CSS can show
+a button with no script. In a browser there is neither, and a page sells its
+own way (a checkout of its server's) or not at all. The server cannot tell
+from a request whether the app has it; the page can.
+
+Every method is a promise, and none rejects.
+
+| `window.shellPurchases` | Answers |
+|---|---|
+| `available` | `true` |
+| `products(ids)` | a list, in the order asked, of what the App Store knows of those product ids. An id it does not know is absent; a store that cannot be reached is an empty list |
+| `buy(id, {account})` | shows the system's sheet for one product, and answers how it went (below). `account` is optional: a UUID the server knows this person by, which Apple signs into the transaction (`appAccountToken`), so the server can tell whose purchase it was handed. Anything but a UUID fails without the sheet |
+| `current(ids)` | a list of purchases: what the customer is entitled to now among those ids, or all of it with none given. A subscription that renewed has its newest transaction here |
+| `restore(ids)` | asks the App Store afresh, which may ask the person to sign in, then answers as `current` does. For a button the person presses, never on load |
+| `manage()` | shows the system's page for the person's subscriptions, and answers `true`: on an iPhone or iPad once it is closed (ask `current()` again), on a Mac as it opens, in the App Store |
+
+A product, as the store describes it to this customer in their language and
+currency:
+
+| Field | Is |
+|---|---|
+| `id` | the product id asked for |
+| `name`, `description` | as written for the App Store |
+| `price` | the price as the store writes it (`"$4.99"`, `"4,99 €"`): show it as it is, and do no sums with it |
+| `period` | a subscription's term, `{unit, count}` with `unit` one of `day`, `week`, `month`, `year` (`{unit: "month", count: 1}`); `null` for what is bought once |
+| `intro` | an introductory offer, only when this customer may still take it, else `null`: `{kind, period, price}`. `kind` is `free_trial`, `pay_as_you_go` (the lower `price` each term, for `period` in all) or `pay_up_front` (`price` once, for the whole `period`). `period` is the whole length of the offer |
+
+What `buy` answers:
+
+| `status` | With | When |
+|---|---|---|
+| `bought` | `id`, `receipt`, `expires` | the person paid, and the device checked Apple's signature |
+| `cancelled` | | the person closed the sheet |
+| `pending` | | someone else must approve it (Ask to Buy, the bank). If they do, it arrives as a `purchase` event, perhaps days later |
+| `failed` | `reason`, words saying why | the store could not be reached, does not know the product, or the purchase is not allowed |
+
+A purchase, wherever one appears, is `{id, receipt, expires}`: the product's
+id; `receipt`, the transaction as Apple signed it (a JWS, the
+`jwsRepresentation` of StoreKit's verified transaction); and `expires`, when a
+subscription's paid term ends, in milliseconds since 1970, or `null` for what
+does not end.
+
+**The receipt is for the server.** The page posts it to its server, and the
+server verifies Apple's signature (the certificate chain in the JWS header,
+up to Apple's root) and reads the product, the expiry, the account token and
+whether it was refunded from the signed payload, before it unlocks anything.
+A page is handed whatever a person's device cares to hand it: `status`, `id`
+and `expires` beside the receipt are for showing, and a server that believed
+them, or a receipt it did not verify, would give away what it sells. The
+check the device makes (only a transaction StoreKit calls verified is ever
+handed over) does not stand in for the server's.
+
+The app tells the App Store a purchase is delivered (finishes the
+transaction) once the page has been handed it. A page that went while the
+sheet was up was handed nothing; the store offers the purchase again, as a
+`purchase` event at a later launch, and `current()` has it meanwhile.
+
+Under the object, the app answers with `shell:purchases` window events, the
+`detail` of each naming its `type`, and an answer carrying the request's own
+`id` (a number) back. The object turns those into the promises above; a page
+needs the events only for the one that answers nothing:
+
+| `type` | `detail` | When |
+|---|---|---|
+| `purchase` | `purchase`: `{id, receipt, expires}` | the App Store said something on its own: a subscription renewed, a pending purchase was approved, one was bought on another device, or one was refunded or revoked (the signed payload says so). Post the receipt to the server as for `buy` |
+| `products` | `products`, and `error` when the store could not be reached | answering `products()` |
+| `buy` | `status`, with `purchase` or `reason` | answering `buy()` |
+| `current`, `restore` | `purchases`; for `restore`, `error` when the store could not be asked afresh | answering them |
+| `manage` | | answering `manage()` |
+| `unknown` | `op` | the page asked for something this build does not know |
+
+The app listens to the App Store for as long as it runs. A `purchase` event
+goes to every page that has asked about purchases (called any method above)
+and is still loaded; one that arrives with no such page is kept until a page
+asks, and is not finished until one has heard it. A page that was away
+(the app in the background, the device asleep) asks `current()` when it is
+shown again rather than trust that it heard everything.
+
+Testing a purchase needs the App Store: a sandbox account or TestFlight, or
+a StoreKit configuration file in the app's own scheme. Hyperkit ships none
+and needs none. On a Mac, `manage()` opens
+`https://apps.apple.com/account/subscriptions`. A browser and an app of
+0.34 or earlier have no `window.shellPurchases`.
+
 ## 6. When something is wrong
 
 - An unknown attribute, value or header is ignored. The page loads as a page.
