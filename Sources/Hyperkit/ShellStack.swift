@@ -2776,7 +2776,13 @@ struct ScreenChrome: ViewModifier {
         #endif
     }
 
-    private var titleAlignment: HorizontalAlignment { titleLeads ? .leading : .center }
+    private var titleAlignment: HorizontalAlignment { titleLeads || marked ? .leading : .center }
+    /// The place's mark stands beside the title: the title and its line
+    /// then start at the mark, and the three are centred as one block. Each
+    /// line centred on its own left the mark hanging off whichever was longer.
+    private var marked: Bool { screen.mark != nil && !headingShown }
+    /// What the mark and the gap after it take from a phone's title.
+    private var markRoom: CGFloat { marked ? 29 : 0 }
 
     @Environment(\.shellContainerSize) private var container
 
@@ -2833,7 +2839,7 @@ struct ScreenChrome: ViewModifier {
             // The place's mark beside its name, as the page draws
             // it (a logo, an avatar, a lettered badge), floated up
             // with the title as the App Store floats an app's icon.
-            if let mark = screen.mark, !headingShown {
+            if let mark = screen.mark, marked {
                 MarkView(mark: mark)
             }
             VStack(alignment: titleAlignment, spacing: 1) {
@@ -2863,13 +2869,13 @@ struct ScreenChrome: ViewModifier {
                 .opacity(headingShown ? 0 : 1)
                 // A phone's centred title stays between the bar's buttons:
                 // a long one ran over ‹ (pushed, in a sheet).
-                .modifier(CappedWidth(max: wideBar ? nil : Self.compactTitleWidth(container.width)))
+                .modifier(CappedWidth(max: wideBar ? nil : Self.compactTitleWidth(container.width) - markRoom))
                 // The page's line under the title (an agent's state),
                 // on every window: it is what the title is doing now.
                 if let sub = header?.subtitle, !sub.isEmpty {
                     Text(sub).font(type.font(.caption)).foregroundStyle(Color.secondary)
                         .lineLimit(1).truncationMode(.tail)
-                        .modifier(CappedWidth(max: wideBar ? 320 : Self.compactTitleWidth(container.width)))
+                        .modifier(CappedWidth(max: wideBar ? 320 : Self.compactTitleWidth(container.width) - markRoom))
                 }
             }
         }
