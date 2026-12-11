@@ -53,7 +53,8 @@ The app marks the document so CSS can tell where it is:
 | On `<html>` | When | Use it to |
 |---|---|---|
 | `shell-toolbar` class | every window where the app draws a toolbar (not an iPad's wide window when the app sets `widePageChrome`: there the page is its own chrome and runs to the top of the screen) | hide web chrome the native toolbar replaces |
-| `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width | hide your web header and tab bar |
+| `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width. Never on a Mac: its windows have a toolbar at any width, and so does a narrow pane of its split (0.31; earlier builds marked a Mac window under 768px too) | hide your web header and tab bar |
+| `shell-panes` class | a wide window, which draws the page's panes natively (below, "Panes"); on a Mac every page at any width | hide the page's own copy of each pane |
 | `shell-drawer` class | a phone screen whose list is shown as a drawer | lay the list out for the drawer |
 | `--shell-inset-top` | set to the height of a Mac window's toolbar when the app has the page run under it (`ShellConfiguration.pageUnderBar`), so a sidebar the page draws is full height; `0px` or unset everywhere else | keep what the page draws clear of the bar: `padding-top: var(--shell-inset-top, 0px)` on each column, and paint what should stand behind the bar |
 | `--shell-inset-bottom` | set to the height the tab bar covers, and to `0px` when no bar covers the screen (a page that declares no tabs, a sheet or popover, a wide window, the keyboard up) | pad the bottom of the page |
@@ -524,7 +525,9 @@ attribute.
 ```
 
 `data-shell-pane` on the page's sidebar or its trailing column says that column
-is also a page of its own, at that address. A wide window (a Mac, an iPad at
+is also a page of its own, at that address (absolute, or relative to the
+origin). It must be of the app's origin and an address the app would load as a
+tap would: one an interceptor of the app takes is never loaded as a pane. A wide window (a Mac, an iPad at
 full width) then draws it natively: the platform's split view, with the
 sidebar as a column a person can drag wider or narrower and fold away, and the
 trailing column as the platform's inspector, with its own show and hide. Each
@@ -584,6 +587,20 @@ material: make its page's background transparent
 (`html.shell-pane-sidebar body { background: transparent }`) and the material
 shows through.
 
+**Columns give way to the page between them.** The page between the columns
+is never narrower than 400 points on a Mac, or 768 on an iPad (the width under
+which a page lays itself out as a phone's). A window narrowed past its columns
+and that puts the inspector away first, then folds the sidebar, as the
+platform's own apps do, and brings them back in turn as it widens. What a
+person folded or closed stays so; a column a person opens where it does not
+fit is kept, and the other gives way.
+
+**Before the root has answered.** The app remembers the sidebar the last root
+of this server declared and opens split at launch, before the page says.
+A root that does not answer (no server, no network) gets no split, and a root
+that declares no sidebar clears what was remembered. A pane whose column the
+main page no longer declares is closed, with its connection.
+
 **What the main page is told.** `shell-panes` is on the `<html>` of every page
 in a wide window, from the first byte (on a Mac, every page at any width, so a
 window widened fast never shows the copy for a frame). Hide the copies:
@@ -607,7 +624,7 @@ The panes of a window talk to each other on the device, without the server:
 
 ```js
 // From any pane, to "main", "sidebar", "inspector" or "*" (every other):
-shellBus.post("main", "files", {agent: "a1", files: [file]})
+shellBus.post("main", "files", {row: "r7", files: [file]})
 
 // In the pane it is sent to:
 addEventListener("shell:message", e => {
@@ -617,9 +634,16 @@ addEventListener("shell:message", e => {
 
 `detail` is anything JSON can carry, and files: a `File`, a `Blob` or a
 `FileList` anywhere in it arrives as a `File` again, with its name and type
-(read into memory and copied, so keep it to what a person drops, not gigabytes).
-A message goes to the panes of the window it was posted in, never further, and
-is gone if no pane is listening.
+(read into memory and copied, so keep it to what a person drops, not gigabytes:
+`post` refuses files over 32 MB in all, its promise rejected with a
+`RangeError`). A message goes to the panes of the window it was posted in,
+never further, and is gone if no pane is listening.
+
+Who may speak, and who hears: only a screen standing in the window posts, the
+main screen (the top of its stack), a pane, or a sheet or popover over them (as
+`"sheet"`). A screen under a push, one kept from before, one loading off
+screen, or another account's says nothing. A pane hears a message only while
+its page is of the app's origin: one that has gone elsewhere hears nothing.
 
 So a page has two buses. The server's (LiveView, PubSub, or whatever your
 framework pushes over) is for anything that is true: what is selected, what
@@ -631,7 +655,8 @@ every pane that cares.
 **What the app says on it.** The app posts `"main"` from `"shell"` to the
 sidebar and the inspector, `{url}`, whenever the main pane's page changes, and
 to a pane that has just loaded. `shellBus.last` keeps the last message of each
-name, for a listener added after it arrived:
+name, for a listener added after it arrived (a message that carried files is
+kept there without its `detail`, so files are not held for good):
 
 ```js
 const at = shellBus.last.main?.detail.url
@@ -1110,6 +1135,10 @@ These are in the code today and are honest limits, not design:
 - The short icon names (`bubble`, `gear`) are a map in the app
   (`ShellIconMap`). A server that wants another glyph names the SF Symbol
   itself, which is Apple's vocabulary, not a portable one.
+- A sidebar pane's row takes the main pane there by clicking a hidden link
+  marked `data-phx-link="redirect"`, in `[data-phx-main]` when there is one:
+  a live navigation in LiveView, and an ordinary link (a page load, or your
+  framework's own handling of a click) anywhere else.
 - The app is Apple platforms only. There is no Android or desktop Chromium
   client.
 

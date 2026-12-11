@@ -319,7 +319,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // header under the native bar for that round trip. The ack
         // still hands the page the chrome's geometry (§7).
         controller.addUserScript(WKUserScript(
-            source: Self.panesAlways + (widePageChrome ? "window.__lvShellPageWide = true;\n" : "")
+            source: Self.alwaysWide + (widePageChrome ? "window.__lvShellPageWide = true;\n" : "")
                 + (titleInPage ? "window.__lvShellTitleInPage = true;\n" : "") + Self.markScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
@@ -555,14 +555,22 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
 
     /// A message on the bus between panes, delivered to this one's page
     /// as a `shell:message` event.
+    /// Only to a page of this origin, as it stands now: a pane that has
+    /// gone somewhere else hears nothing.
     public func deliver(from: String, name: String, detail: Any?) {
+        guard let origin, let at = webView.url, at.isSameOrigin(as: origin) else { return }
         let message: [String: Any] = ["from": from, "name": name, "detail": detail ?? NSNull()]
         guard JSONSerialization.isValidJSONObject(message),
               let data = try? JSONSerialization.data(withJSONObject: message),
+              data.count <= Self.busLimit,
               let json = String(data: data, encoding: .utf8)
         else { return }
         webView.evaluateJavaScript("window.__lvShellDeliver && window.__lvShellDeliver(\(json));")
     }
+
+    /// The most a message on the bus may be, packed: the page's own limit
+    /// on its files (32 MB) as base64, and room for the rest.
+    static let busLimit = 48 * 1024 * 1024
 
     /// Go to a page in place, as a live link in it would (`__lvShellGo`):
     /// the main pane when its sidebar's row is picked.
@@ -603,11 +611,11 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// The page's own
     /// breakpoint decides, live, so an iPad split that narrows the window
     /// gets the bar and the mark together.
-    /// A Mac's windows are all wide: its pages hide their pane copies at
-    /// any width (`shell-panes`).
-    static var panesAlways: String {
+    /// A Mac's windows are all wide, at any width: never phone-shaped
+    /// (`shell-native`), always hiding their pane copies (`shell-panes`).
+    static var alwaysWide: String {
         #if os(macOS)
-        "window.__lvShellPanesAlways = true;\n"
+        "window.__lvShellAlwaysWide = true;\n"
         #else
         ""
         #endif
@@ -621,7 +629,11 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
       // Where the app leaves a wide window's chrome to the page
       // (ShellConfiguration.widePageChrome), a wide window has no toolbar.
       var pageWide = window.__lvShellPageWide === true;
-      var compact = window.matchMedia("(max-width: 767px)");
+      // A Mac's window is never phone-shaped, however narrow it or a pane of
+      // its split is: it has a toolbar, never a phone's bar.
+      var compact = window.__lvShellAlwaysWide === true
+        ? { matches: false, addEventListener: function () {} }
+        : window.matchMedia("(max-width: 767px)");
       function mark() {
         document.documentElement.classList.toggle("shell-native", compact.matches);
         document.documentElement.classList.toggle("shell-toolbar", !pageWide || compact.matches);
@@ -635,11 +647,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
       if (window.__lvShellTitleInPage === true) { document.documentElement.classList.add("shell-page-title"); }
       // A wide window draws a page's panes (data-shell-pane) natively, in
       // a split beside it: the page hides its own copy from the first frame.
-      // On a Mac every window is wide, so it is there for good: toggled by
+      // On a Mac every window is wide, so it is there for good (toggled by
       // width, a window widened fast showed the page's own sidebar for a
-      // frame before the change event added the class.
-      var panesAlways = window.__lvShellPanesAlways === true;
-      function panes() { document.documentElement.classList.toggle("shell-panes", panesAlways || !compact.matches); }
+      // frame before the change event added the class).
+      function panes() { document.documentElement.classList.toggle("shell-panes", !compact.matches); }
       panes();
       if (compact.addEventListener) { compact.addEventListener("change", panes); }
 
@@ -648,8 +659,14 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
       // "inspector" or "*". It arrives as a "shell:message" event on the
       // other pane's window, detail {from, name, detail}. Files and blobs
       // anywhere in the detail travel too, as files again on arrival.
-      function pack(v) {
+      // Files are read into memory and copied to each pane: a person's
+      // drop, not gigabytes. Past the limit a post is refused.
+      var busLimit = 32 * 1024 * 1024;
+      function pack(v, budget) {
+        budget = budget || { left: busLimit };
         if (typeof Blob !== "undefined" && v instanceof Blob) {
+          budget.left -= v.size;
+          if (budget.left < 0) { return Promise.reject(new RangeError("shellBus: files over " + busLimit + " bytes")); }
           return new Promise(function (done, fail) {
             var r = new FileReader();
             r.onload = function () {
@@ -661,31 +678,33 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
           });
         }
         if (typeof FileList !== "undefined" && v instanceof FileList) { v = Array.prototype.slice.call(v); }
-        if (Array.isArray(v)) { return Promise.all(v.map(pack)); }
+        if (Array.isArray(v)) { return Promise.all(v.map(function (x) { return pack(x, budget); })); }
         if (v && typeof v === "object") {
           var keys = Object.keys(v);
-          return Promise.all(keys.map(function (k) { return pack(v[k]); })).then(function (vals) {
+          return Promise.all(keys.map(function (k) { return pack(v[k], budget); })).then(function (vals) {
             var o = {}; keys.forEach(function (k, i) { o[k] = vals[i]; }); return o;
           });
         }
         return Promise.resolve(v === undefined ? null : v);
       }
-      function unpack(v) {
-        if (Array.isArray(v)) { return v.map(unpack); }
+      function unpack(v, seen) {
+        if (Array.isArray(v)) { return v.map(function (x) { return unpack(x, seen); }); }
         if (v && typeof v === "object") {
           if (v.__shellFile) {
+            seen.files = true;
             var bin = atob(v.data), bytes = new Uint8Array(bin.length);
             for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
             return new File([bytes], v.name, { type: v.type, lastModified: v.lastModified || Date.now() });
           }
-          var o = {}; Object.keys(v).forEach(function (k) { o[k] = unpack(v[k]); }); return o;
+          var o = {}; Object.keys(v).forEach(function (k) { o[k] = unpack(v[k], seen); }); return o;
         }
         return v;
       }
       window.shellBus = {
         // The last message of each name, for a page whose listener came
         // after it (a sidebar told where the main pane is while it loaded).
-        last: {},
+        // A message that carried files is kept without them.
+        last: Object.create(null),
         post: function (to, name, detail) {
           return pack(detail).then(function (d) {
             window.webkit.messageHandlers.shell.postMessage({ kind: "bus", to: String(to), name: String(name), detail: d });
@@ -693,8 +712,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         }
       };
       window.__lvShellDeliver = function (m) {
-        var message = { from: m.from, name: m.name, detail: unpack(m.detail) };
-        window.shellBus.last[m.name] = message;
+        var seen = {};
+        var message = { from: m.from, name: m.name, detail: unpack(m.detail, seen) };
+        window.shellBus.last[m.name] = seen.files ? { from: m.from, name: m.name, detail: null } : message;
         window.dispatchEvent(new CustomEvent("shell:message", { detail: message }));
       };
     })();

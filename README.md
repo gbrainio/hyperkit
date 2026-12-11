@@ -293,11 +293,74 @@ the number is capped and why one goes when nothing asks for it.
 A browser ignores `data-shell-warm`: the link is a link to `/agents`. An app on
 0.2.0 or earlier ignores it too and loads the popover when the title is tapped.
 
-Not there yet: on a wide window (a Mac, an iPad in landscape) the same warm screen
-as the window's leading column, beside the page, with the platform's sidebar
-toggle. Today a wide window shows the popover under the title, like a phone, and
-the page keeps its own sidebar. The full rules are in
-[docs/protocol.md](docs/protocol.md), under "Keeping a destination ready".
+On a wide window a column of the page can be a native one instead: see
+[Panes](#panes), next.
+
+## Panes
+
+A Mac's window, or an iPad's at full width, can draw your sidebar and your
+trailing column natively: the platform's split view, a sidebar a person drags
+wider and folds away, an inspector with its own show and hide, and the window's
+toolbar over all three. Each column is a web view of its own, your page at its
+own address. Say so on the columns you already render:
+
+```html
+<aside data-shell-sidebar data-shell-pane="/threads">…</aside>
+<main>…</main>
+<aside data-shell-inspector data-shell-pane="/threads/7/details">…</aside>
+```
+
+```css
+html.shell-panes [data-shell-pane] { display: none; }
+```
+
+A phone and a browser are unchanged: the page lays its columns out itself.
+
+**This is a leaky abstraction, and you pay for it in your templates.**
+Everywhere else Hyperkit takes one page and works out the rest. Here, to get a
+native sidebar, your server has to be able to render the sidebar on its own,
+apart from the page beside it, and the same for the inspector. A sidebar that
+reads the page's own data (the record in view, the filters) has to learn it
+another way: from the session, its own queries, or the main pane over the bus.
+Ask of each column whether it can render without the page it stands beside.
+It is a real price, paid once, and a window that resizes, folds and looks like
+the platform's own is worth it.
+
+There are two ways to pay:
+
+- **Its own page.** Give the column an address that renders that column and
+  nothing else. The sidebar stays loaded while the main pane moves, and nothing
+  is drawn twice. This is the one to aim for.
+- **The same page, shown in part.** `data-shell-pane` with no value: the pane
+  loads the page again and shows only that column. Nothing in your templates
+  moves, but the whole page is drawn once per pane. Fine for an inspector that
+  follows the page anyway; a poor sidebar.
+
+A row in the sidebar takes the main pane to its link, in place. The inspector
+follows the main page: it goes wherever the main page's `data-shell-pane` for
+it says, and closes when it says none. As the window narrows the inspector
+gives way first, then the sidebar, and they come back as it widens.
+
+**The bus.** Panes talk on the device, with no server between them:
+
+```js
+shellBus.post("main", "files", {row: "r7", files: droppedFiles})
+
+addEventListener("shell:message", e => {
+  const {from, name, detail} = e.detail
+})
+```
+
+Files travel as files (up to 32 MB a message). The app posts `"main"`
+`{url}` to the sidebar and the inspector whenever the main pane moves, so a
+sidebar can light its current row; `shellBus.last.main` has it for a listener
+that came late. Your server's own push (LiveView, PubSub, Turbo Streams)
+stays the bus for what is true; this one is for what happens in a moment on
+one device, a file dropped on a sidebar row and handed to the main pane's form.
+
+The whole contract, with what an old app and a browser do, is in
+[docs/protocol.md](docs/protocol.md), under "Panes" and "The bus between
+panes".
 
 ## Dictation
 

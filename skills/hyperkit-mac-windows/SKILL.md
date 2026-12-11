@@ -49,6 +49,17 @@ identifier the app keeps (for example a `@SceneStorage` UUID), before
   per origin.
 - Not shared: web views, navigation stacks, warm screens (one set per window).
 
+## Panes in a window
+
+- Each window's split is its own: sidebar width, fold and inspector follow the
+  window's model. The sidebar a server declared is remembered per server, so a
+  launch opens split.
+- A window narrowed past its columns puts the inspector away, then folds the
+  sidebar; widened, they come back. Check both directions with the mouse:
+  a programmatic `setFrame` ignores the window's minimum and proves nothing.
+- The bus (`shellBus`) never crosses windows: a file dropped in one window's
+  sidebar reaches only that window's main pane.
+
 ## Check
 
 1. Command-N three times, navigate each window differently, and confirm each

@@ -68,6 +68,18 @@ open the page in a browser to check.
   `min-h-screen`) is as tall as the sheet, so the sheet never shrinks. Size
   that page's body by its content.
 
+## 4b. Native columns, later and only if they can stand alone
+
+- Panes (`data-shell-pane`, README "Panes") give a Mac or wide iPad a native
+  split. Do not add them during a first adoption. They need each column to
+  render at its own address, apart from the page: survey that first and tell
+  the person what moving each column out of the layout costs.
+- The cheap trial is `data-shell-pane` with no value (the same page, shown in
+  part). Check it in a Mac window narrowed and widened: the inspector gives way,
+  then the sidebar. **Trap:** CSS keyed on `min-width: 768px` for the toolbar
+  layout misses a Mac pane narrower than that; key it on
+  `:not(.shell-native)` instead.
+
 ## 5. Colour
 
 - `accent-color` on `:root` tints the native chrome. Set it, with a dark value

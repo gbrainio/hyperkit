@@ -505,7 +505,9 @@ public enum ShellBridge {
       // is the page's own, the one that marks `shell-native`. The sidebar
       // is the element that says `data-shell-sidebar`, or (GBrain's, kept
       // forever) the one with id `facet-rail`.
-      var compact = window.matchMedia("(max-width: 767px)");
+      var compact = window.__lvShellAlwaysWide === true
+        ? { matches: false }
+        : window.matchMedia("(max-width: 767px)");
       function inPlaceOnWide(a) {
         if (compact.matches) { return false; }
         if (a.getAttribute("data-phx-link") === "patch") { return true; }
@@ -676,7 +678,8 @@ public enum ShellBridge {
       window.__lvShellAck = function(mode) {
         // A phone-shaped window only: a wide one keeps the web's chrome
         // (ShellScreen.markScript has the rule). The drawer is a phone's.
-        var compact = !window.matchMedia || window.matchMedia("(max-width: 767px)").matches;
+        var compact = window.__lvShellAlwaysWide !== true &&
+          (!window.matchMedia || window.matchMedia("(max-width: 767px)").matches);
         if (!window.__lvShellPageWide || compact) { document.documentElement.classList.add("shell-toolbar"); }
         if (mode === "drawer" || compact) { document.documentElement.classList.add("shell-native"); }
         // The screen to the left of a section's root has no native bar

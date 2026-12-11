@@ -582,6 +582,68 @@ final class SheetCompletionTests: XCTestCase {
                             "panes": ["sidebar": "https://x.test/threads"]])
         XCTAssertNil(model.inspectorURL(for: model.lanes[0]))
         XCTAssertFalse(model.hasInspectorPane(model.root))
+        XCTAssertNil(model.lanes[0].inspector, "its page goes with it, connection and all")
+
+        // And one that names no sidebar: the split ends and the sidebar goes.
+        model.root.receive(["kind": "state", "url": "https://x.test/settings", "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertFalse(model.splits(model.lanes[0]))
+        XCTAssertNil(model.lanes[0].drawer)
+    }
+
+    /// Only a screen standing in the window speaks on the bus, and a pane
+    /// is never an address an interceptor would take.
+    func testTheBusHearsOnlyScreensInTheWindowAndPanesGoThroughTheResolver() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        var intercepted = false
+        model.configuration.interceptors.append { url in
+            guard url.path.hasPrefix("/pay") else { return nil }
+            return .handle { intercepted = true }
+        }
+        model.wideLayout = true
+        model.root.receive(["kind": "state", "url": "https://x.test/threads/7", "values": [:], "tabs": [], "header": NSNull(),
+                            "panes": ["sidebar": "/threads", "inspector": "https://x.test/pay/7"]])
+        XCTAssertEqual(model.lanes[0].drawer?.requestedURL?.path, "/threads", "an address relative to the origin")
+        XCTAssertNil(model.lanes[0].inspector, "an interceptor's address is never loaded as a pane")
+        XCTAssertFalse(intercepted, "nor its action run without a tap")
+
+        // A screen under a push says nothing; the one on top is the main screen.
+        let under = model.root
+        let pushed = ShellScreen(origin: model.origin)
+        model.lanes[0].path.append(pushed)
+        XCTAssertTrue(model.busTargets(from: under, to: "*").1.isEmpty, "a screen under a push is not in view")
+        XCTAssertEqual(model.busTargets(from: pushed, to: "sidebar").0, "main")
+        // One that is no part of the window says nothing either.
+        XCTAssertTrue(model.busTargets(from: ShellScreen(origin: model.origin), to: "*").1.isEmpty)
+    }
+
+    /// A window narrower than its columns puts the inspector away first,
+    /// then the sidebar, and brings them back as it widens; a column a
+    /// person opens is kept, and the other gives way.
+    func testColumnsGiveWayToTheMainPage() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = true
+        model.root.receive(["kind": "state", "url": "https://x.test/threads/7", "values": [:], "tabs": [], "header": NSNull(),
+                            "panes": ["sidebar": "/threads", "inspector": "/threads/7/details"]])
+        let floor = ShellStackModel.mainMinWidth
+        model.inspectorShown = true
+        model.fit(width: 280 + 320 + floor + 10)
+        XCTAssertTrue(model.inspectorPresented)
+        XCTAssertEqual(model.sidebarColumns, .all)
+        model.fit(width: 280 + floor + 10)
+        XCTAssertFalse(model.inspectorPresented, "the inspector goes first")
+        XCTAssertTrue(model.inspectorShown, "still wanted: the width put it away, not the person")
+        XCTAssertEqual(model.sidebarColumns, .all)
+        model.fit(width: floor + 10)
+        XCTAssertEqual(model.sidebarColumns, .detailOnly, "then the sidebar")
+        model.fit(width: 280 + 320 + floor + 10)
+        XCTAssertEqual(model.sidebarColumns, .all, "both back as it widens")
+        XCTAssertTrue(model.inspectorPresented)
+        // Narrow again, and the person opens the inspector: the sidebar gives way.
+        model.fit(width: 320 + floor + 10)
+        XCTAssertFalse(model.inspectorPresented)
+        model.showInspector(true)
+        XCTAssertTrue(model.inspectorPresented)
+        XCTAssertEqual(model.sidebarColumns, .detailOnly)
     }
 
     /// A phone keeps the page's columns to the page: no split, whatever it declares.
@@ -1027,7 +1089,11 @@ final class DocumentMarkTests: XCTestCase {
         let mark = scripts.first { $0.source.contains("shell-native") }
         XCTAssertNotNil(mark, "the document is marked by a user script")
         XCTAssertEqual(mark?.injectionTime, .atDocumentStart)
-        XCTAssertEqual(mark?.source, ShellScreen.markScript)
+        XCTAssertTrue(mark?.source.hasSuffix(ShellScreen.markScript) ?? false)
+        #if os(macOS)
+        // A Mac's window is never phone-shaped, at any width.
+        XCTAssertTrue(mark?.source.hasPrefix("window.__lvShellAlwaysWide = true;") ?? false)
+        #endif
     }
 }
 

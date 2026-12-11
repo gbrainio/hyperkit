@@ -46,7 +46,11 @@ public struct ShellLane: Identifiable {
 @MainActor
 public final class ShellStackModel: ObservableObject {
     public let origin: URL
-    @Published public var lanes: [ShellLane]
+    @Published public var lanes: [ShellLane] {
+        // A pop, or a kept root back in view, says nothing new about its
+        // page: the panes are told the main screen moved all the same.
+        didSet { followMain() }
+    }
     @Published public var visibleLaneID: UUID
     private var mainLaneID: UUID
     /// Last non-empty tab declaration — keeps the bar planted (and lets a
@@ -509,7 +513,7 @@ public final class ShellStackModel: ObservableObject {
         stopped = true
         pathMonitor?.cancel()
         pathMonitor = nil
-        let screens = allScreens + lanes.compactMap(\.drawer) + lanes.flatMap(\.kept) + lanes.compactMap(\.arriving)
+        let screens = allScreens + lanes.compactMap(\.drawer) + lanes.compactMap(\.inspector) + lanes.flatMap(\.kept) + lanes.compactMap(\.arriving)
             + [prewarmed?.screen, peeked?.screen].compactMap { $0 } + warm.map(\.screen)
         warm = []
         prewarmed = nil
@@ -546,7 +550,25 @@ public final class ShellStackModel: ObservableObject {
         false
         #endif
     }() {
-        didSet { broadcastChromeInset() }
+        didSet {
+            broadcastChromeInset()
+            if wideLayout != oldValue { dropPanes() }
+        }
+    }
+
+    /// A window that changed shape (an iPad's split view): the screen to
+    /// the left was the phone's drawer or the split's sidebar, marked for
+    /// one; it is made again for the other, and the column to the right
+    /// goes until a wide page names it.
+    private func dropPanes() {
+        drawerLaneID = nil
+        toldPanes = [:]
+        for i in lanes.indices {
+            for screen in [lanes[i].drawer, lanes[i].inspector].compactMap({ $0 }) { screen.stop() }
+            lanes[i].drawer = nil
+            lanes[i].inspector = nil
+        }
+        for lane in lanes { tellPanes(after: mainScreen(of: lane)) }
     }
 
     /// Whether the page's own account item is redundant: a phone's bar has
@@ -636,9 +658,11 @@ public final class ShellStackModel: ObservableObject {
         // its own, beside it in a split. Before the root has said, the one
         // the last did, so a launch opens split rather than growing one.
         if wideLayout {
-            let raw = lane.root.state.map { $0.panes.sidebar } ?? Self.lastSidebarPane
-            guard let raw, let url = URL(string: raw), url.isSameOrigin(as: origin) else { return nil }
-            return url
+            // A root that has not answered (no server there, the network
+            // gone) gets no split: its sidebar has nothing to show either.
+            let remembered = lane.root.loadFailure == nil ? lastSidebarPane : nil
+            let raw = lane.root.state.map { $0.panes.sidebar } ?? remembered
+            return paneURL(raw)
         }
         guard
               let tab = lineageTabs.first(where: { $0.id == lane.boundTab }), tab.root != nil,
@@ -682,7 +706,16 @@ public final class ShellStackModel: ObservableObject {
     /// pull in; `nil` when the lane has no drawer.
     @discardableResult
     public func prepareDrawer(_ laneID: UUID) -> ShellScreen? {
-        guard let i = laneIndex(laneID), let url = drawerURL(for: lanes[i]) else { return nil }
+        guard let i = laneIndex(laneID) else { return nil }
+        guard let url = drawerURL(for: lanes[i]) else {
+            // A split's sidebar the root no longer declares goes, with its
+            // connection; a phone's drawer is kept for the next pull.
+            if wideLayout, let gone = lanes[i].drawer {
+                lanes[i].drawer = nil
+                gone.stop()
+            }
+            return nil
+        }
         if let drawer = lanes[i].drawer {
             if drawer.requestedURL?.path != url.path { drawer.load(url) }
             return drawer
@@ -735,7 +768,8 @@ public final class ShellStackModel: ObservableObject {
                 lanes[i].path.removeAll()
                 let root = lanes[i].root
                 if let at = root.state.flatMap({ URL(string: $0.url) }), Self.sameAddress(at, url) { return }
-                root.go(url)
+                // A main page that never loaded has no live navigation to ask.
+                if root.state == nil || root.loadFailure != nil { root.load(url) } else { root.go(url) }
             default:
                 self.present(url, as: present)
             }
@@ -759,15 +793,94 @@ public final class ShellStackModel: ObservableObject {
     // MARK: - A wide window's panes
 
     /// The sidebar page the last root declared, so a launch opens split.
-    static var lastSidebarPane: String? {
-        get { UserDefaults.standard.string(forKey: "hyperkit.v2.sidebarPane") }
-        set { UserDefaults.standard.set(newValue, forKey: "hyperkit.v2.sidebarPane") }
+    /// One per server, and gone when its root stops declaring one.
+    var lastSidebarPane: String? {
+        get { UserDefaults.standard.string(forKey: "hyperkit.v2.sidebarPane." + origin.absoluteString) }
+        set { UserDefaults.standard.set(newValue, forKey: "hyperkit.v2.sidebarPane." + origin.absoluteString) }
     }
 
     /// Whether the sidebar column stands beside the main screen: what a
     /// person folded stays folded.
     @Published public var sidebarColumns: NavigationSplitViewVisibility = .all {
-        didSet { if sidebarColumns != oldValue { tellLeadingInsets() } }
+        didSet {
+            guard sidebarColumns != oldValue else { return }
+            tellLeadingInsets()
+            // A person opened or folded it: theirs now, and what does not
+            // fit beside it is the other column.
+            if !fitting {
+                sidebarCrowded = false
+                if sidebarColumns != .detailOnly { fit(keeping: .sidebar) }
+            }
+        }
+    }
+
+    // MARK: Columns that give way
+
+    /// The narrowest the page between the columns is drawn. A window
+    /// narrower than its columns and this puts columns away, the inspector
+    /// first, as a Mac's own apps do, and brings them back as it widens.
+    /// On an iPad that is the pages' own phone breakpoint: narrower, the
+    /// page between the columns would lay itself out as a phone's.
+    #if os(macOS)
+    public static let mainMinWidth: CGFloat = 400
+    #else
+    public static let mainMinWidth: CGFloat = 768
+    #endif
+    /// The window's width and the columns', as last measured.
+    var windowWidth: CGFloat = 0
+    var sidebarWidth: CGFloat = 280
+    var inspectorWidth: CGFloat = 320
+    /// Columns the window's width put away, not a person.
+    @Published private(set) var inspectorCrowded = false
+    private var sidebarCrowded = false
+    private var fitting = false
+    enum Column { case sidebar, inspector }
+
+    /// Whether the inspector stands in the window: a person wants it and
+    /// there is room.
+    public var inspectorPresented: Bool { inspectorShown && !inspectorCrowded }
+
+    /// A person opens or closes the inspector. Opened where it does not fit,
+    /// the sidebar gives way to it.
+    public func showInspector(_ shown: Bool) {
+        inspectorShown = shown
+        inspectorCrowded = false
+        if shown { fit(keeping: .inspector) }
+    }
+
+    /// The window is this wide now.
+    func fit(width: CGFloat) {
+        guard width > 0 else { return }
+        windowWidth = width
+        fit(keeping: nil)
+    }
+
+    /// Puts away what does not fit and brings back what does, keeping the
+    /// column a person just opened.
+    func fit(keeping kept: Column?) {
+        guard windowWidth > 0, splits(visible) else { return }
+        fitting = true
+        defer { fitting = false }
+        let inspector = inspectorURL(for: visible) != nil && inspectorShown
+        var sidebarOpen = sidebarColumns != .detailOnly
+        var inspectorOpen = inspector && !inspectorCrowded
+        func room() -> CGFloat {
+            windowWidth - (sidebarOpen ? sidebarWidth : 0) - (inspectorOpen ? inspectorWidth : 0)
+        }
+        let order: [Column] = kept == .inspector ? [.sidebar, .inspector] : [.inspector, .sidebar]
+        for column in order where room() < Self.mainMinWidth && column != kept {
+            if column == .inspector, inspectorOpen { inspectorOpen = false; inspectorCrowded = true }
+            if column == .sidebar, sidebarOpen { sidebarOpen = false; sidebarCrowded = true }
+        }
+        // Back in the order they went, the sidebar first.
+        if sidebarCrowded, !sidebarOpen, room() - sidebarWidth >= Self.mainMinWidth {
+            sidebarOpen = true; sidebarCrowded = false
+        }
+        if inspectorCrowded, inspector, room() - inspectorWidth >= Self.mainMinWidth {
+            inspectorOpen = true; inspectorCrowded = false
+        }
+        let columns: NavigationSplitViewVisibility = sidebarOpen ? .all : .detailOnly
+        if columns != sidebarColumns { sidebarColumns = columns }
     }
 
     /// How much of the toolbar's leading edge stands over a main page whose
@@ -818,9 +931,15 @@ public final class ShellStackModel: ObservableObject {
 
     /// The page to the right of a lane's main screen, as it declares it.
     public func inspectorURL(for lane: ShellLane) -> URL? {
-        guard wideLayout,
-              let raw = mainScreen(of: lane).state?.panes.inspector,
-              let url = URL(string: raw), url.isSameOrigin(as: origin)
+        guard wideLayout else { return nil }
+        return paneURL(mainScreen(of: lane).state?.panes.inspector)
+    }
+
+    /// A pane's address as a page declares it, when it is one the app loads
+    /// as it would a tap: this origin, and no interceptor's.
+    private func paneURL(_ raw: String?) -> URL? {
+        guard let raw, let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
+              url.isSameOrigin(as: origin), case .allow = decide(url)
         else { return nil }
         return url
     }
@@ -829,7 +948,15 @@ public final class ShellStackModel: ObservableObject {
     /// declares: in place, as a live link would, once it has a page.
     @discardableResult
     func prepareInspector(_ laneID: UUID) -> ShellScreen? {
-        guard let i = laneIndex(laneID), let url = inspectorURL(for: lanes[i]) else { return nil }
+        guard let i = laneIndex(laneID) else { return nil }
+        guard let url = inspectorURL(for: lanes[i]) else {
+            // The main page names none: the column and its page go.
+            if let gone = lanes[i].inspector {
+                lanes[i].inspector = nil
+                gone.stop()
+            }
+            return nil
+        }
         if let inspector = lanes[i].inspector {
             let at = inspector.state.flatMap { URL(string: $0.url) } ?? inspector.requestedURL
             if at.map({ !Self.sameAddress($0, url) }) ?? true {
@@ -846,6 +973,18 @@ public final class ShellStackModel: ObservableObject {
 
     /// Where each lane's main screen was last said to be, to its panes.
     private var toldPanes: [UUID: String] = [:]
+    /// Which screen each lane's panes last followed.
+    private var followed: [UUID: ObjectIdentifier] = [:]
+
+    private func followMain() {
+        guard wideLayout else { return }
+        for lane in lanes {
+            let main = ObjectIdentifier(mainScreen(of: lane))
+            if followed[lane.id] == main { continue }
+            followed[lane.id] = main
+            tellPanes(after: mainScreen(of: lane))
+        }
+    }
 
     /// After a screen reports a page: a main screen that moved tells the
     /// panes beside it where it is now ("main", `{url}`), and takes the
@@ -881,10 +1020,16 @@ public final class ShellStackModel: ObservableObject {
 
     /// Who a message on the bus is from, and the screens it goes to.
     func busTargets(from s: ShellScreen, to: String) -> (String, [ShellScreen]) {
-        let lane = lanes.first(where: { $0.root === s || $0.drawer === s || $0.inspector === s || $0.path.contains(where: { $0 === s }) }) ?? visible
-        let role = s === lane.drawer ? "sidebar"
-            : s === lane.inspector ? "inspector"
-            : (s === sheet || s === popover) ? "sheet" : "main"
+        // Only a screen standing in the window speaks: the main screen, a
+        // pane beside it, or the sheet over it. A kept root, a screen
+        // under a push, one warming off screen or a parked account's says
+        // nothing to anyone.
+        let lane: ShellLane, role: String
+        if s === sheet || s === popover { (lane, role) = (visible, "sheet") }
+        else if let l = lanes.first(where: { $0.drawer === s }) { (lane, role) = (l, "sidebar") }
+        else if let l = lanes.first(where: { $0.inspector === s }) { (lane, role) = (l, "inspector") }
+        else if let l = lanes.first(where: { mainScreen(of: $0) === s }) { (lane, role) = (l, "main") }
+        else { return ("", []) }
         let panes: [(String, ShellScreen?)] = [("main", mainScreen(of: lane)), ("sidebar", lane.drawer), ("inspector", lane.inspector)]
         let targets = panes.compactMap { pane, screen -> ShellScreen? in
             guard let screen, screen !== s, to == "*" || to == pane else { return nil }
@@ -1693,8 +1838,9 @@ public final class ShellStackModel: ObservableObject {
         // The screen in view, whichever lane it is: it was the MAIN lane's
         // root, so a door opened from the Account lane's root (Add another
         // account) loaded inline, full screen, with no ✕ (2026-10-22).
-        let fromDrawer = drawerLaneID != nil && screen === visible.drawer
-        guard screen === visible.root || visible.path.contains(where: { $0 === screen }) || fromDrawer,
+        let fromDrawer = (drawerLaneID != nil || splits(visible)) && screen === visible.drawer
+        let fromPane = fromDrawer || (screen === visible.inspector && visible.inspector != nil)
+        guard screen === visible.root || visible.path.contains(where: { $0 === screen }) || fromPane,
               screen.state != nil
         else { return false }
         switch present {
@@ -1733,6 +1879,7 @@ public final class ShellStackModel: ObservableObject {
         // Warm screens, kept roots and the screens to the left too: they
         // must be current when shown.
         let offscreen = warm.map(\.screen).filter(isIdleWarm) + lanes.flatMap(\.kept) + lanes.compactMap(\.arriving) + lanes.compactMap(\.drawer)
+            + lanes.compactMap(\.inspector)
         // Dictation goes on in the background: the app is put away, not
         // the screen (protocol: "Dictation").
         for screen in allScreens + offscreen { screen.setSuspended(suspended, keepsDictation: true) }
@@ -1833,7 +1980,7 @@ public final class ShellStackModel: ObservableObject {
                 // The screen to the left is made as soon as the root names
                 // it, so the first pull shows a page, not a load.
                 if let lane = self.lanes.first(where: { $0.root === s }) {
-                    if self.wideLayout, let sidebar = state.panes.sidebar { Self.lastSidebarPane = sidebar }
+                    if self.wideLayout, lane.id == self.mainLaneID { self.lastSidebarPane = state.panes.sidebar }
                     _ = self.prepareDrawer(lane.id)
                 }
                 self.tellPanes(after: s)
@@ -2117,6 +2264,17 @@ public struct ShellStack: View {
     }
 }
 
+/// Draws its content again whenever a screen changes.
+private struct Observing<Content: View>: View {
+    @ObservedObject var screen: ShellScreen
+    let content: () -> Content
+    init(_ screen: ShellScreen, @ViewBuilder content: @escaping () -> Content) {
+        self.screen = screen
+        self.content = content
+    }
+    var body: some View { content() }
+}
+
 /// One lane: its NavigationStack, and the screen to the left of its root,
 /// pulled in from the
 /// leading edge or by the menu button, over a main screen that slides
@@ -2155,17 +2313,28 @@ struct LaneView: View {
     }
 
     var body: some View {
+        // Drawn again as the root's page loads or fails: whether it splits
+        // is the page's to say.
+        Observing(lane.root) { split }
+    }
+
+    @ViewBuilder private var split: some View {
         // A wide window whose page declares its sidebar as a page of its
         // own: the platform's split, the sidebar a person can resize and
         // fold, and the column to the right where the page has one.
         if model.splits(lane), let sidebar = lane.drawer {
             NavigationSplitView(columnVisibility: $model.sidebarColumns) {
                 ShellScreenView(screen: sidebar, fallbackColor: model.themeColor, toTop: true, underBar: true, clear: true)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { if $0 > 0 { model.sidebarWidth = $0 } }
                     .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 440)
                     .id(ObjectIdentifier(sidebar))
             } detail: {
-                stack.modifier(InspectorPane(lane: lane, model: model))
+                // The page between the columns keeps room to be read: past
+                // this the window grows or a column gives way, never it.
+                stack.frame(minWidth: ShellStackModel.mainMinWidth).modifier(InspectorPane(lane: lane, model: model))
             }
+            .onChange(of: width, initial: true) { _, width in model.fit(width: width) }
+            .onChange(of: model.inspectorURL(for: lane)) { model.fit(keeping: nil) }
         } else {
             drawn
                 // A launch that remembers a split makes its sidebar at once,
@@ -2253,13 +2422,14 @@ struct InspectorPane: ViewModifier {
     func body(content: Content) -> some View {
         content
             .inspector(isPresented: Binding(
-                get: { has && model.inspectorShown },
-                set: { if has { model.inspectorShown = $0 } }
+                get: { has && model.inspectorPresented },
+                set: { if has, $0 != model.inspectorPresented { model.showInspector($0) } }
             )) {
                 Group {
                     if let inspector = lane.inspector {
                         ShellScreenView(screen: inspector, fallbackColor: model.themeColor, toTop: true, underBar: true)
                             .id(ObjectIdentifier(inspector))
+                            .onGeometryChange(for: CGFloat.self, of: \.size.width) { if $0 > 0 { model.inspectorWidth = $0 } }
                     } else {
                         Color.clear
                     }
@@ -2271,10 +2441,10 @@ struct InspectorPane: ViewModifier {
                 // chrome, which toggles this one (`ScreenChrome`).
                 if has, model.mainScreen(of: lane).state?.header?.inspector == nil {
                     ToolbarItem(placement: .primaryAction) {
-                        Button { model.inspectorShown.toggle() } label: {
-                            Label(model.inspectorShown ? "Hide details" : "Show details", systemImage: "sidebar.right")
+                        Button { model.showInspector(!model.inspectorPresented) } label: {
+                            Label(model.inspectorPresented ? "Hide details" : "Show details", systemImage: "sidebar.right")
                         }
-                        .help(model.inspectorShown ? "Hide details" : "Show details")
+                        .help(model.inspectorPresented ? "Hide details" : "Show details")
                     }
                 }
             }
@@ -2923,7 +3093,7 @@ struct ScreenChrome: ViewModifier {
                 if model.wideLayout, !presented, let fold = header?.inspector {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
-                            if model.hasInspectorPane(screen) { model.inspectorShown.toggle() }
+                            if model.hasInspectorPane(screen) { model.showInspector(!model.inspectorPresented) }
                             else { screen.activate(item: fold.id) }
                         } label: {
                             Label(fold.label, systemImage: ShellIconMap.symbol(for: "inspector"))
