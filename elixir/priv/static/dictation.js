@@ -34,6 +34,11 @@
 //   d.sent()              // call as the form sends: listening goes on, into an empty box
 //   d.destroy()           // the page goes: listening goes on, for the next page
 //
+// Also exported: keepListening(from, to) for LiveView's onBeforeElUpdated;
+// saidSince(lastFinal, lastVolatile) for a page that keeps what is said
+// after it went (onLeave); sharesMicrophone() where the page should play
+// no sound of its own while listening.
+//
 // On the mic: data-state (idle | preparing | downloading | listening |
 // stopping), data-hearing (a voice now), data-connecting (a microphone being
 // opened), --level 0..1. On the root: data-hearing and --voice-level.
@@ -148,6 +153,50 @@ export const engine = () => {
 // session, and listening with it.
 let ears = null, hush = null
 const silentHere = () => !!window.webkit?.messageHandlers?.shell && navigator.maxTouchPoints > 0
+
+// Whether a page's own sound shares the app's audio session with the
+// microphone here (the app on an iPhone or an iPad). Where it does, a page
+// plays nothing of its own while dictation listens: opening, playing or
+// suspending its sound can take the session from the microphone.
+export const sharesMicrophone = silentHere
+
+// What the page marks while listening (data-dictating, data-hearing,
+// --level) the server knows nothing of: a LiveView patch to the box's
+// element would take them away. Keep them, from LiveView's
+// `dom.onBeforeElUpdated(from, to)`.
+export const keepListening = (from, to) => {
+  for (const name of ["data-dictating", "data-hearing"]) {
+    if (from.hasAttribute?.(name)) to.setAttribute(name, "")
+  }
+  const level = from.style?.getPropertyValue("--level")
+  if (level) to.style.setProperty("--level", level)
+}
+
+// The first `n` words of `text` gone, and where the rest begins.
+const past = (text, n) => {
+  const re = /\S+/g
+  let m, end = 0
+  for (let i = 0; i < n && (m = re.exec(text)); i++) end = re.lastIndex
+  return text.slice(end)
+}
+const count = text => (text.match(/\S+/g) || []).length
+
+// For a page that keeps what is said after it went (onLeave's
+// {lastFinal, lastVolatile}): a function of each later transcript
+// (final, volatile) to only the words the box did not already hold. The
+// guess shown at the time counts as held once it settles.
+export const saidSince = (lastFinal, lastVolatile) => {
+  let skipFinal = lastFinal.length, skipWords = count(lastVolatile)
+  return (final, volatile) => {
+    let settled = final.slice(skipFinal)
+    if (skipWords && count(settled) >= skipWords) {
+      skipFinal = final.length - past(settled, skipWords).length
+      skipWords = 0
+      settled = final.slice(skipFinal)
+    }
+    return (skipWords ? past(settled + volatile, skipWords) : settled + volatile).trim()
+  }
+}
 const prime = () => {
   if (silentHere()) return
   try {
@@ -462,15 +511,6 @@ export const dictate = ({
     words = text
     render()
   }
-
-  // The first `n` words of `text` gone, and where the rest begins.
-  const past = (text, n) => {
-    const re = /\S+/g
-    let m, end = 0
-    for (let i = 0; i < n && (m = re.exec(text)); i++) end = re.lastIndex
-    return text.slice(end)
-  }
-  const count = text => (text.match(/\S+/g) || []).length
 
   const heard = (final, volatile) => {
     lastFinal = final

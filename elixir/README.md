@@ -29,6 +29,14 @@ and its stylesheet, `priv/static/dictation.css` beside it (or copy it and
 restyle). See the
 head of `priv/static/dictation.js` for the options and hooks.
 
+Beside them, `priv/static/shell.js` has the small pieces every page in the
+shell ends up needing: `settle({page, pinned})` puts back a page that fills
+its window after WebKit moved it for the keyboard, and `openOutside(url)`
+opens an https address in the system's browser (a new tab in a browser).
+`dictation.js` also exports `keepListening` (for LiveView's
+`onBeforeElUpdated`), `saidSince` (for a page that keeps words said after it
+went) and `sharesMicrophone`.
+
 In a browser there is no dictation. Pass `app: {link, note}` and, on a Mac,
 an iPhone or an iPad, the microphone shows crossed out and opens the page in
 your app instead: `link` is your app's URL with `{url}` for the page's
