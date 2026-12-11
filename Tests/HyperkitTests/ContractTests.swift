@@ -1319,6 +1319,17 @@ final class RestoredPlaceTests: XCTestCase {
     }
     private func fresh() -> UserDefaults { UserDefaults(suiteName: "HyperkitTests.place.\(UUID().uuidString)")! }
 
+    func testAPlaceIsCarriedToAnotherAddressOfTheSameServer() {
+        let d = fresh()
+        d.set("https://x.test/agents", forKey: ShellStackModel.rememberedURLKey)
+        d.set(["https://x.test/agents/2?tab=a", "https://other.test/agents/3"], forKey: ShellStackModel.rememberedPathKey)
+        ShellStackModel.movePlace(in: d, from: URL(string: "https://x.test")!, to: URL(string: "https://10.0.0.5:4040")!)
+        XCTAssertEqual(d.string(forKey: ShellStackModel.rememberedURLKey), "https://10.0.0.5:4040/agents")
+        // Only what was at the old address moves.
+        XCTAssertEqual(d.stringArray(forKey: ShellStackModel.rememberedPathKey),
+                       ["https://10.0.0.5:4040/agents/2?tab=a", "https://other.test/agents/3"])
+    }
+
     func testTheTopThreePushedScreensAreSavedAndPushedAgainTopFirst() {
         let d = fresh()
         let m = model(d)

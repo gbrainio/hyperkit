@@ -1152,6 +1152,29 @@ public final class ShellStackModel: ObservableObject {
     /// How many pushed screens a launch restores: the top ones.
     public static let rememberedDepth = 3
 
+    /// Carry the remembered place from one origin to another, for an app
+    /// whose one server is reached at more than one address (at home, and
+    /// through a relay): the pages are the same pages, so a stack made at
+    /// `new` opens where the one at `old` was. Call it before making that
+    /// stack, on the defaults it will be given.
+    public static func movePlace(in defaults: UserDefaults, from old: URL, to new: URL) {
+        func moved(_ text: String) -> String {
+            guard let url = URL(string: text), url.isSameOrigin(as: old),
+                  var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            else { return text }
+            parts.scheme = new.scheme
+            parts.host = new.host
+            parts.port = new.port
+            return parts.url?.absoluteString ?? text
+        }
+        for key in [rememberedURLKey, rememberedTopKey] {
+            if let saved = defaults.string(forKey: key) { defaults.set(moved(saved), forKey: key) }
+        }
+        if let saved = defaults.stringArray(forKey: rememberedPathKey) {
+            defaults.set(saved.map(moved), forKey: rememberedPathKey)
+        }
+    }
+
     /// The URL a cold start loads as the main lane's root: the remembered
     /// one when it is this origin's (a dev build pointed elsewhere, or a
     /// changed origin, starts at the root), else the origin itself.
