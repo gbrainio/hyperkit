@@ -42,18 +42,23 @@ final class ShellPreview: NSObject {
 
     /// Fetch `urls` (already known to be the app's own) and show them, opened
     /// at `index`. A file that does not come is left out; if the one pressed
-    /// does not come, nothing is shown. `answer` meets the server's
-    /// challenges as the page's web view does: a server known by its pinned
-    /// certificate (`ShellConfiguration.trustServer`) is trusted here too.
+    /// does not come, nothing is shown.
+    ///
+    /// Each is fetched by the page's own web view (`WKDownload`), so it goes
+    /// as the page's requests do: with its cookies, its server's certificate
+    /// answered by `answer` as the page's is (a server known by its pinned
+    /// key, `ShellConfiguration.trustServer`), and under the app's allowance
+    /// for web content. A URLSession of its own had none of that: a server
+    /// with its own certificate, reached anywhere but the local network,
+    /// refused every file and nothing opened (0.34.0).
     static func show(_ urls: [URL], at index: Int, frames: [URL: CGRect] = [:], from webView: WKWebView,
                      answer: Answer? = nil) {
         guard urls.indices.contains(index) else { return }
         let (wanted, pressed) = nearest(urls, to: index)
         Task { @MainActor in
-            let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
             let folder = FileManager.default.temporaryDirectory
                 .appendingPathComponent("preview-" + UUID().uuidString, isDirectory: true)
-            let fetched = await fetch(wanted, cookies: cookies, into: folder, answer: answer)
+            let fetched = await fetch(wanted, from: webView, into: folder, answer: answer)
             guard let first = fetched[pressed] else {
                 try? FileManager.default.removeItem(at: folder)
                 return
@@ -78,62 +83,73 @@ final class ShellPreview: NSObject {
         return (Array(urls[from..<from + most]), index - from)
     }
 
-    /// The cookies a request to `url` carries, of those the page's store holds.
-    static func cookies(_ all: [HTTPCookie], for url: URL) -> [HTTPCookie] {
-        guard let host = url.host?.lowercased() else { return [] }
-        let path = url.path.isEmpty ? "/" : url.path
-        return all.filter { cookie in
-            let domain = cookie.domain.lowercased()
-            let bare = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
-            let hostFits = host == bare || (domain.hasPrefix(".") && host.hasSuffix("." + bare))
-            let pathFits = path == cookie.path || path.hasPrefix(cookie.path.hasSuffix("/") ? cookie.path : cookie.path + "/")
-                || cookie.path == "/"
-            return hostFits && pathFits && (!cookie.isSecure || url.scheme == "https")
-        }
-    }
-
-    /// A download's challenges, answered by the screen.
-    final class Trust: NSObject, URLSessionDelegate, @unchecked Sendable {
-        let answer: Answer
-        init(_ answer: @escaping Answer) { self.answer = answer }
-
-        func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
-            async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-            await answer(challenge)
-        }
-    }
-
-    static func fetch(_ urls: [URL], cookies: [HTTPCookie], into folder: URL,
-                      answer: Answer? = nil) async -> [Int: URL] {
-        // Without the screen's answer a server with its own certificate
-        // refuses every download, and nothing is shown.
-        let session = URLSession(configuration: .ephemeral, delegate: answer.map(Trust.init), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        return await withTaskGroup(of: (Int, URL?).self) { group in
+    /// Every file at once, each into a folder of its own (two may share a
+    /// name), by where it stood in `urls`.
+    static func fetch(_ urls: [URL], from webView: WKWebView, into folder: URL,
+                      answer: Answer?) async -> [Int: URL] {
+        await withTaskGroup(of: (Int, URL?).self) { group in
             for (index, url) in urls.enumerated() {
-                var request = URLRequest(url: url)
-                for (field, value) in HTTPCookie.requestHeaderFields(with: Self.cookies(cookies, for: url)) {
-                    request.setValue(value, forHTTPHeaderField: field)
-                }
-                group.addTask {
-                    guard let (temporary, response) = try? await session.download(for: request),
-                          let http = response as? HTTPURLResponse, http.statusCode == 200
-                    else { return (index, nil) }
-                    // Each in a folder of its own: two files may share a name.
-                    let own = folder.appendingPathComponent(String(index), isDirectory: true)
-                    let name = await ShellScreen.fileName(
-                        response.suggestedFilename ?? url.lastPathComponent, type: response.mimeType)
-                    let file = own.appendingPathComponent(name)
-                    do {
-                        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-                        try FileManager.default.moveItem(at: temporary, to: file)
-                        return (index, file)
-                    } catch { return (index, nil) }
+                let own = folder.appendingPathComponent(String(index), isDirectory: true)
+                group.addTask { @MainActor in
+                    (index, await Fetch.file(url, by: webView, into: own, answer: answer))
                 }
             }
             var found: [Int: URL] = [:]
             for await (index, file) in group { if let file { found[index] = file } }
             return found
+        }
+    }
+
+    /// One file, downloaded by the page's web view. Only a 200 is kept: a
+    /// page the server sends instead (its door, an error) is not a file.
+    @MainActor
+    final class Fetch: NSObject, WKDownloadDelegate {
+        private let folder: URL
+        private let answer: Answer?
+        private var file: URL?
+        private var done: CheckedContinuation<URL?, Never>?
+
+        private init(folder: URL, answer: Answer?) {
+            self.folder = folder
+            self.answer = answer
+        }
+
+        static func file(_ url: URL, by webView: WKWebView, into folder: URL, answer: Answer?) async -> URL? {
+            let fetch = Fetch(folder: folder, answer: answer)
+            return await withCheckedContinuation { done in
+                fetch.done = done
+                webView.startDownload(using: URLRequest(url: url)) { download in
+                    download.delegate = fetch
+                }
+            }
+        }
+
+        func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                      suggestedFilename: String) async -> URL? {
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                finish(nil)
+                return nil
+            }
+            do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+            catch { finish(nil); return nil }
+            let file = folder.appendingPathComponent(ShellScreen.fileName(suggestedFilename, type: response.mimeType))
+            self.file = file
+            return file
+        }
+
+        func download(_ download: WKDownload, respondTo challenge: URLAuthenticationChallenge)
+            async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            await answer?(challenge) ?? (.performDefaultHandling, nil)
+        }
+
+        func downloadDidFinish(_ download: WKDownload) { finish(file) }
+
+        func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { finish(nil) }
+
+        private func finish(_ file: URL?) {
+            guard let done else { return }
+            self.done = nil
+            done.resume(returning: file)
         }
     }
 

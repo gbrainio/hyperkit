@@ -2858,46 +2858,17 @@ final class ExtensionTests: XCTestCase {
     }
 
     /// A server known by its own certificate refused every file Quick Look
-    /// asked for (0.34.0): the download had none of the screen's trust.
-    @MainActor func testAFileToLookAtIsFetchedWithTheScreensAnswerToItsServer() async throws {
-        final class Sender: NSObject, URLAuthenticationChallengeSender {
-            func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
-            func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
-            func cancel(_ challenge: URLAuthenticationChallenge) {}
-        }
-        let challenge = URLAuthenticationChallenge(
-            protectionSpace: URLProtectionSpace(host: "x.test", port: 443, protocol: "https", realm: nil,
-                                                authenticationMethod: NSURLAuthenticationMethodServerTrust),
-            proposedCredential: nil, previousFailureCount: 0, failureResponse: nil, error: nil, sender: Sender())
-        var asked = 0
-        let trust = ShellPreview.Trust { _ in asked += 1; return (.cancelAuthenticationChallenge, nil) }
-        let (disposition, _) = await trust.urlSession(URLSession.shared, didReceive: challenge)
-        XCTAssertEqual(asked, 1)
-        XCTAssertEqual(disposition, .cancelAuthenticationChallenge)
-        // The screen hands its own answer over.
-        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+    /// asked for (0.34.0, and 0.34.1 through a relay, outside the app's
+    /// allowance for web content): the files are now the web view's own
+    /// downloads, answered as its pages are.
+    func testAFileToLookAtIsTheWebViewsOwnDownloadAnsweredAsItsPagesAre() throws {
+        let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/Hyperkit/ShellScreen.swift"), encoding: .utf8)
-        XCTAssertTrue(source.contains("await self?.answer(challenge)"))
-    }
-
-    func testAFetchedFileCarriesThePagesCookiesForItsHostAndPath() {
-        func cookie(_ name: String, domain: String, path: String = "/", secure: Bool = false) -> HTTPCookie {
-            var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: "v", .domain: domain, .path: path]
-            if secure { properties[.secure] = "TRUE" }
-            return HTTPCookie(properties: properties)!
-        }
-        let all = [
-            cookie("session", domain: "x.test"),
-            cookie("wide", domain: ".x.test"),
-            cookie("other", domain: "y.test"),
-            cookie("deep", domain: "x.test", path: "/admin"),
-            cookie("safe", domain: "x.test", secure: true),
-        ]
-        let names = { (url: String) in ShellPreview.cookies(all, for: URL(string: url)!).map(\.name).sorted() }
-        XCTAssertEqual(names("http://x.test/files/a.png"), ["session", "wide"])
-        XCTAssertEqual(names("https://sub.x.test/a.png"), ["wide"])
-        XCTAssertEqual(names("https://x.test/admin/a.png"), ["deep", "safe", "session", "wide"])
+        let preview = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellPreview.swift"), encoding: .utf8)
+        XCTAssertTrue(preview.contains("webView.startDownload(using: URLRequest(url: url))"))
+        XCTAssertFalse(preview.contains("URLSession("))
+        let screen = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellScreen.swift"), encoding: .utf8)
+        XCTAssertTrue(screen.contains("await self?.answer(challenge)"))
     }
 
     func testAWideWindowsCentredTitleStandsOverWhatIsBetweenThePagesColumns() {
