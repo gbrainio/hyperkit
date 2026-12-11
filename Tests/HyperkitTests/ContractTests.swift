@@ -1248,10 +1248,20 @@ final class ResumeWhereYouWereTests: XCTestCase {
 final class BarAndResumeTests: XCTestCase {
     func testScrollingDownFoldsTheBarAndUpUnfoldsIt() {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false // a phone's bar
         XCTAssertFalse(model.barMinimized)
         model.root.receive(["kind": "scroll", "down": true])
         XCTAssertTrue(model.barMinimized)
         model.root.receive(["kind": "scroll", "down": false])
+        XCTAssertFalse(model.barMinimized)
+    }
+
+    /// A wide window has no bar to fold: scrolling changes nothing in it
+    /// (folding anyway redrew the window, and its inspector jumped).
+    func testAWideWindowIgnoresScrolling() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = true
+        model.root.receive(["kind": "scroll", "down": true])
         XCTAssertFalse(model.barMinimized)
     }
 
@@ -1260,6 +1270,7 @@ final class BarAndResumeTests: XCTestCase {
     /// account switch the bar sat folded on a page nobody had scrolled).
     func testANewDocumentOrAnotherLaneUnfoldsTheBar() {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false // a phone's bar
         model.root.receive(["kind": "state", "url": "https://x.test/users/1/workspaces", "values": [:], "tabs": hubTabs, "header": NSNull()])
         model.root.receive(["kind": "scroll", "down": true])
         XCTAssertTrue(model.barMinimized)

@@ -595,6 +595,12 @@ platform's own apps do, and brings them back in turn as it widens. What a
 person folded or closed stays so; a column a person opens where it does not
 fit is kept, and the other gives way.
 
+**What stands behind a pane.** Each pane is painted behind with its own page's
+background, as WebKit reads it from the page, so a column resized faster than
+its page redraws shows the page's colour at its edge. Nothing to declare: give
+the pane's page a background of its own (a sidebar meant to show the platform's
+material keeps a transparent one, and its column is painted with nothing).
+
 **Before the root has answered.** The app remembers the sidebar the last root
 of this server declared and opens split at launch, before the page says.
 A root that does not answer (no server, no network) gets no split, and a root

@@ -634,6 +634,10 @@ public final class ShellStackModel: ObservableObject {
 
 
     func pageScrolled(down: Bool) {
+        // A wide window has no bar to fold. Folding it anyway redrew the
+        // window on every change of direction, and its split's inspector
+        // jumped to its widest and back.
+        guard !wideLayout else { return }
         if barMinimized != down { barMinimized = down }
     }
 
@@ -1985,7 +1989,8 @@ public final class ShellStackModel: ObservableObject {
                 }
                 self.tellPanes(after: s)
                 self.remember(state, of: s)
-                self.rememberThemeColors(state.themeColors)
+                // The window's colour at launch is a main page's, never a pane's.
+                if s.pane == nil { self.rememberThemeColors(state.themeColors) }
                 // A lane root left the section its lanes belonged to (‹ out
                 // of a workspace to the hub, from whichever tab): a document
                 // with no tabs. The other lanes are that section's tab
@@ -3436,7 +3441,8 @@ public struct ShellScreenView: View {
                 screen.setTopInset(inset)
             }
         .background(
-            (clear ? Color.clear : (screen.state?.themeColor.flatMap(Color.cssHex)
+            (clear ? Color.clear : (screen.pageBackground
+                ?? screen.state?.themeColor.flatMap(Color.cssHex)
                 ?? fallbackColor
                 ?? Color.platformBackground))
                 .ignoresSafeArea()
@@ -3724,3 +3730,4 @@ extension Color {
         )
     }
 }
+

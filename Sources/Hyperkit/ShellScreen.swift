@@ -784,6 +784,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// (`shell-pane`, `shell-pane-sidebar`).
     public var pane: String?
 
+    /// A pane's page's own background, as WebKit sampled it.
+    @Published public private(set) var pageBackground: Color?
+
     /// The container's current chrome inset (physical bottom edge → top of
     /// the glass bar; 0 while the keyboard has the bar's place). Owned and
     /// kept current by the stack model — the container MEASURES its chrome,
@@ -958,6 +961,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         documentPending = false
         navigating = false
         self.state = state
+        // A pane is painted behind with its own page's colour, as WebKit
+        // reads it from the page: a column resized faster than the page
+        // redraws shows that, not the window's or the main page's.
+        if pane != nil { pageBackground = Color(webView.underPageBackgroundColor) }
         updateProbe(state)
         onEvent?(self, .state(state))
         // Ack per state delivery, not via SwiftUI onChange — two successive
