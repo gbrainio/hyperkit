@@ -9,6 +9,20 @@ import UniformTypeIdentifiers
 public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     public let id = UUID()
     public let webView: WKWebView
+    #if os(iOS)
+    private var restWatch: NSKeyValueObservation?
+
+    /// Where a document that fits its view stays: at rest (`restWatch`).
+    static func holdAtRest(_ view: UIScrollView) {
+        guard view.zoomScale <= view.minimumZoomScale + 0.001 else { return }
+        let inset = view.adjustedContentInset
+        let room = view.contentSize.height + inset.top + inset.bottom - view.bounds.height
+        let wide = view.contentSize.width + inset.left + inset.right - view.bounds.width
+        guard room <= 1, wide <= 1 else { return }
+        let rest = CGPoint(x: -inset.left, y: -inset.top)
+        if view.contentOffset != rest { view.contentOffset = rest }
+    }
+    #endif
     // internal(set): a contract test stands a document up without a web view.
     @Published public internal(set) var state: ShellState?
     /// Set once native chrome for this screen is confirmed on screen; only
@@ -374,6 +388,19 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // account's pages. The native pop of a pushed
         // screen is untouched.
         webView.allowsBackForwardNavigationGestures = false
+        #if os(iOS)
+        // A page that fits its window (an app shell whose parts scroll
+        // themselves) has a document with nowhere to go, yet WebKit still
+        // moves it: to "reveal" a field above the keys in a view that
+        // already ends at them, leaving a blank band under the page, or
+        // rubber-banding the whole page under a drag. The document's own
+        // scroll view is held at rest, in the same moment it is moved, so
+        // nothing is drawn out of place and no page script has to put it
+        // back. A longer page, or one zoomed in, scrolls as ever.
+        restWatch = webView.scrollView.observe(\.contentOffset, options: [.new]) { view, _ in
+            MainActor.assumeIsolated { ShellScreen.holdAtRest(view) }
+        }
+        #endif
         for type in offered { self.extensions[type.kind] = type.init(page: webView) }
         // A link held down previews where it goes, in a screen of the
         // stack's own (`UISink`, `peek`). WebKit's own preview is never
