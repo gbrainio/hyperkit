@@ -177,7 +177,15 @@ navigate {href, present: "push" | "sheet" | "popover" | "dismiss" | "external",
 
 prewarm  {href}   — finger-down on a push link; the stack may begin loading
                     the destination before the click completes
+
+bus      {to, name, detail}   — shellBus.post from a page in a pane of a
+                    wide window's split (0.31): native routes it to the
+                    other panes of that window and nowhere else; files in
+                    detail arrive packed as base64
 ```
+
+(The probes, a press that is felt and the held-link preview post kinds of
+their own too; they carry readings and requests, never policy.)
 
 **Values cross the waist platform-neutral.** The bridge normalizes before
 posting: query values marked `kind: "color"` are rasterized through a 1×1
@@ -211,6 +219,11 @@ and in a plain browser the attribute is inert and the link works as it always di
 shell.activate(target)          // click the anchor for a tab/menu item, by id
 shell.configure({suspended?, insets?, ack?})
 ```
+
+Panes (0.31) add two more, both page-generic: `__lvShellDeliver({from, name,
+detail})` hands a bus message to a pane's page as a `shell:message` event, and
+`__lvShellGo(href)` takes the main pane somewhere in place, by clicking a
+hidden link as the page's own would be clicked, when a sidebar row is picked.
 
 `activate` is how every native control acts on content (§4's first arrow). `configure`
 carries the client-owned facts: suspend/resume (→ `liveSocket.disconnect()` /

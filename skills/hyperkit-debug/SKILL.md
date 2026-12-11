@@ -49,6 +49,19 @@ note the original lines somewhere first. After changing the pin, clear the
 resolved-packages file and the derived source packages, or the old version
 is built.
 
+## Native columns
+
+- A column of a split (a pane) moving or jumping is the frame's, not the page's:
+  a `ResizeObserver` in the page sees nothing while the column around it
+  changes. Log the native widths instead (`onGeometryChange` on the column,
+  appended to a file), make it happen, and read the log. Take it out after.
+- Anything that redraws the whole stack (a published value with an
+  `.animation` on the root) relays the split out: look for state a phone needs
+  that a wide window changes for nothing. The inspector jumping to its widest
+  on every change of scroll direction was the phone's bar folding.
+- A programmatic resize of the window (`setFrame`) skips its minimum size:
+  check what gives way with the mouse.
+
 ## Simulator traps
 
 - A launch argument such as `-someKey value` overrides the stored default of

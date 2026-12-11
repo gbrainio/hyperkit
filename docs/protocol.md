@@ -1160,3 +1160,6 @@ Open the app against your server and confirm:
 5. Back from a pushed screen returns to the screen beneath, scrolled where it
    was.
 6. The same pages work in Safari with nothing native around them.
+7. If you declare panes: on a Mac each column is its own page, a sidebar row
+   moves the main pane in place, and narrowing the window puts the inspector
+   away, then folds the sidebar, with the main pane's title still there.

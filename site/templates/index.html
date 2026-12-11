@@ -144,6 +144,8 @@
         <tr><td><code>data-shell-menu</code></td><td>a <code>&lt;nav&gt;</code> of links (optionally <code>role="group"</code> sections)</td><td>a native menu under the bar's title; a title that is a link is a button that clicks it</td></tr>
         <tr><td><code>data-shell-heading</code>, <code>data-shell-mark</code></td><td>the page</td><td>the large title, and the picture beside the bar's title</td></tr>
         <tr><td><code>data-shell-sidebar</code></td><td>the page's own sidebar</td><td>on a wide window its links switch the detail in place instead of pushing (the id <code>facet-rail</code> is read the same way, as legacy)</td></tr>
+        <tr><td><code>data-shell-pane</code></td><td>the page's sidebar or trailing column</td><td>on a Mac or a wide iPad, that column is a page of its own at that address, drawn in the platform's split (<a href="#panes">panes</a>)</td></tr>
+        <tr><td><code>shellBus.post(to, name, detail)</code>, <code>shell:message</code></td><td>script, in the app</td><td>a message to another pane of the window, files and all, on the device</td></tr>
         <tr><td><code>X-Shell-Minimum-Build</code></td><td>response header</td><td>the oldest app build the server still serves</td></tr>
       </tbody>
     </table>
@@ -195,7 +197,41 @@
     </li>
     <li>
       <h3>What it costs</h3>
-      <p>A web view and a live connection kept open for each one. A browser ignores the attribute, and an app on 0.2.0 or earlier loads the popover when it is tapped. Not there yet: the same screen as a wide window's leading column, beside the page.</p>
+      <p>A web view and a live connection kept open for each one. A browser ignores the attribute, and an app on 0.2.0 or earlier loads the popover when it is tapped. For a column beside the page on a wide window, see <a href="#panes">panes</a>.</p>
+    </li>
+  </ol>
+</section>
+
+<!-- §7. Panes: a wide window's columns as pages of their own. -->
+<section class="section" id="panes" aria-labelledby="panes-title">
+  <header class="section-head">
+    <p class="num">§7</p>
+    <h2 id="panes-title">Panes</h2>
+    <p>On a Mac or a wide iPad, the page's sidebar and its trailing column can be the platform's own: a sidebar a person drags wider and folds away, an inspector with its own show and hide, the window's toolbar over all three. Each column is your page at an address of its own, in a web view of its own. A phone and a browser are unchanged.</p>
+  </header>
+  <ol class="legend">
+    <li>
+      <h3>The columns say where they live</h3>
+      <p>Mark the columns you already render, and hide the page's copies where the app draws them.</p>
+<pre><code><span class="t">&lt;aside</span> <span class="a">data-shell-sidebar</span> <span class="a">data-shell-pane</span>=<span class="s">"/threads"</span><span class="t">&gt;</span>…<span class="t">&lt;/aside&gt;</span>
+<span class="t">&lt;main&gt;</span>…<span class="t">&lt;/main&gt;</span>
+<span class="t">&lt;aside</span> <span class="a">data-shell-inspector</span> <span class="a">data-shell-pane</span>=<span class="s">"/threads/7/details"</span><span class="t">&gt;</span>…<span class="t">&lt;/aside&gt;</span>
+
+html.shell-panes [data-shell-pane] { display: none; }</code></pre>
+    </li>
+    <li>
+      <h3>The panes talk on the device</h3>
+      <p>A file dropped on a sidebar row, handed to the main pane's form, with no server between them. The app tells each pane where the main one is.</p>
+<pre><code>shellBus.post(<span class="s">"main"</span>, <span class="s">"files"</span>, {row: <span class="s">"r7"</span>, files})
+addEventListener(<span class="s">"shell:message"</span>, e =&gt; …)</code></pre>
+    </li>
+    <li>
+      <h3>The window decides the rest</h3>
+      <p>A sidebar row takes the main pane there in place; the inspector follows the main page. As the window narrows the inspector gives way, then the sidebar, and they come back as it widens.</p>
+    </li>
+    <li>
+      <h3>What it costs</h3>
+      <p>It is a leaky abstraction, paid in your templates: each column has to render at its own address, apart from the page beside it. The shortcut, a pane with no address, loads the whole page again and shows one column. The price is real and paid once, and a window that is the platform's own is worth it.</p>
     </li>
   </ol>
 </section>
@@ -203,7 +239,7 @@
 <!-- The prompt: the quickest way in is to hand the work to a coding agent. -->
 <section class="section" id="prompt" aria-labelledby="prompt-title">
   <header class="section-head">
-    <p class="num">§7</p>
+    <p class="num">§8</p>
     <h2 id="prompt-title">Start with a prompt</h2>
     <p class="lede">Paste this into the coding agent you use, in your web app's repository. It reads the guide and the protocol, marks up the navigation you already render, makes the Xcode project and checks the result.</p>
   </header>
@@ -217,7 +253,7 @@
 <!-- §4. From nothing to a running app. -->
 <section class="section" id="start" aria-labelledby="start-title">
   <header class="section-head">
-    <p class="num">§8</p>
+    <p class="num">§9</p>
     <h2 id="start-title">Quick start</h2>
   </header>
   <div class="steps">
@@ -262,7 +298,7 @@
      look for first. -->
 <section class="section" aria-labelledby="fail-title">
   <header class="section-head">
-    <p class="num">§9</p>
+    <p class="num">§10</p>
     <h2 id="fail-title">When it goes wrong, it is a browser</h2>
   </header>
   <ul class="facts">
@@ -277,7 +313,7 @@
      doesn't do yet. -->
 <section class="section" id="status" aria-labelledby="status-title">
   <header class="section-head">
-    <p class="num">§10</p>
+    <p class="num">§11</p>
     <h2 id="status-title">Status</h2>
     <p>Hyperkit runs the GBrain apps on the App Store today. It is early as a library: the API will move, and a few examples in its comments still read like the app it grew up in.</p>
   </header>
@@ -288,6 +324,7 @@
         <li>Tabs as separate navigation stacks, pushes, sheets, popovers</li>
         <li>The native header, toolbar items and large titles</li>
         <li>iPhone, iPad at every size, and the Mac</li>
+        <li>A native split on the Mac and a wide iPad: a sidebar to resize and fold, an inspector, and a bus between the panes</li>
         <li>Dark mode, read from the page's own background</li>
         <li>Offline, timed-out and update screens</li>
       </ul>

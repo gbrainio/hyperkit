@@ -31,6 +31,16 @@ Walk `docs/protocol.md` section 9, in order, and screenshot each:
 - Light and dark: the bar's colours, `accent-color` tint, the launch colour.
 - A wide window (iPad landscape or Mac): the page keeps its masthead and rails;
   the toolbar has the title and sections.
+- Panes, if the page declares them (`data-shell-pane`), on a Mac or a
+  full-width iPad:
+  - three columns, and the page's own copies hidden from the first frame;
+  - a sidebar row takes the main pane there in place, and the inspector
+    follows the main page;
+  - drag the window narrower by hand: the inspector goes, then the sidebar
+    folds, and the main pane keeps its title; widen and they come back;
+  - scroll the main pane up and down: no column moves;
+  - fold the sidebar: the page's title clears the window's buttons;
+  - a message on `shellBus` from the sidebar arrives in the main pane.
 
 The simulator's appearance setting changes what the bar draws: a page that
 does not follow dark mode looks wrong in a dark simulator. Check the setting
