@@ -3087,6 +3087,17 @@ final class ExtensionTests: XCTestCase {
         XCTAssertTrue(ShellScreen.previewFiles(message, origin: nil).0.isEmpty)
     }
 
+    /// A wide Mac window's split showed a push as a column of its own, and
+    /// a pop left the column standing over a root gone from the window: the
+    /// app stuck on the popped page until it was quit. The split's stack is
+    /// made again for every path.
+    func testASplitsStackIsMadeAgainForEveryPath() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let stack = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellStack.swift"), encoding: .utf8)
+        XCTAssertTrue(stack.contains("stack.id(lane.path.map(ObjectIdentifier.init))"))
+    }
+
     func testALookTakesTheFilesNearestTheOnePressed() {
         let urls = (0..<100).map { URL(string: "https://x.test/\($0).png")! }
         let (near, at) = ShellPreview.nearest(urls, to: 90)

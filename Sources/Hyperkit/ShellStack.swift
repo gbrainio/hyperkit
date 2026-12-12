@@ -2359,7 +2359,14 @@ struct LaneView: View {
             } detail: {
                 // The page between the columns keeps room to be read: past
                 // this the window grows or a column gives way, never it.
-                stack.frame(minWidth: ShellStackModel.mainMinWidth).modifier(InspectorPane(lane: lane, model: model))
+                // Made again whenever its path changes. In a split the stack
+                // shows a push as a column of its own, and a pop (the
+                // window's ‹, a sidebar row taking the main screen back to
+                // its root) emptied the path but left that column standing:
+                // the popped page stayed, over a root no longer in the
+                // window, until the app was quit (macOS 26).
+                stack.id(lane.path.map(ObjectIdentifier.init))
+                    .frame(minWidth: ShellStackModel.mainMinWidth).modifier(InspectorPane(lane: lane, model: model))
             }
             .onChange(of: width, initial: true) { _, width in model.fit(width: width) }
             .onChange(of: model.inspectorURL(for: lane)) { model.fit(keeping: nil) }
