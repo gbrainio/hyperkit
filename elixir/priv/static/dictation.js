@@ -529,10 +529,14 @@ export const dictate = ({
   }
 
   let stopTimer = null
-  const finish = () => {
+  // The end is heard only when the person ended it (a press: "stopped",
+  // "cancelled"). A screen locked, a Mac asleep, a silence or another
+  // session taking the microphone end it quietly: a chime with no press
+  // behind it is a sound nobody can place.
+  const finish = (reason = "stopped") => {
     clearTimeout(stopTimer)
     if (holder === me) holder = null
-    if (session) chime("off")
+    if (session && (reason === "stopped" || reason === "cancelled")) chime("off")
     if (session) onEnd()
     session?.detach()
     session = null
@@ -589,7 +593,7 @@ export const dictate = ({
     else if (e.type === "end") {
       // A session that ended on its own keeps what it settled on.
       if (e.reason !== "cancelled" && e.text != null) heard(e.text, "")
-      finish()
+      finish(e.reason)
     }
   }
 

@@ -3190,3 +3190,24 @@ final class ExtensionTests: XCTestCase {
         XCTAssertTrue(ShellScreen.previewFrames(["files": ["https://x.test/a.png"]]).isEmpty)
     }
 }
+
+final class DictationCueTests: XCTestCase {
+    /// Dictation's end is heard only when the person ended it: a phone's
+    /// power button heard a tone nobody could place (2026-12-13). And a
+    /// session that follows the person to another page ticks, from the app
+    /// (a page's own sound mid-session can take the microphone).
+    @MainActor func testDictationsEndIsHeardOnlyByHandAndASwitchTicks() throws {
+        XCTAssertTrue(ShellDictation.byHand("stopped"))
+        XCTAssertTrue(ShellDictation.byHand("cancelled"))
+        for quiet in ["asleep", "silence", "taken", "restarted", "error"] {
+            XCTAssertFalse(ShellDictation.byHand(quiet), quiet)
+        }
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/Extensions/Dictation/ShellDictation.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("guard endHeard else { break }"))
+        XCTAssertTrue(source.contains("if state == .listening { Self.cueSwitch() }"))
+        let page = try String(contentsOf: root.appendingPathComponent("elixir/priv/static/dictation.js"), encoding: .utf8)
+        XCTAssertTrue(page.contains("finish(e.reason)"))
+    }
+}

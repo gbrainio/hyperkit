@@ -208,7 +208,15 @@ public final class ShellDictation: ShellExtension {
     /// heard so far, which was the other page's.
     func claim(by page: WKWebView?) {
         guard state != .idle, let page else { return }
-        if let old = webView, old !== page { Self.post(["type": "handoff"], to: old) }
+        if let old = webView, old !== page {
+            Self.post(["type": "handoff"], to: old)
+            // Still listening, now here: the light tick, heard without
+            // looking. The app plays it, as it does the start and the end:
+            // a page's own sound mid-session can take the microphone.
+            #if os(iOS)
+            if state == .listening { Self.cueSwitch() }
+            #endif
+        }
         webView = page
         var body: [String: Any] = ["type": "claimed", "state": state.rawValue, "final": finalText, "volatile": volatileText]
         if let engineName { body["engine"] = engineName }
@@ -354,6 +362,7 @@ public final class ShellDictation: ShellExtension {
     func stop(reason: String) async {
         guard state != .idle, state != .stopping else { return }
         let run = generation
+        endHeard = Self.byHand(reason)
         set(.stopping)
         stopAudio()
         try? await analyzer?.finalizeAndFinishThroughEndOfInput()
@@ -365,6 +374,7 @@ public final class ShellDictation: ShellExtension {
     /// Ends at once and keeps nothing still on its way.
     func cancel(reason: String) {
         guard state != .idle else { return }
+        if state != .stopping { endHeard = Self.byHand(reason) }
         stopAudio()
         let analyzer = self.analyzer
         Task { await analyzer?.cancelAndFinishNow() }
@@ -372,6 +382,15 @@ public final class ShellDictation: ShellExtension {
         volatileText = ""
         end(reason: reason)
     }
+
+    /// Whether the end of this session is felt and heard: only when the
+    /// person ended it (the page's stop or cancel, a press). A phone locked,
+    /// a Mac asleep, a silence, another session taking the microphone or an
+    /// error end it quietly: a tone as the power button is pressed is a
+    /// sound with no reason anyone can see (2026-12-13).
+    private var endHeard = true
+
+    static func byHand(_ reason: String) -> Bool { reason == "stopped" || reason == "cancelled" }
 
     private func end(reason: String) {
         Self.log.notice("session ended: \(reason, privacy: .public)")
@@ -418,6 +437,7 @@ public final class ShellDictation: ShellExtension {
         let was = state
         state = next
         cue(from: was, to: next)
+        if next == .idle { endHeard = true }
         #if os(iOS)
         // A phone stays awake while it listens, as a call does: it never
         // locks itself on someone speaking. Locked by a press, it stops.
@@ -443,6 +463,7 @@ public final class ShellDictation: ShellExtension {
             Self.tone(.began)
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         case (.listening, .stopping), (.listening, .idle):
+            guard endHeard else { break }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             Self.tone(.ended)
         default:
@@ -464,6 +485,37 @@ public final class ShellDictation: ShellExtension {
         var systemSound: SystemSoundID { self == .began ? 1113 : 1114 }
         var file: URL { URL(fileURLWithPath: "/System/Library/Audio/UISounds/\(rawValue).caf") }
     }
+    /// Felt and heard as listening follows the person to another page: a
+    /// light tap and one short high tick, quieter than the start, as a
+    /// browser's page plays it (the extension's page module, `switch`).
+    static func cueSwitch() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        guard let player = try? AVAudioPlayer(data: tick) else { return }
+        play(player)
+    }
+
+    /// The tick: 1318.51 Hz (E6), up in 10 ms and ringing out over 90 ms,
+    /// as a short WAV made once.
+    private static let tick: Data = {
+        let rate = 44_100.0, length = 0.1, freq = 1318.51
+        let count = Int(rate * length)
+        var samples = Data(capacity: count * 2)
+        for i in 0..<count {
+            let t = Double(i) / rate
+            let envelope = t < 0.01 ? t / 0.01 : exp(-(t - 0.01) * 60)
+            let value = Int16(sin(2 * .pi * freq * t) * envelope * 0.35 * Double(Int16.max))
+            withUnsafeBytes(of: value.littleEndian) { samples.append(contentsOf: $0) }
+        }
+        var wav = Data()
+        func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { wav.append(contentsOf: $0) } }
+        wav.append(contentsOf: Array("RIFF".utf8)); put(UInt32(36 + samples.count))
+        wav.append(contentsOf: Array("WAVEfmt ".utf8)); put(UInt32(16)); put(UInt16(1)); put(UInt16(1))
+        put(UInt32(rate)); put(UInt32(rate * 2)); put(UInt16(2)); put(UInt16(16))
+        wav.append(contentsOf: Array("data".utf8)); put(UInt32(samples.count))
+        wav.append(samples)
+        return wav
+    }()
+
     /// The tone playing, held until it ends; the session is let go after it.
     private static var tonePlayer: AVAudioPlayer?
     private static var toneEnds: CFAbsoluteTime = 0
@@ -485,17 +537,28 @@ public final class ShellDictation: ShellExtension {
             AudioServicesPlaySystemSound(tone.systemSound)
             return
         }
+        if !play(player) { AudioServicesPlaySystemSound(tone.systemSound) }
+    }
+
+    /// Plays a cue on the app's audio session, mixed over what plays, and
+    /// holds it until it ends. False when it would not play.
+    @discardableResult
+    private static func play(_ player: AVAudioPlayer) -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playAndRecord {
+            try? session.setCategory(
+                .playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+        }
+        guard (try? session.setActive(true)) != nil else { return false }
         player.volume = toneVolume
         player.prepareToPlay()
-        guard player.play() else {
-            AudioServicesPlaySystemSound(tone.systemSound)
-            return
-        }
+        guard player.play() else { return false }
         tonePlayer = player
         toneEnds = CFAbsoluteTimeGetCurrent() + player.duration
         // Played after the microphone let go (a cancel, an error): the
         // session it woke goes back once the tone is over.
         if active == nil { letGoOfSession() }
+        return true
     }
 
     /// Bumped each time a session opens the app's audio session: a letting
