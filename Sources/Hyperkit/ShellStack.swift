@@ -2393,13 +2393,20 @@ struct LaneView: View {
                         .gesture(closeDrag)
                 }
             }
-            if shift > 0, let drawer = lane.drawer {
+            // The drawer, once made, stays in the window: shut, it stands
+            // just past the leading edge. Taken out of the window, WebKit
+            // counted its page as in the background, and iOS ends those
+            // first when memory runs short: the screen a person goes back
+            // to most often came back white and loaded again.
+            if let drawer = lane.drawer {
                 ShellScreenView(screen: drawer, fallbackColor: model.themeColor)
                     .frame(width: drawerWidth)
                     .offset(x: shift - drawerWidth)
                     // A sideways drag on the drawer's own content pulls it
                     // back; the page keeps its vertical scroll.
                     .simultaneousGesture(closeDrag)
+                    .allowsHitTesting(shift > 0)
+                    .accessibilityHidden(shift == 0)
             }
             if canOpen, !open {
                 Color.clear

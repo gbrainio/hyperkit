@@ -3110,6 +3110,18 @@ final class ExtensionTests: XCTestCase {
         XCTAssertTrue(screen.contains("public override func didMoveToWindow() {\n        super.didMoveToWindow()\n        reclaim()"))
     }
 
+    /// A phone's drawer, slid away, stays in the window: taken out, WebKit
+    /// counted its page as in the background and iOS ended it first, and
+    /// the screen gone back to most came back white.
+    func testAPhonesDrawerStaysInTheWindowWhenShut() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let stack = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellStack.swift"), encoding: .utf8)
+        XCTAssertFalse(stack.contains("if shift > 0, let drawer = lane.drawer {"))
+        XCTAssertTrue(stack.contains(".allowsHitTesting(shift > 0)"))
+        XCTAssertTrue(stack.contains(".accessibilityHidden(shift == 0)"))
+    }
+
     func testALookTakesTheFilesNearestTheOnePressed() {
         let urls = (0..<100).map { URL(string: "https://x.test/\($0).png")! }
         let (near, at) = ShellPreview.nearest(urls, to: 90)

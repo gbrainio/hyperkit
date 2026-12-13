@@ -126,6 +126,13 @@ link followed in it opens in the main screen and the list slides away; a
 pushed screen's edge swipe goes back. A wide window has no such screen; its
 sidebar is the page's own.
 
+The list stays loaded and connected once it has been pulled in: slid away,
+it stays in the window, just past the edge, so its page keeps
+`document.visibilityState` at `visible` and iOS, short of memory, ends other
+pages before it. It is the screen a person goes back to most; it comes back
+as it was left. A build of 0.35.4 or earlier took it out of the window,
+where iOS ended it first and it came back white, loading again.
+
 Each tab is its own navigation stack. Tapping a native tab shows that tab's
 stack and loads the link's `href` the first time. The label is the link's text.
 Render the same `<nav>` on every page, with the same ids.
