@@ -3098,6 +3098,18 @@ final class ExtensionTests: XCTestCase {
         XCTAssertTrue(stack.contains("stack.id(lane.path.map(ObjectIdentifier.init))"))
     }
 
+    /// The newest host of a web view takes it, and SwiftUI makes hosts it
+    /// never shows: an iPad's split left its main column white, its page
+    /// saying it was hidden, after the right column was closed. A host on
+    /// screen takes its web view back from one that is not.
+    func testAHostOnScreenTakesItsWebViewBack() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let screen = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellScreen.swift"), encoding: .utf8)
+        XCTAssertTrue(screen.contains("guard window != nil, web.superview !== self, web.superview?.window == nil else { return }"))
+        XCTAssertTrue(screen.contains("public override func didMoveToWindow() {\n        super.didMoveToWindow()\n        reclaim()"))
+    }
+
     func testALookTakesTheFilesNearestTheOnePressed() {
         let urls = (0..<100).map { URL(string: "https://x.test/\($0).png")! }
         let (near, at) = ShellPreview.nearest(urls, to: 90)

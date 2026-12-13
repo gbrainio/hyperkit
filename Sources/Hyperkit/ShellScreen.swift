@@ -1555,12 +1555,30 @@ public final class ShellWebHost: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        reclaim()
+    }
+
     public override func layoutSubviews() {
         super.layoutSubviews()
+        reclaim()
         // Another host may have taken the web view since (a screen moves
         // between places); then it is that host's to size.
         guard web.superview === self, bounds.width > 0, bounds.height > 0 else { return }
         if web.frame != bounds { web.frame = bounds }
+    }
+
+    /// A host on screen takes its web view back from one that is not. The
+    /// newest host takes the web view, and SwiftUI also makes hosts it never
+    /// shows (a split's column put away, a layout being left): the one on
+    /// screen was left empty, a white column whose page said it was hidden
+    /// (an iPad's split after its right column was closed, 2026-12-12).
+    /// A host in another window (the warm-attach one) keeps it.
+    private func reclaim() {
+        guard window != nil, web.superview !== self, web.superview?.window == nil else { return }
+        addSubview(web)
+        setNeedsLayout()
     }
 }
 #else

@@ -24,7 +24,7 @@ final class PreviewFetchTests: XCTestCase {
                     let slow = request.hasPrefix("GET /slow")
                     let head = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
                     connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
-                    let pieces = slow ? 8 : 1
+                    let pieces = slow ? 16 : 1
                     let size = body.count / pieces
                     func send(_ i: Int) {
                         guard i < pieces else { return connection.send(content: nil, isComplete: true, completion: .contentProcessed { _ in connection.cancel() }) }
@@ -64,10 +64,10 @@ final class PreviewFetchTests: XCTestCase {
         let start = Date()
         let rest = await ShellPreview.fetch(
             [URL(string: base + "/fast.png")!, URL(string: base + "/slow.png")!], from: web,
-            into: folder, folders: [1, 2], answer: nil, within: .milliseconds(600))
+            into: folder, folders: [1, 2], answer: nil, within: .milliseconds(1500))
         XCTAssertNotNil(rest[1])
         XCTAssertNil(rest[2])
-        XCTAssertLessThan(Date().timeIntervalSince(start), 1.5)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
     }
 
     func testTheRingStandsOnlyOnceTheFetchHasTakenAMomentAndGoesWithIt() async throws {

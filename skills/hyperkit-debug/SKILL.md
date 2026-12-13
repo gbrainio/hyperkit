@@ -99,3 +99,10 @@ is built.
   given a new height while it rises, while the keyboard moves or while it
   closes was stood the whole screen tall by UIKit; change it only once it
   is still (`SheetFit.Settle`).
+- A screen that shows white, with no bar of its own, and whose page says
+  `document.visibilityState` is `hidden` while it is in the window, has lost
+  its web view to another host: the newest `ShellWebHost` takes the web view,
+  and SwiftUI makes hosts it never shows. Ask the page its visibility before
+  anything else. An iPad's three columns do not fit a portrait simulator and
+  a script cannot rotate one: lower `mainMinWidth` in a throwaway build to
+  stand them up.
