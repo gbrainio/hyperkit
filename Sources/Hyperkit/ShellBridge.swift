@@ -564,7 +564,7 @@ public enum ShellBridge {
         if (present === "preview") {
           e.preventDefault();
           e.stopPropagation();
-          var files = [], frames = [], seen = {}, at = 0;
+          var files = [], frames = [], drawn = [], seen = {}, at = 0;
           Array.prototype.forEach.call(document.querySelectorAll('a[data-shell="preview"]'), function(l) {
             var file;
             try { file = new URL(l.getAttribute("data-shell-share") || l.href, location.href).href; } catch (err) { return; }
@@ -573,12 +573,16 @@ public enum ShellBridge {
               files.push(file);
               // Where it stands in the page (its picture, if it holds one):
               // the viewer opens out of there and closes back into it.
-              var box = (l.querySelector("img") || l).getBoundingClientRect();
+              var img = l.querySelector("img");
+              var box = (img || l).getBoundingClientRect();
               frames.push([box.left, box.top, box.width, box.height]);
+              // Whether that picture is drawn: the viewer opens at once
+              // with it while the file comes.
+              drawn.push(!!(img && img.complete && img.naturalWidth > 0));
             }
             if (l === a) { at = seen[file]; }
           });
-          post({ kind: "preview", files: files, frames: frames, at: at });
+          post({ kind: "preview", files: files, frames: frames, drawn: drawn, at: at });
           return;
         }
         if (["push", "sheet", "popover", "window", "dismiss", "external"].indexOf(present) === -1) { return; }

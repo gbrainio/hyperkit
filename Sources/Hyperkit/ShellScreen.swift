@@ -825,7 +825,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         if dict["kind"] as? String == "preview" {
             let (files, at) = Self.previewFiles(dict, origin: origin)
             if !files.isEmpty {
-                ShellPreview.show(files, at: at, frames: Self.previewFrames(dict), from: webView) { [weak self] challenge in
+                // One look at a time: a tap while one opens or is open
+                // opens nothing more (`ShellPreview.current`).
+                ShellPreview.show(files, at: at, frames: Self.previewFrames(dict), drawn: Self.previewDrawn(dict),
+                                  from: webView) { [weak self] challenge in
                     await self?.answer(challenge) ?? (.performDefaultHandling, nil)
                 }
             }
@@ -895,6 +898,8 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
               let state = try? JSONDecoder().decode(ShellState.self, from: data)
         else { return }
         let previousURL = self.state?.url
+        // A live navigation: a look opening from the page it left is let go.
+        if let previousURL, previousURL != state.url { ShellPreview.pageMoved(webView) }
         documentPending = false
         navigating = false
         self.state = state
@@ -969,6 +974,8 @@ extension ShellScreen: WKNavigationDelegate {
     ) {
         mark = nil
         atTop = true
+        // A new document: a look opening from the old one is let go.
+        ShellPreview.pageMoved(webView)
         headingKnown = false // the new document speaks for its own heading
         headingVisible = false
         documentPending = true
@@ -1101,6 +1108,12 @@ extension ShellScreen: WKNavigationDelegate {
             found[url] = CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
         }
         return found
+    }
+
+    /// The files a `preview` message names whose picture the page has drawn.
+    static func previewDrawn(_ message: [String: Any]) -> Set<URL> {
+        guard let named = message["files"] as? [String], let drawn = message["drawn"] as? [Bool] else { return [] }
+        return Set(zip(named, drawn).compactMap { $1 ? URL(string: $0) : nil })
     }
 
     /// Fetch a file of the app's own with the page's session and hand it to

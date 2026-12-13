@@ -116,3 +116,10 @@ is built.
   view out of the window (0.36.0 work). Let the bar follow the page's first
   report. A page loaded as the whole window that had been split (a sheet's
   page navigated to as the root) comes out white too, since 0.35 or before.
+- A web view's snapshot (`takeSnapshot` with a rect) draws only what is in
+  sight: a rect half off the screen comes back with that half empty. Snapshot
+  the part in sight and use that rect, not the element's.
+- A UIKit animation without `.allowUserInteraction` swallows taps on what
+  it moves: a viewer that grows open for 0.4 s could not be closed in that
+  time. Walk "close it at once" with a UI test (`app.buttons["Close"]`), and
+  watch the test server's log for the download being cut off.

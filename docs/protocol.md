@@ -288,7 +288,18 @@ more). The file is `data-shell-share`, or the link's `href` without one, and
 is fetched with the page's session; a file of another origin is left out. The
 page draws no viewer of its own for the app. On an iPhone or iPad the viewer
 opens out of the picture pressed and a flick down sends it back there (0.26.1;
-before that it rose as a sheet with no place to go back to). A browser follows the link, and
+before that it rose as a sheet with no place to go back to). It opens the
+moment the link is tapped, showing the picture the link holds as the page
+drew it, and the file takes its place when it is in, at the same place and
+zoom; until then a small ring in the viewer's corner fills as it comes, and
+if it does not come the page's picture stays and the corner says so. A file
+that is not a picture goes to Quick Look once it is in. Nothing is drawn over
+the page meanwhile, and closing the viewer stops the file. One look is open
+at a time: a tap while one opens or is open opens nothing more (0.36.3; a
+build of 0.36.2 or earlier waited for the file before opening, with a ring
+over the picture, and opened a viewer for every tap made meanwhile). For the
+viewer to open with it, put the picture inside the link as an `<img>`; a
+link with none opens on black. On a Mac the panel opens once the file is in. A browser follows the link, and
 so does a build of 0.23.2 or earlier, so point `href` at a page that shows
 the file.
 
