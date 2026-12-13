@@ -3122,19 +3122,32 @@ final class ExtensionTests: XCTestCase {
         XCTAssertTrue(stack.contains(".accessibilityHidden(shift == 0)"))
     }
 
-    /// An iPad whose pages are their own chrome drew no bar over a page
-    /// split into the platform's columns: the inspector's button was in no
-    /// bar, and once closed it had no way back. A split root keeps the bar,
-    /// says so to its page, and its title is drawn once, at the leading edge.
-    func testASplitRootKeepsTheBarWhereThePageIsItsOwnChrome() throws {
+    /// The bar is the platform's, never the page's: an app could once have
+    /// an iPad's page draw its own top (0.35.6 and earlier, `widePageChrome`,
+    /// where the inspector's button then had no bar to stand in) or a Mac's
+    /// page draw its own title under a bar with no background
+    /// (`pageUnderBar`, its title measured into place against the page's
+    /// columns). Neither can be asked for: every window the app opens draws
+    /// its bar, and its title, once, at the leading edge of a wide one.
+    func testTheBarAndItsTitleAreTheShellsOnEveryWindow() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try ["ShellStack", "ShellScreen", "ShellBridge", "ShellConfiguration", "ShellState"].map {
+            try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/\($0).swift"), encoding: .utf8)
+        }.joined()
+        for gone in ["widePageChrome", "pageUnderBar", "__lvShellPageWide", "__lvShellTitleInPage",
+                     "shell-page-title", "data-shell-title-drawn", "sidebarEdge", "--shell-inset-leading"] {
+            XCTAssertFalse(source.contains(gone), gone)
+        }
         let stack = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellStack.swift"), encoding: .utf8)
-        XCTAssertTrue(stack.contains("public func pageChromes(_ lane: ShellLane) -> Bool { pageChrome && !splits(lane) }"))
-        XCTAssertTrue(stack.contains("if !pushed, !presented, model.pageChromes(root: screen) { return false }"))
-        XCTAssertTrue(stack.contains("screen.setBarOver(over)"))
         XCTAssertTrue(stack.contains(".toolbar(removing: titleLeads ? .title : nil)"))
         XCTAssertTrue(stack.contains("titleLeads ? .topBarLeading : .principal"))
+        XCTAssertTrue(stack.contains("ToolbarItem(placement: titlePlacement) { titleControl }"))
+        // A root with no header has the bar too, once its page has spoken
+        // (not from the first frame: an iPad's middle column came out white).
+        XCTAssertTrue(stack.contains("pushed || header != nil || screen.state != nil"))
+        // Every item the page declares stands in a wide window's toolbar.
+        XCTAssertTrue(stack.contains("(model.wideLayout || item.wideOnly != true)"))
     }
 
     func testALookTakesTheFilesNearestTheOnePressed() {
@@ -3161,17 +3174,6 @@ final class ExtensionTests: XCTestCase {
         XCTAssertFalse(preview.contains("URLSession("))
         let screen = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellScreen.swift"), encoding: .utf8)
         XCTAssertTrue(screen.contains("await self?.answer(challenge)"))
-    }
-
-    func testAWideWindowsCentredTitleStandsOverWhatIsBetweenThePagesColumns() {
-        // No columns: the window's own middle.
-        XCTAssertEqual(ScreenChrome.titleShift(window: 1200, sidebar: 0, inspector: 0), 0)
-        // A sidebar alone: the middle of what is past it.
-        XCTAssertEqual(ScreenChrome.titleShift(window: 1200, sidebar: 288, inspector: 0), 144)
-        // A sidebar and a trailing column: the middle of what is between.
-        XCTAssertEqual(ScreenChrome.titleShift(window: 1400, sidebar: 288, inspector: 1080), -16)
-        // An edge that makes no sense is not followed.
-        XCTAssertEqual(ScreenChrome.titleShift(window: 1200, sidebar: 288, inspector: 100), 144)
     }
 
     func testAFileToLookAtKeepsItsPlaceInThePage() {

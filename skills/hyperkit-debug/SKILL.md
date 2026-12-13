@@ -111,3 +111,8 @@ is built.
   dumps `app.debugDescription` to say which bar each one is in. Portrait
   with `mainMinWidth` lowered stands three columns up, but is not landscape:
   the bar it showed was not the one an iPad drew.
+- An iPad's middle column white, its bar drawn: a bar made visible from the
+  split's first frame (before the page has spoken) left the main page's web
+  view out of the window (0.36.0 work). Let the bar follow the page's first
+  report. A page loaded as the whole window that had been split (a sheet's
+  page navigated to as the root) comes out white too, since 0.35 or before.

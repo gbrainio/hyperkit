@@ -165,7 +165,6 @@ public enum ShellBridge {
               label: a.getAttribute("data-shell-label") || a.getAttribute("aria-label") || (a.textContent || "").trim(),
               icon: a.getAttribute("data-shell-icon"),
               href: a.getAttribute("href"),
-              toolbar: a.hasAttribute("data-shell-toolbar") ? true : null,
               wideOnly: a.getAttribute("data-shell-toolbar") === "only" ? true : null
             };
           }
@@ -192,7 +191,6 @@ public enum ShellBridge {
           // marked element's words.
           title: h.getAttribute("data-shell-title") || (name ? (name.textContent || "").replace(/\\s+/g, " ").trim() : null) || null,
           subtitle: sub ? ((sub.textContent || "").replace(/\\s+/g, " ").trim() || null) : null,
-          drawsTitle: h.hasAttribute("data-shell-title-drawn") ? true : null,
           items: items
         };
       }
@@ -380,7 +378,6 @@ public enum ShellBridge {
       }
 
       function state(nav) {
-        measureSidebar();
         watchHeading();
         readMark();
         post({
@@ -680,7 +677,7 @@ public enum ShellBridge {
         // (ShellScreen.markScript has the rule). The drawer is a phone's.
         var compact = window.__lvShellAlwaysWide !== true &&
           (!window.matchMedia || window.matchMedia("(max-width: 767px)").matches);
-        if (!window.__lvShellPageWide || compact) { document.documentElement.classList.add("shell-toolbar"); }
+        document.documentElement.classList.add("shell-toolbar");
         if (mode === "drawer" || compact) { document.documentElement.classList.add("shell-native"); }
         // The screen to the left of a section's root has no native bar
         // over it, so its page keeps its own header.
@@ -735,47 +732,6 @@ public enum ShellBridge {
             requestAnimationFrame(function() { setTimeout(function() { state(null); }, 50); });
           });
       } catch (e) {}
-
-      // The page's sidebar, measured: where its far edge stands, 0 when it
-      // is not shown. A window whose toolbar lies over the page starts its
-      // title there. Told again as it changes size, so a sidebar that
-      // slides open carries the title with it.
-      var rail = null, railEdge = -1, railWatch = null;
-      function tellSidebar() {
-        var box = rail ? rail.getBoundingClientRect() : null;
-        var edge = box && box.width > 0 ? Math.round(box.right) : 0;
-        if (edge !== railEdge) { railEdge = edge; post({ kind: "sidebar", edge: edge }); }
-      }
-      function measureSidebar() {
-        var el = document.querySelector("[data-shell-sidebar]");
-        if (el !== rail) {
-          if (railWatch) { railWatch.disconnect(); railWatch = null; }
-          rail = el;
-          if (el && window.ResizeObserver) { railWatch = new ResizeObserver(tellSidebar); railWatch.observe(el); }
-        }
-        tellSidebar();
-        measureInspector();
-      }
-
-      // The page's trailing column (an inspector, a detail column), the
-      // same way: where its near edge stands, 0 when it is not shown. A
-      // window whose toolbar lies over the page centres its title between
-      // the two columns, over what is in the middle.
-      var side = null, sideEdge = -1, sideWatch = null;
-      function tellInspector() {
-        var box = side ? side.getBoundingClientRect() : null;
-        var edge = box && box.width > 0 ? Math.round(box.left) : 0;
-        if (edge !== sideEdge) { sideEdge = edge; post({ kind: "inspector", edge: edge }); }
-      }
-      function measureInspector() {
-        var el = document.querySelector("[data-shell-inspector]");
-        if (el !== side) {
-          if (sideWatch) { sideWatch.disconnect(); sideWatch = null; }
-          side = el;
-          if (el && window.ResizeObserver) { sideWatch = new ResizeObserver(tellInspector); sideWatch.observe(el); }
-        }
-        tellInspector();
-      }
 
       var moT = null;
       var mo = new MutationObserver(function() {

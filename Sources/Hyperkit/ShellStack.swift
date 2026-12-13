@@ -426,20 +426,9 @@ public final class ShellStackModel: ObservableObject {
     public init(origin: URL, configuration: ShellConfiguration = ShellConfiguration()) {
         self.origin = origin
         self.configuration = configuration
-        #if os(iOS)
-        let pageWide = configuration.widePageChrome
-        #else
-        let pageWide = false
-        #endif
-        #if os(macOS)
-        let titleInPage = configuration.pageUnderBar
-        #else
-        let titleInPage = false
-        #endif
         let main = ShellLane(root: ShellScreen(
             userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
-            queries: configuration.queries, origin: origin, widePageChrome: pageWide,
-            titleInPage: titleInPage, probes: configuration.probes))
+            queries: configuration.queries, origin: origin, probes: configuration.probes))
         self.lanes = [main]
         self.visibleLaneID = main.id
         self.mainLaneID = main.id
@@ -808,7 +797,6 @@ public final class ShellStackModel: ObservableObject {
     @Published public var sidebarColumns: NavigationSplitViewVisibility = .all {
         didSet {
             guard sidebarColumns != oldValue else { return }
-            tellLeadingInsets()
             // A person opened or folded it: theirs now, and what does not
             // fit beside it is the other column.
             if !fitting {
@@ -887,28 +875,6 @@ public final class ShellStackModel: ObservableObject {
         if columns != sidebarColumns { sidebarColumns = columns }
     }
 
-    /// How much of the toolbar's leading edge stands over a main page whose
-    /// sidebar is folded: the window's lights and the sidebar's button.
-    /// The page keeps what it draws there clear (`--shell-inset-leading`).
-    static var foldedLeading: CGFloat {
-        #if os(macOS)
-        let lights = NSApp.windows.compactMap { $0.standardWindowButton(.zoomButton)?.frame.maxX }.max() ?? 70
-        return lights + 64
-        #else
-        return 64
-        #endif
-    }
-
-    /// Each main page told how much of the bar's leading edge is the
-    /// window's: nothing beside an open sidebar, the lights and the
-    /// sidebar's button once it is folded.
-    func tellLeadingInsets() {
-        let folded = sidebarColumns == .detailOnly
-        for lane in lanes {
-            let inset: CGFloat = splits(lane) && folded ? Self.foldedLeading : 0
-            for screen in [lane.root] + lane.path + lane.kept { screen.setLeadingInset(inset) }
-        }
-    }
     /// Whether the column to the right is open, where a page has one.
     @Published public var inspectorShown: Bool = UserDefaults.standard.object(forKey: "hyperkit.v2.inspectorShown") as? Bool ?? true {
         didSet { UserDefaults.standard.set(inspectorShown, forKey: "hyperkit.v2.inspectorShown") }
@@ -1001,7 +967,6 @@ public final class ShellStackModel: ObservableObject {
             guard let url = main.state?.url else { continue }
             if main === s {
                 prepareInspector(lane.id)
-                s.setLeadingInset(splits(lane) && sidebarColumns == .detailOnly ? Self.foldedLeading : 0)
                 if toldPanes[lane.id] == url { continue }
                 toldPanes[lane.id] = url
                 for pane in [lane.drawer, lane.inspector].compactMap({ $0 }) {
@@ -1819,49 +1784,10 @@ public final class ShellStackModel: ObservableObject {
         reconcileWarm() // the page popped asked for its own
     }
 
-    /// Whether this platform leaves a wide window's chrome to the page
-    /// (`ShellConfiguration.widePageChrome`): an iPad's; a Mac's window
-    /// keeps its toolbar.
-    var pageChromeOnWide: Bool {
-        #if os(iOS)
-        configuration.widePageChrome
-        #else
-        false
-        #endif
-    }
-
-    /// Whether a Mac's page runs under the window's toolbar
-    /// (`ShellConfiguration.pageUnderBar`).
-    public var pageUnderBar: Bool {
-        #if os(macOS)
-        configuration.pageUnderBar
-        #else
-        false
-        #endif
-    }
-
-    /// Whether a root screen is drawn with no bar of the shell's, to the
-    /// top of the window: a wide window whose chrome is the page's.
-    public var pageChrome: Bool { wideLayout && pageChromeOnWide }
-
-    /// Whether a lane's root is its own chrome. Not where its page is split
-    /// into the platform's columns: their show and hide are the platform's
-    /// buttons, in the platform's bar, and a page drawing its own top could
-    /// not reach them (an iPad's right column, once closed, had no way back).
-    public func pageChromes(_ lane: ShellLane) -> Bool { pageChrome && !splits(lane) }
-
-    /// The same, for a lane's root screen.
-    func pageChromes(root screen: ShellScreen) -> Bool {
-        guard pageChrome else { return false }
-        guard let lane = lanes.first(where: { $0.root === screen }) else { return true }
-        return pageChromes(lane)
-    }
-
     private func makeScreen() -> ShellScreen {
         let screen = ShellScreen(
             userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
-            queries: configuration.queries, origin: origin, widePageChrome: pageChromeOnWide,
-            titleInPage: pageUnderBar, probes: configuration.probes)
+            queries: configuration.queries, origin: origin, probes: configuration.probes)
         adopt(screen)
         return screen
     }
@@ -2197,12 +2123,8 @@ public struct ShellStack: View {
         // it from everything else, drawn here at the top edge of the
         // content in the sidebar's own stroke: AppKit's own separator
         // never showed under the transparent title bar.
-        // Not where the page runs under the bar (`pageUnderBar`): there the
-        // page draws its own edges and the bar has none.
         .overlay(alignment: .top) {
-            if !model.pageUnderBar {
-                Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).allowsHitTesting(false)
-            }
+            Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).allowsHitTesting(false)
         }
         #endif
         .environment(\.shellContainerSize, container.size)
@@ -2342,12 +2264,12 @@ struct LaneView: View {
         NavigationStack(path: $lane.path) {
             // Lazy lanes inherit the current theme while loading —
             // never a foreign black flash.
-            ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChromes(lane) || model.pageUnderBar, underBar: model.pageUnderBar)
+            ShellScreenView(screen: lane.root, fallbackColor: model.themeColor)
                 // A root swapped for a kept one is another web view.
                 .id(ObjectIdentifier(lane.root))
                 .modifier(ScreenChrome(screen: lane.root, model: model, pushed: false, active: lane.id == model.visibleLaneID))
                 .navigationDestination(for: ShellScreen.self) { screen in
-                    ShellScreenView(screen: screen, fallbackColor: model.themeColor, toTop: model.pageUnderBar, underBar: model.pageUnderBar)
+                    ShellScreenView(screen: screen, fallbackColor: model.themeColor)
                         .modifier(ScreenChrome(screen: screen, model: model, pushed: true, active: lane.id == model.visibleLaneID))
                 }
         }
@@ -2506,82 +2428,6 @@ struct InspectorPane: ViewModifier {
     }
 }
 
-/// A wide window's title at its words' own width, up to a limit. An iPad's
-/// bar measures a leading item once, when the title may still be empty, and
-/// kept "Memory" to "Me…" for good; a phone's centred title has its width
-/// from the bar, between its buttons, and is left alone.
-/// Starts what it holds no nearer the window's leading edge than `lead`,
-/// wherever the bar put it: the room before it is measured, never assumed.
-struct StartsAt: ViewModifier {
-    var lead: CGFloat
-    #if os(macOS)
-    /// The room put before the content, and where the content then stands
-    /// in the window. The room is corrected by how far off the content is,
-    /// so it comes out right however the bar places or centres its item.
-    @State private var room: CGFloat = StartsAt.lastRoom
-    @State private var at: CGFloat = 0
-    /// Whether the content has once been seen standing where it should. Until
-    /// then it is not drawn: its first frame stood at the window's edge and
-    /// the next moved it over the sidebar's (a jump on every load,
-    /// 2026-12-10).
-    @State private var placed = false
-    /// The room the last title was given: a title made anew (a new screen)
-    /// starts there rather than at the edge and sliding over.
-    @MainActor static var lastRoom: CGFloat = 0
-    #endif
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        HStack(spacing: 0) {
-            Color.clear.frame(width: lead > 0 ? room : 0, height: 1)
-            content.background(alignment: .leading) { WindowX(x: $at).frame(width: 1, height: 1) }
-        }
-        .opacity(lead > 0 && !placed ? 0 : 1)
-        .onChange(of: at) { settle() }
-        .onChange(of: lead) { settle() }
-        #else
-        content
-        #endif
-    }
-
-    #if os(macOS)
-    private func settle() {
-        guard lead > 0 else { room = 0; return }
-        let next = max(0, room + lead - at)
-        // Measured, and where it stands needs no more moving: it is placed.
-        if abs(next - room) > 0.5 { room = next } else if at > 0, !placed { placed = true }
-        Self.lastRoom = room
-    }
-    #endif
-}
-
-#if os(macOS)
-/// Where a view's leading edge stands in its window, told as it moves.
-struct WindowX: NSViewRepresentable {
-    @Binding var x: CGFloat
-
-    final class Probe: NSView {
-        var tell: ((CGFloat) -> Void)?
-
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
-        override func layout() { super.layout(); report() }
-
-        func report() {
-            guard window != nil else { return }
-            let at = convert(bounds, to: nil).minX
-            DispatchQueue.main.async { [weak self] in self?.tell?(at) }
-        }
-    }
-
-    func makeNSView(context: Context) -> Probe { Probe() }
-
-    func updateNSView(_ view: Probe, context: Context) {
-        view.tell = { at in if abs(at - x) > 0.5 { x = at } }
-        view.report()
-    }
-}
-#endif
-
 #if os(macOS)
 /// Takes the line from under a window's title bar: a page that runs under
 /// the toolbar draws its own edges.
@@ -2711,27 +2557,10 @@ struct ScreenChrome: ViewModifier {
         // is; the phone header names the place a phone is in.
         if wideBar { return model.wideTitle(document: screen.state?.title, header: header?.title) }
         if let name = header?.title, !name.isEmpty { return model.titleTransform(name) }
-        // A pushed screen is titled by its page.
-        return pushed ? model.titleTransform(screen.state?.title ?? "") : ""
+        // A page with no header is titled by its document.
+        return model.titleTransform(screen.state?.title ?? "")
     }
 
-    /// On a Mac the toolbar is the window's top edge: the title bar is
-    /// hidden under it (the app, `.hiddenTitleBar`), so a page with no
-    /// header (sign-in) still needs it, or the window has nothing to drag
-    /// by. On a phone a root with no header is full screen.
-    private var alwaysBar: Bool {
-        #if os(macOS)
-        true
-        #else
-        false
-        #endif
-    }
-
-    private var barShown: Bool {
-        // A wide window whose chrome is the page's: a root has no bar.
-        if !pushed, !presented, model.pageChromes(root: screen) { return false }
-        return pushed || alwaysBar || header != nil
-    }
 
     /// The toolbar's type: a phone's headline and body; a Mac's 13pt, the
     /// size its own window titles and toolbar words come in.
@@ -2767,10 +2596,9 @@ struct ScreenChrome: ViewModifier {
 
     /// Where the title stands. On a phone, centred, with the way back at
     /// the leading edge and the page's action at the trailing one. On a wide
-    /// window, leading, over the content it names: past the page's own
-    /// sidebar when it runs under the bar, as a Mac app's window titles its
-    /// content column, not the window (2026-12-10: centred over the whole
-    /// window it stood over nothing in particular).
+    /// window, leading, over the content it names, as a Mac app's window
+    /// titles its content column, not the window (2026-12-10: centred over
+    /// the whole window it stood over nothing in particular).
     private var titlePlacement: ToolbarItemPlacement {
         #if os(iOS)
         // An iPad's `.navigation` item went over the trailing column once
@@ -2781,44 +2609,9 @@ struct ScreenChrome: ViewModifier {
         #endif
     }
 
-    /// The page draws a wide window's title itself (`ShellHeader.drawsTitle`),
-    /// under the bar: the bar draws none, and nothing is measured. While a
-    /// page under the bar has not yet said, none either: a guess flashed.
-    private var pageDrawsTitle: Bool {
-        guard wideBar, model.pageUnderBar, !presented else { return false }
-        return header == nil || header?.drawsTitle == true
-    }
-
-    /// A wide window's title stands at the leading edge. Where the page runs
-    /// under the bar its sidebar is under that edge, so the title starts past
-    /// it (`titleLead`).
+    /// A wide window's title stands at the leading edge, over the column it
+    /// names.
     private var titleLeads: Bool { wideBar }
-
-    /// How far a wide window's centred title is moved off the window's
-    /// middle, to stand over the middle of what is between the page's own
-    /// columns (its sidebar, its trailing column) when the page runs under
-    /// the bar and shows them.
-    private var titleShift: CGFloat {
-        guard wideBar, !titleLeads, model.pageUnderBar, !presented, container.width > 0 else { return 0 }
-        return Self.titleShift(
-            window: container.width, sidebar: screen.sidebarEdge, inspector: screen.inspectorEdge)
-    }
-
-    /// The middle of the stretch between a sidebar ending at `sidebar` and a
-    /// trailing column starting at `inspector` (0: none), less the middle
-    /// of a window `window` wide.
-    static func titleShift(window: CGFloat, sidebar: CGFloat, inspector: CGFloat) -> CGFloat {
-        let from = min(max(sidebar, 0), window)
-        let to = inspector > from && inspector <= window ? inspector : window
-        return ((from + to) / 2 - window / 2).rounded()
-    }
-
-    /// How far from the window's leading edge the title starts: just past
-    /// the page's sidebar when the page runs under the bar and shows one.
-    private var titleLead: CGFloat {
-        guard titleLeads, model.pageUnderBar, !presented, screen.sidebarEdge > 0 else { return 0 }
-        return screen.sidebarEdge + 20
-    }
 
     /// Where a sheet's ✕ stands: a Mac sheet's toolbar drops a
     /// `.primaryAction` item (the app's own report counted one item, the
@@ -2843,6 +2636,20 @@ struct ScreenChrome: ViewModifier {
     private var markRoom: CGFloat { marked ? 29 : 0 }
 
     @Environment(\.shellContainerSize) private var container
+
+    /// Every screen has the platform's bar once its page has spoken, header
+    /// or none: the bar is the app's, never the page's to draw (0.36.0; a
+    /// phone's root with no header was full screen, and its page drew its
+    /// own top). Not before: an iPad's split drawn with its bar from the
+    /// first frame left the middle column's page out of the window, white.
+    /// A Mac's window always has it: it is what the window drags by.
+    private var barShown: Bool {
+        #if os(macOS)
+        true
+        #else
+        pushed || header != nil || screen.state != nil
+        #endif
+    }
 
     /// The most a phone's centred title may take: the window less room for
     /// a button either side (‹ and the page's action).
@@ -2937,10 +2744,6 @@ struct ScreenChrome: ViewModifier {
                 }
             }
         }
-        // A wide window's title waits for its page to say where its sidebar
-        // ends, as it waits for the heading: drawn on a guess it stood at
-        // the old edge and then jumped.
-        .opacity(titleLeads && model.pageUnderBar && !presented && !screen.sidebarKnown ? 0 : 1)
         .animation(.easeInOut(duration: 0.18), value: headingShown)
     }
 
@@ -2960,9 +2763,7 @@ struct ScreenChrome: ViewModifier {
             // A Mac window's bar always has its faint line under it, the
             // one that separates the title bar from everything else, as
             // the sidebar's does from the content.
-            // Unless the page runs under it (`pageUnderBar`): then the bar
-            // has no background and the page paints what is behind it.
-            .toolbarBackgroundVisibility(model.pageUnderBar && !presented ? .hidden : .visible, for: .windowToolbar)
+            .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
             #endif
             #if os(iOS)
             // No navigationSubtitle here: the principal item below draws
@@ -2973,10 +2774,7 @@ struct ScreenChrome: ViewModifier {
             // face; the bar drew its own in the middle too (an iPad's bar had
             // the name twice, 2026-12-12).
             .toolbar(removing: titleLeads ? .title : nil)
-            .toolbar(barShown ? .visible : .hidden, for: .navigationBar)
-            // A page that is its own chrome on a wide window, with the bar
-            // over it after all (split into the platform's columns), is told.
-            .onChange(of: model.pageChrome ? barShown : nil, initial: true) { _, over in screen.setBarOver(over) }
+.toolbar(barShown ? .visible : .hidden, for: .navigationBar)
             #else
             .toolbar(barShown ? .visible : .hidden, for: .windowToolbar)
             #endif
@@ -3060,15 +2858,7 @@ struct ScreenChrome: ViewModifier {
                 // also what makes the toolbar exist at all: a toolbar with
                 // no items is not made, and then a window with its title
                 // bar hidden has nothing to drag by.
-                ToolbarItem(placement: titlePlacement) {
-                    if pageDrawsTitle {
-                        // Something in the bar, so a Mac's toolbar is made
-                        // and the window has an edge to drag by.
-                        Color.clear.frame(width: 1, height: 1)
-                    } else {
-                        titleControl.modifier(StartsAt(lead: titleLead)).offset(x: titleShift)
-                    }
-                }
+                ToolbarItem(placement: titlePlacement) { titleControl }
                 // A Mac's toolbar wraps each item in a glass capsule; a title
                 // is not a button and wears none (2026-10-22).
                 .sharedBackgroundVisibility(.hidden)
@@ -3183,11 +2973,11 @@ struct ScreenChrome: ViewModifier {
                     // switcher; the web keeps you top right). The `menu`
                     // role is a tap like any other: ⋯ opens the web's own
                     // menu page, with everything on it.
-                    // A wide window draws only the items that ask for its
-                    // toolbar (`data-shell-toolbar`): its masthead and rails
-                    // are on the page, as in a browser.
+                    // Every window draws every item the page declares: the
+                    // page draws none of its own in the app. One that says
+                    // `data-shell-toolbar="only"` is a wide window's alone.
                     ForEach((header?.trailing ?? []).filter { item in
-                        (model.wideLayout ? item.toolbar == true : item.wideOnly != true) && !(item.id == "account" && model.barPresent)
+                        (model.wideLayout || item.wideOnly != true) && !(item.id == "account" && model.barPresent)
                     }) { item in
                         Button {
                             screen.activate(item: item.id)
@@ -3457,11 +3247,11 @@ public struct ShellScreenView: View {
     /// screen inherits the presenting screen's color so transitions never
     /// flash a foreign background.
     var fallbackColor: Color?
-    /// The page runs under the status bar to the top of the window (a
-    /// wide window whose chrome is the page's): it pads itself.
+    /// The page runs to the top of its column, under the bar (a split's
+    /// sidebar and inspector, as the platform's own columns do).
     var toTop: Bool = false
-    /// The page runs under a toolbar that is still drawn (a Mac's,
-    /// `ShellConfiguration.pageUnderBar`): it is told the bar's height.
+    /// The page runs under a toolbar that is still drawn (a split's
+    /// columns): it is told the bar's height.
     var underBar: Bool = false
     /// Nothing painted behind the page: a split's sidebar, whose page is
     /// clear so the platform's sidebar material shows through it.

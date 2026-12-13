@@ -127,19 +127,12 @@ public struct ShellHeader: Codable, Equatable {
     /// How the title's link opens (its `data-shell`): a title that opens
     /// something over the page (a sheet, a popover) wears a chevron.
     public var titlePresent: String?
-    /// The page draws its own title on a wide window, in the strip the bar
-    /// lies over (`data-shell-title-drawn` on the header): the bar draws
-    /// none. A title of the page's own is laid out with the page, where a
-    /// bar's had to be measured into place against the page's columns.
-    public var drawsTitle: Bool?
-
-    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = [], titleHref: String? = nil, titlePresent: String? = nil, drawsTitle: Bool? = nil) {
+    public init(title: String? = nil, subtitle: String? = nil, items: [ShellHeaderItem] = [], titleHref: String? = nil, titlePresent: String? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.items = items
         self.titleHref = titleHref
         self.titlePresent = titlePresent
-        self.drawsTitle = drawsTitle
     }
 
     /// Whether the title opens something over the page rather than
@@ -170,19 +163,15 @@ public struct ShellHeaderItem: Codable, Equatable, Identifiable {
     /// A semantic icon (design doc §2), mapped per platform by ShellIconMap.
     public var icon: String?
     public var href: String?
-    /// The item stands in a wide window's toolbar too (`data-shell-toolbar`),
-    /// where the page's other items are left to the page.
-    public var toolbar: Bool?
     /// The item stands in a wide window's toolbar and nowhere else
     /// (`data-shell-toolbar="only"`): a phone's bar leaves it out.
     public var wideOnly: Bool?
 
-    public init(id: String, label: String, icon: String? = nil, href: String? = nil, toolbar: Bool? = nil, wideOnly: Bool? = nil) {
+    public init(id: String, label: String, icon: String? = nil, href: String? = nil, wideOnly: Bool? = nil) {
         self.id = id
         self.label = label
         self.icon = icon
         self.href = href
-        self.toolbar = toolbar
         self.wideOnly = wideOnly
     }
 }

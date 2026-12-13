@@ -94,26 +94,6 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// The page is at its top: the bar stands with no divider, as a Mac
     /// window's title bar does, until content scrolls under it.
     @Published public private(set) var atTop = true
-    /// Where the far edge of the page's own sidebar (`data-shell-sidebar`)
-    /// stands, in points from the page's leading edge; 0 when it is not
-    /// shown. The page says so as it changes. A new screen starts where the
-    /// last one said: an app's pages share their columns, and a screen that
-    /// started at 0 moved the bar's title once its page spoke (a flicker on
-    /// every switch, 2026-12-10).
-    @Published public private(set) var sidebarEdge: CGFloat = ShellScreen.lastSidebarEdge
-    /// Whether this document has said where its sidebar ends (every page
-    /// says, 0 for none, once it has loaded).
-    @Published public private(set) var sidebarKnown = false
-    /// Where the page's trailing column starts (`data-shell-inspector`), 0
-    /// when it shows none. Starts where the last screen's did, as above.
-    @Published public private(set) var inspectorEdge: CGFloat = ShellScreen.lastInspectorEdge
-    /// What the last page to speak said of its columns.
-    /// Kept across launches, so the first screen of a new launch starts
-    /// where the last launch's ended.
-    @MainActor static var lastSidebarEdge: CGFloat = CGFloat(UserDefaults.standard.double(forKey: "HyperkitLastSidebarEdge")) {
-        didSet { UserDefaults.standard.set(Double(lastSidebarEdge), forKey: "HyperkitLastSidebarEdge") }
-    }
-    @MainActor static var lastInspectorEdge: CGFloat = 0
     private var documentLoading = false { didSet { loading = documentLoading || pageLoading } }
     private var pageLoading = false {
         didSet {
@@ -296,8 +276,6 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         build: Int = 0,
         queries: [String: ShellQuery] = ShellQuery.defaults,
         origin: URL? = nil,
-        widePageChrome: Bool = false,
-        titleInPage: Bool = false,
         probes: Bool = true,
         extensions: [any ShellExtension.Type]? = nil
     ) {
@@ -319,8 +297,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // header under the native bar for that round trip. The ack
         // still hands the page the chrome's geometry (§7).
         controller.addUserScript(WKUserScript(
-            source: Self.alwaysWide + (widePageChrome ? "window.__lvShellPageWide = true;\n" : "")
-                + (titleInPage ? "window.__lvShellTitleInPage = true;\n" : "") + Self.markScript,
+            source: Self.alwaysWide + Self.markScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
@@ -626,9 +603,6 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
       // Any window the app opens has the toolbar, which draws the page's
       // sidebar fold (shell-toolbar); only a phone-shaped one has the
       // bar and the native header (shell-native).
-      // Where the app leaves a wide window's chrome to the page
-      // (ShellConfiguration.widePageChrome), a wide window has no toolbar.
-      var pageWide = window.__lvShellPageWide === true;
       // A Mac's window is never phone-shaped, however narrow it or a pane of
       // its split is: it has a toolbar, never a phone's bar.
       var compact = window.__lvShellAlwaysWide === true
@@ -636,15 +610,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         : window.matchMedia("(max-width: 767px)");
       function mark() {
         document.documentElement.classList.toggle("shell-native", compact.matches);
-        document.documentElement.classList.toggle("shell-toolbar", !pageWide || compact.matches);
+        document.documentElement.classList.add("shell-toolbar");
       }
       mark();
       if (compact.addEventListener) { compact.addEventListener("change", mark); }
-      // Where a wide window's page runs under its toolbar (a Mac's), a page
-      // may draw its own title in the strip the toolbar lies over
-      // (data-shell-title-drawn) and the toolbar then draws none: this says
-      // the app does that, so the page draws it only where it is honoured.
-      if (window.__lvShellTitleInPage === true) { document.documentElement.classList.add("shell-page-title"); }
       // A wide window draws a page's panes (data-shell-pane) natively, in
       // a split beside it: the page hides its own copy from the first frame.
       // On a Mac every window is wide, so it is there for good (toggled by
@@ -729,54 +698,13 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         acked = true
         let mode = pane ?? (isDrawer ? "drawer" : nil)
         webView.evaluateJavaScript(mode.map { "window.__lvShellAck(\($0 == "drawer" ? "\"drawer\"" : jsString($0)));" } ?? "window.__lvShellAck();")
-        if let barOver { sendBarOver(barOver) }
         setChromeInset(isDrawer || pane != nil ? 0 : chromeInset)
         sendTopInset()
-        if leadingInset > 0 { sendLeadingInset() }
     }
 
-    /// Where the app leaves a wide window's chrome to the page
-    /// (`ShellConfiguration.widePageChrome`), whether the shell's bar is
-    /// over this page anyway (its page split into the platform's columns):
-    /// the page is told by `shell-toolbar`, as under any toolbar, and keeps
-    /// to its toolbar's layout. Nil where the rule for every page holds.
-    public private(set) var barOver: Bool?
-
-    public func setBarOver(_ over: Bool?) {
-        guard over != barOver else { return }
-        barOver = over
-        if let over { sendBarOver(over) }
-    }
-
-    private func sendBarOver(_ over: Bool) {
-        webView.evaluateJavaScript("document.documentElement.classList.toggle(\"shell-toolbar\", \(over));")
-    }
-
-    /// The height of a toolbar the page runs under (a Mac's,
-    /// `ShellConfiguration.pageUnderBar`); 0 where the page ends under
-    /// the bar. The page pads by `var(--shell-inset-top, 0px)`.
+    /// The height of the toolbar a split's column runs under (its sidebar,
+    /// its inspector); 0 for a page that ends under the bar. The page pads by `var(--shell-inset-top, 0px)`.
     public private(set) var topInset: CGFloat = 0
-
-    /// How much of the bar's leading edge is the window's own over this
-    /// page (a split whose sidebar is folded: the lights and the sidebar's
-    /// button). The page keeps a title it draws there clear by
-    /// `var(--shell-inset-leading, 0px)`; `shell-sidebar-folded` says why.
-    public private(set) var leadingInset: CGFloat = 0
-
-    public func setLeadingInset(_ inset: CGFloat) {
-        guard inset != leadingInset else { return }
-        leadingInset = inset
-        sendLeadingInset()
-    }
-
-    private func sendLeadingInset() {
-        webView.evaluateJavaScript(
-            """
-            document.documentElement.style.setProperty("--shell-inset-leading", "\(Int(leadingInset))px");
-            document.documentElement.classList.toggle("shell-sidebar-folded", \(leadingInset > 0));
-            """
-        )
-    }
 
     public func setTopInset(_ inset: CGFloat) {
         guard inset != topInset else { return }
@@ -939,17 +867,6 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             if next != mark { mark = next }
             return
         }
-        if dict["kind"] as? String == "sidebar", let edge = dict["edge"] as? Double {
-            if sidebarEdge != edge { sidebarEdge = edge }
-            if !sidebarKnown { sidebarKnown = true }
-            if Self.lastSidebarEdge != edge { Self.lastSidebarEdge = edge }
-            return
-        }
-        if dict["kind"] as? String == "inspector", let edge = dict["edge"] as? Double {
-            if inspectorEdge != edge { inspectorEdge = edge }
-            Self.lastInspectorEdge = edge
-            return
-        }
         if dict["kind"] as? String == "edge", let top = dict["top"] as? Bool {
             if atTop != top { atTop = top }
             return
@@ -1053,7 +970,6 @@ extension ShellScreen: WKNavigationDelegate {
         mark = nil
         atTop = true
         headingKnown = false // the new document speaks for its own heading
-        sidebarKnown = false // and for its sidebar
         headingVisible = false
         documentPending = true
         navigating = true

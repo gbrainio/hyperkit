@@ -29,8 +29,8 @@ Walk `docs/protocol.md` section 9, in order, and screenshot each:
   and held, opens there when the preview is tapped, and opens nothing when
   let go (see `hyperkit-held-links` for the full walk).
 - Light and dark: the bar's colours, `accent-color` tint, the launch colour.
-- A wide window (iPad landscape or Mac): the page keeps its masthead and rails;
-  the toolbar has the title and sections.
+- A wide window (iPad landscape or Mac): the toolbar has the title, the
+  sections and every item the page declares; no header of the page's shows.
 - Panes, if the page declares them (`data-shell-pane`), on a Mac or a
   full-width iPad:
   - three columns, and the page's own copies hidden from the first frame;

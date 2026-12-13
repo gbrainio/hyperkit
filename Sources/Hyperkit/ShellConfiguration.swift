@@ -113,33 +113,6 @@ public struct ShellConfiguration {
     /// the page. True, the default, is WebKit as it comes.
     public var formAccessoryBar: Bool = true
 
-    /// On an iPad's wide window, let the page be its own chrome: no bar of
-    /// the shell's over a root screen, and the page runs to the top of the
-    /// window, so a sidebar it draws is full height, as the system's are.
-    /// The page pads itself by `env(safe-area-inset-top)` and keeps its
-    /// own header and buttons, as it does in a browser at that width
-    /// (`shell-toolbar` is not set there). A pushed screen and a sheet
-    /// keep the shell's bar; a phone-shaped window and a Mac, whose window
-    /// needs its toolbar, are as before. A root whose page is split into
-    /// the platform's columns (`data-shell-pane`) keeps the shell's bar too:
-    /// the columns' show and hide are the platform's buttons, in its bar,
-    /// and the page is told (`shell-toolbar`). False, the default, draws
-    /// the shell's toolbar on every wide window.
-    public var widePageChrome: Bool = false
-
-    /// On a Mac, let the page run under the window's toolbar to the top of
-    /// the window, so a sidebar it draws is full height, as the system's
-    /// are. The toolbar is still there, with no background of its own: the
-    /// window's buttons, the page's folds, title and items stand over the
-    /// page, and the window drags by it. The page keeps what it draws
-    /// clear of the bar with `var(--shell-inset-top, 0px)`, the bar's
-    /// height, and paints whatever should stand behind it. The window has
-    /// no line under its title bar, and the title starts just past the
-    /// page's sidebar (`data-shell-sidebar`), following it as it folds.
-    /// A sheet is as before. False, the default, ends the page under an
-    /// opaque toolbar.
-    public var pageUnderBar: Bool = false
-
     /// Where the update card sends a person: TestFlight for a staging app,
     /// the store for the shipped one. Nil shows the card with no button.
     public var updateURL: URL?

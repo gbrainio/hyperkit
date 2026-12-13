@@ -52,11 +52,11 @@ The app marks the document so CSS can tell where it is:
 
 | On `<html>` | When | Use it to |
 |---|---|---|
-| `shell-toolbar` class | every window where the app draws a toolbar (not an iPad's wide window when the app sets `widePageChrome`: there the page is its own chrome and runs to the top of the screen) | hide web chrome the native toolbar replaces |
-| `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width. Never on a Mac: its windows have a toolbar at any width, and so does a narrow pane of its split (0.31; earlier builds marked a Mac window under 768px too) | hide your web header and tab bar |
+| `shell-toolbar` class | every window the app opens: the app always draws the bar, its title and its buttons, on every platform and at every width. A page never draws its own top in the app (0.36.0; earlier an app could leave an iPad's wide window to the page, `widePageChrome`) | hide every part of your chrome the app draws: `.shell-toolbar [data-shell-chrome] { display: none; }` |
+| `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width. Never on a Mac: its windows have a toolbar at any width, and so does a narrow pane of its split (0.31; earlier builds marked a Mac window under 768px too) | lay the page out for a phone's bar and tab bar |
 | `shell-panes` class | a wide window, which draws the page's panes natively (below, "Panes"); on a Mac every page at any width | hide the page's own copy of each pane |
 | `shell-drawer` class | a phone screen whose list is shown as a drawer | lay the list out for the drawer |
-| `--shell-inset-top` | set to the height of a Mac window's toolbar when the app has the page run under it (`ShellConfiguration.pageUnderBar`), so a sidebar the page draws is full height; `0px` or unset everywhere else | keep what the page draws clear of the bar: `padding-top: var(--shell-inset-top, 0px)` on each column, and paint what should stand behind the bar |
+| `--shell-inset-top` | in a pane of a split (below, "Panes"), which runs to the top of its column as the platform's own columns do: the height of the toolbar over it. `0px` or unset for the main page, which ends under the bar (0.36.0; earlier a Mac's main page could run under it, `pageUnderBar`) | keep a pane's content clear of the bar: `padding-top: var(--shell-inset-top, 0px)` |
 | `--shell-inset-bottom` | set to the height the tab bar covers, and to `0px` when no bar covers the screen (a page that declares no tabs, a sheet or popover, a wide window, the keyboard up) | pad the bottom of the page |
 
 ```css
@@ -400,9 +400,8 @@ The app draws the bar. The page says what goes in it.
 | `data-shell-chrome="header"` | your own header, which the app hides once its bar is drawn |
 | `data-shell-title` | inside that header: the title element. Its text is the bar's title. A value on the header element itself (`<header data-shell-chrome="header" data-shell-title="Harbor">`) wins over it. |
 | `data-shell-subtitle` | inside that header: the line under the title, drawn under it on a phone |
-| `data-shell-title-drawn` | on that header: a wide window's page draws its own title, in the strip the toolbar lies over (a Mac's window, where the page runs under the toolbar). The toolbar then draws no title, and nothing is measured against the page's columns. The app puts the `shell-page-title` class on the document where it honours this: draw your title only under that class. A phone's bar still draws the title. (0.30.0) |
 | `data-shell-item="<role>"`, `data-shell-label` | inside that header: a control the app draws as a toolbar button. A tap clicks your control. |
-| `data-shell-toolbar` | on such a control: draw it in a wide window's toolbar too. A wide window (768px and up) keeps the page's own header and rails, as a browser does, and draws only the items that say this. Hide your own copy of the control under the `shell-toolbar` class. A build of 0.5.1 or earlier draws none of the page's items on a wide window. `data-shell-toolbar="only"` keeps the item out of a phone's bar: it is the wide window's alone (a build of 0.11.0 or earlier draws it on a phone too). |
+| `data-shell-toolbar="only"` | on such a control: draw it in a wide window's toolbar alone, never a phone's bar. Every window draws every other item the page declares: the app's bar is the page's header, on every platform and at every width (0.36.0; a build of 0.35 or earlier drew on a wide window only the items marked `data-shell-toolbar`, and left the page to keep its own header there). |
 | `data-shell-item="inspector"` | anywhere in the page: the show/hide of the page's trailing column (an inspector, a detail column). A wide window draws it at the toolbar's trailing edge and a tap clicks the element, as `data-shell-item="sidebar"` does for the sidebar at the leading edge. A phone's bar does not draw it. |
 | `data-shell-chrome="<part>"` | any other web chrome the app replaces (`masthead`, `sidebar-toggle`) |
 
@@ -507,15 +506,11 @@ detail beside the list rather than pushing a screen. A phone is unchanged:
 there the sidebar's links push as any other link does.
 
 **Where a wide window's title stands.** With a section switch in the middle of
-the bar, the title leads: it stands at the leading edge, past the page's
-sidebar where the page runs under the bar. With no switch the title has the
-middle, as a window's title does, with the page's `data-shell-subtitle` under
-it. Where the page runs under the bar and shows columns of its own, the title
-is centred over what is between them: from the far edge of `data-shell-sidebar`
-to the near edge of the element that says `data-shell-inspector` (the page's
-trailing column), or the window's edge without one. A build of 0.24.0 or
-earlier leads the title on every wide window, shows no subtitle there and does
-not read `data-shell-inspector`.
+the bar, the title leads: it stands at the leading edge, over the column it
+names. With no switch the title has the middle, as a window's title does, with
+the page's `data-shell-subtitle` under it. The bar draws it, always: nothing is
+measured against the page's columns. (0.30 to 0.35 let a Mac's page draw its
+own title under the bar, `data-shell-title-drawn`; 0.36.0 reads it no more.)
 
 The element with id `facet-rail` is read the same way and always will be; it
 is the name GBrain's pages used before the attribute existed. A build of
@@ -585,11 +580,7 @@ and when it names none, the inspector closes.
 the pane and the split draws its edges. `--shell-inset-top` is the toolbar's
 height, as for the main page.
 
-**A folded sidebar.** When a person folds the split's sidebar, the main pane
-runs to the window's leading edge, under the window's buttons and the
-sidebar's. The main page is marked `shell-sidebar-folded` and told how wide
-that strip is, `--shell-inset-leading`: a title the page draws under the bar
-keeps clear of it with `padding-left: var(--shell-inset-leading, 0px)`. A sidebar pane stands on the platform's sidebar
+**The sidebar's material.** A sidebar pane stands on the platform's sidebar
 material: make its page's background transparent
 (`html.shell-pane-sidebar body { background: transparent }`) and the material
 shows through.
@@ -627,12 +618,6 @@ platform's own sidebar button, so a `data-shell-item="sidebar"` the page
 declares is not drawn. A `data-shell-item="inspector"` is still drawn, and opens
 and closes the inspector pane instead of clicking the page's element. A page
 with an inspector pane and no such item gets a button anyway.
-
-Where the app leaves an iPad's wide window to the page
-(`ShellConfiguration.widePageChrome`), a page split into panes keeps the
-shell's bar all the same, with the platform's buttons for both columns, and
-its document has `shell-toolbar` as under any toolbar. A build of 0.35.5 or
-earlier drew no bar there, and the inspector, once closed, had no way back.
 
 A build of 0.30 or earlier ignores `data-shell-pane` and lays the page out as a
 browser does.

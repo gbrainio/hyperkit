@@ -38,13 +38,14 @@ No new pages. Attributes on the markup you have:
 ## 3. Hide the web chrome under the shell's classes
 
 ```css
-.shell-native [data-shell-chrome="header"],
+.shell-toolbar [data-shell-chrome],
 .shell-native nav[data-shell-tabs] { display: none; }
 body { padding-bottom: var(--shell-inset-bottom, 0px); }
 ```
 
 `shell-native` is a phone-width window; `shell-toolbar` is every window the app
-opens. A wide window keeps the page's own masthead and rails.
+opens. The app draws the bar, its title and its items on every window at every
+width: the page never draws its own top in the app.
 
 **Trap:** a nav that exists only for the app (a menu nav, a switcher list) must
 not show in a browser. Hide it by default and show it only where it belongs;
