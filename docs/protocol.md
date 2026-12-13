@@ -658,7 +658,8 @@ every pane that cares.
 
 **What the app says on it.** The app posts `"main"` from `"shell"` to the
 sidebar and the inspector, `{url}`, whenever the main pane's page changes, and
-to a pane that has just loaded. `shellBus.last` keeps the last message of each
+to a pane that has just loaded. On a phone the drawer (the screen to the
+left) is the sidebar and is told the same, so it can light the page open. `shellBus.last` keeps the last message of each
 name, for a listener added after it arrived (a message that carried files is
 kept there without its `detail`, so files are not held for good):
 

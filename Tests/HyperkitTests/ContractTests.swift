@@ -590,6 +590,23 @@ final class SheetCompletionTests: XCTestCase {
         XCTAssertNil(model.lanes[0].drawer)
     }
 
+    /// On a phone the drawer is the sidebar: it is told where the main
+    /// screen is, as a split's sidebar is, so it can light the page open.
+    func testAPhonesDrawerIsToldWhereTheMainScreenIs() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = false
+        let tabs: [[String: Any]] = [
+            ["id": "agents", "label": "Agents", "section": "Agents", "href": "https://x.test/agents",
+             "root": "https://x.test/", "active": true]
+        ]
+        model.root.receive(["kind": "state", "url": "https://x.test/", "values": [:], "tabs": tabs, "header": NSNull()])
+        let lane = model.lanes[0]
+        let drawer = model.prepareDrawer(lane.id)
+        XCTAssertNotNil(drawer, "a phone's drawer, the screen to the left")
+        XCTAssertTrue(model.panesTold(model.lanes[0]).contains { $0 === drawer }, "the drawer is told")
+        XCTAssertNil(model.lanes[0].inspector, "no inspector on a phone")
+    }
+
     /// Only a screen standing in the window speaks on the bus, and a pane
     /// is never an address an interceptor would take.
     func testTheBusHearsOnlyScreensInTheWindowAndPanesGoThroughTheResolver() {

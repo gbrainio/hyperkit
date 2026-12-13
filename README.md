@@ -353,8 +353,9 @@ addEventListener("shell:message", e => {
 ```
 
 Files travel as files (up to 32 MB a message). The app posts `"main"`
-`{url}` to the sidebar and the inspector whenever the main pane moves, so a
-sidebar can light its current row; `shellBus.last.main` has it for a listener
+`{url}` to the sidebar and the inspector whenever the main pane moves (and on
+a phone to the drawer, which is the sidebar there), so a sidebar can light its
+current row; `shellBus.last.main` has it for a listener
 that came late. Your server's own push (LiveView, PubSub, Turbo Streams)
 stays the bus for what is true; this one is for what happens in a moment on
 one device, a file dropped on a sidebar row and handed to the main pane's form.

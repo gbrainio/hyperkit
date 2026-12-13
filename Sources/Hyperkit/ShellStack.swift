@@ -960,22 +960,30 @@ public final class ShellStackModel: ObservableObject {
     /// panes beside it where it is now ("main", `{url}`), and takes the
     /// column to the right to its page; a pane that just loaded is told
     /// where the main screen is.
+    /// On a narrow screen (a phone) the drawer is told too: it is the
+    /// sidebar there, pulled in from the edge, and lights the row for the
+    /// page under it as a split's sidebar does.
     func tellPanes(after s: ShellScreen) {
-        guard wideLayout else { return }
         for lane in lanes {
             let main = mainScreen(of: lane)
             guard let url = main.state?.url else { continue }
             if main === s {
-                prepareInspector(lane.id)
+                if wideLayout { prepareInspector(lane.id) }
                 if toldPanes[lane.id] == url { continue }
                 toldPanes[lane.id] = url
-                for pane in [lane.drawer, lane.inspector].compactMap({ $0 }) {
+                for pane in panesTold(lane) {
                     pane.deliver(from: "shell", name: "main", detail: ["url": url])
                 }
-            } else if lane.drawer === s || lane.inspector === s {
+            } else if panesTold(lane).contains(where: { $0 === s }) {
                 s.deliver(from: "shell", name: "main", detail: ["url": url])
             }
         }
+    }
+
+    /// The panes told where a lane's main screen is: its sidebar and its
+    /// inspector in a wide window; on a phone, its drawer.
+    func panesTold(_ lane: ShellLane) -> [ShellScreen] {
+        (wideLayout ? [lane.drawer, lane.inspector] : [lane.drawer]).compactMap { $0 }
     }
 
     /// A message on the bus between panes: from a pane of a lane to
