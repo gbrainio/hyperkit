@@ -628,6 +628,12 @@ declares is not drawn. A `data-shell-item="inspector"` is still drawn, and opens
 and closes the inspector pane instead of clicking the page's element. A page
 with an inspector pane and no such item gets a button anyway.
 
+Where the app leaves an iPad's wide window to the page
+(`ShellConfiguration.widePageChrome`), a page split into panes keeps the
+shell's bar all the same, with the platform's buttons for both columns, and
+its document has `shell-toolbar` as under any toolbar. A build of 0.35.5 or
+earlier drew no bar there, and the inspector, once closed, had no way back.
+
 A build of 0.30 or earlier ignores `data-shell-pane` and lays the page out as a
 browser does.
 

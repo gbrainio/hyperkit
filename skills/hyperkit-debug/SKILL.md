@@ -103,6 +103,11 @@ is built.
   `document.visibilityState` is `hidden` while it is in the window, has lost
   its web view to another host: the newest `ShellWebHost` takes the web view,
   and SwiftUI makes hosts it never shows. Ask the page its visibility before
-  anything else. An iPad's three columns do not fit a portrait simulator and
-  a script cannot rotate one: lower `mainMinWidth` in a throwaway build to
-  stand them up.
+  anything else.
+- An iPad in landscape: a script cannot rotate the simulator
+  (`requestGeometryUpdate` is refused, and there may be no Simulator app),
+  but a UI test can: `XCUIDevice.shared.orientation = .landscapeLeft` in a
+  throwaway UI test target, which also taps the bar's real buttons and
+  dumps `app.debugDescription` to say which bar each one is in. Portrait
+  with `mainMinWidth` lowered stands three columns up, but is not landscape:
+  the bar it showed was not the one an iPad drew.

@@ -3122,6 +3122,21 @@ final class ExtensionTests: XCTestCase {
         XCTAssertTrue(stack.contains(".accessibilityHidden(shift == 0)"))
     }
 
+    /// An iPad whose pages are their own chrome drew no bar over a page
+    /// split into the platform's columns: the inspector's button was in no
+    /// bar, and once closed it had no way back. A split root keeps the bar,
+    /// says so to its page, and its title is drawn once, at the leading edge.
+    func testASplitRootKeepsTheBarWhereThePageIsItsOwnChrome() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let stack = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellStack.swift"), encoding: .utf8)
+        XCTAssertTrue(stack.contains("public func pageChromes(_ lane: ShellLane) -> Bool { pageChrome && !splits(lane) }"))
+        XCTAssertTrue(stack.contains("if !pushed, !presented, model.pageChromes(root: screen) { return false }"))
+        XCTAssertTrue(stack.contains("screen.setBarOver(over)"))
+        XCTAssertTrue(stack.contains(".toolbar(removing: titleLeads ? .title : nil)"))
+        XCTAssertTrue(stack.contains("titleLeads ? .topBarLeading : .principal"))
+    }
+
     func testALookTakesTheFilesNearestTheOnePressed() {
         let urls = (0..<100).map { URL(string: "https://x.test/\($0).png")! }
         let (near, at) = ShellPreview.nearest(urls, to: 90)

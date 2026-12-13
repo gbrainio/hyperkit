@@ -1844,6 +1844,19 @@ public final class ShellStackModel: ObservableObject {
     /// top of the window: a wide window whose chrome is the page's.
     public var pageChrome: Bool { wideLayout && pageChromeOnWide }
 
+    /// Whether a lane's root is its own chrome. Not where its page is split
+    /// into the platform's columns: their show and hide are the platform's
+    /// buttons, in the platform's bar, and a page drawing its own top could
+    /// not reach them (an iPad's right column, once closed, had no way back).
+    public func pageChromes(_ lane: ShellLane) -> Bool { pageChrome && !splits(lane) }
+
+    /// The same, for a lane's root screen.
+    func pageChromes(root screen: ShellScreen) -> Bool {
+        guard pageChrome else { return false }
+        guard let lane = lanes.first(where: { $0.root === screen }) else { return true }
+        return pageChromes(lane)
+    }
+
     private func makeScreen() -> ShellScreen {
         let screen = ShellScreen(
             userAgentSuffix: configuration.userAgentSuffix, build: configuration.build,
@@ -2329,7 +2342,7 @@ struct LaneView: View {
         NavigationStack(path: $lane.path) {
             // Lazy lanes inherit the current theme while loading —
             // never a foreign black flash.
-            ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChrome || model.pageUnderBar, underBar: model.pageUnderBar)
+            ShellScreenView(screen: lane.root, fallbackColor: model.themeColor, toTop: model.pageChromes(lane) || model.pageUnderBar, underBar: model.pageUnderBar)
                 // A root swapped for a kept one is another web view.
                 .id(ObjectIdentifier(lane.root))
                 .modifier(ScreenChrome(screen: lane.root, model: model, pushed: false, active: lane.id == model.visibleLaneID))
@@ -2716,7 +2729,7 @@ struct ScreenChrome: ViewModifier {
 
     private var barShown: Bool {
         // A wide window whose chrome is the page's: a root has no bar.
-        if model.pageChrome, !pushed, !presented { return false }
+        if !pushed, !presented, model.pageChromes(root: screen) { return false }
         return pushed || alwaysBar || header != nil
     }
 
@@ -2758,7 +2771,15 @@ struct ScreenChrome: ViewModifier {
     /// sidebar when it runs under the bar, as a Mac app's window titles its
     /// content column, not the window (2026-12-10: centred over the whole
     /// window it stood over nothing in particular).
-    private var titlePlacement: ToolbarItemPlacement { titleLeads ? .navigation : .principal }
+    private var titlePlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        // An iPad's `.navigation` item went over the trailing column once
+        // the sidebar was folded; the bar's leading edge keeps it there.
+        titleLeads ? .topBarLeading : .principal
+        #else
+        titleLeads ? .navigation : .principal
+        #endif
+    }
 
     /// The page draws a wide window's title itself (`ShellHeader.drawsTitle`),
     /// under the bar: the bar draws none, and nothing is measured. While a
@@ -2948,7 +2969,14 @@ struct ScreenChrome: ViewModifier {
             // the line in the app's face, and the bar drew its own on top
             // of it (two "Not set up"s, one over the other, 2026-10-21).
             .navigationBarTitleDisplayMode(.inline)
+            // A wide window's title is the leading item above, in the app's
+            // face; the bar drew its own in the middle too (an iPad's bar had
+            // the name twice, 2026-12-12).
+            .toolbar(removing: titleLeads ? .title : nil)
             .toolbar(barShown ? .visible : .hidden, for: .navigationBar)
+            // A page that is its own chrome on a wide window, with the bar
+            // over it after all (split into the platform's columns), is told.
+            .onChange(of: model.pageChrome ? barShown : nil, initial: true) { _, over in screen.setBarOver(over) }
             #else
             .toolbar(barShown ? .visible : .hidden, for: .windowToolbar)
             #endif

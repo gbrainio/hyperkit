@@ -729,9 +729,27 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         acked = true
         let mode = pane ?? (isDrawer ? "drawer" : nil)
         webView.evaluateJavaScript(mode.map { "window.__lvShellAck(\($0 == "drawer" ? "\"drawer\"" : jsString($0)));" } ?? "window.__lvShellAck();")
+        if let barOver { sendBarOver(barOver) }
         setChromeInset(isDrawer || pane != nil ? 0 : chromeInset)
         sendTopInset()
         if leadingInset > 0 { sendLeadingInset() }
+    }
+
+    /// Where the app leaves a wide window's chrome to the page
+    /// (`ShellConfiguration.widePageChrome`), whether the shell's bar is
+    /// over this page anyway (its page split into the platform's columns):
+    /// the page is told by `shell-toolbar`, as under any toolbar, and keeps
+    /// to its toolbar's layout. Nil where the rule for every page holds.
+    public private(set) var barOver: Bool?
+
+    public func setBarOver(_ over: Bool?) {
+        guard over != barOver else { return }
+        barOver = over
+        if let over { sendBarOver(over) }
+    }
+
+    private func sendBarOver(_ over: Bool) {
+        webView.evaluateJavaScript("document.documentElement.classList.toggle(\"shell-toolbar\", \(over));")
     }
 
     /// The height of a toolbar the page runs under (a Mac's,

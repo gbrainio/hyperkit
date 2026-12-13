@@ -120,8 +120,11 @@ public struct ShellConfiguration {
     /// own header and buttons, as it does in a browser at that width
     /// (`shell-toolbar` is not set there). A pushed screen and a sheet
     /// keep the shell's bar; a phone-shaped window and a Mac, whose window
-    /// needs its toolbar, are as before. False, the default, draws the
-    /// shell's toolbar on every wide window.
+    /// needs its toolbar, are as before. A root whose page is split into
+    /// the platform's columns (`data-shell-pane`) keeps the shell's bar too:
+    /// the columns' show and hide are the platform's buttons, in its bar,
+    /// and the page is told (`shell-toolbar`). False, the default, draws
+    /// the shell's toolbar on every wide window.
     public var widePageChrome: Bool = false
 
     /// On a Mac, let the page run under the window's toolbar to the top of
