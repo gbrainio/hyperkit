@@ -83,7 +83,9 @@ For several windows (Command-N on a Mac), give each window its own model, made i
 the window's content, and pass `start(at:)` the URL a window was opened for.
 Cookies are shared by every web view, so every window is signed in; web views are
 not. With `configuration.openWindow` set, Command-click (or a middle click) on a
-same-origin link opens that page in a new window, as a browser does:
+same-origin link opens that page in a new window, as a browser does, and so does
+a link that says `data-shell="window"`; that window is its page alone, with no
+columns but its page's own:
 
 ```swift
 @main

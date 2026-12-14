@@ -2343,6 +2343,67 @@ final class OpenWindowTests: XCTestCase {
         XCTAssertEqual(other.root.requestedURL?.absoluteString, "https://x.test")
     }
 
+    /// A link that asks for a window of its own (`data-shell="window"`)
+    /// opens one for that page alone: not split from what the last launch
+    /// remembered, then folded once its page says it has no sidebar (the
+    /// window showed a column and took it away), and its page, sidebar or
+    /// none, is not remembered for the next launch. A window the person
+    /// opens (Command-N, Command-click) still opens split at once.
+    func testAPageOpenedInAWindowOfItsOwnStandsAloneAndLeavesTheLaunchAsItWas() {
+        #if os(macOS)
+        let origin = URL(string: "https://windows.test")!
+        let key = "hyperkit.v2.sidebarPane." + origin.absoluteString
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        var windows: [URL] = []
+        var configuration = ShellConfiguration()
+        configuration.openWindow = { windows.append($0) }
+
+        // The main window is split; its sidebar is what a launch opens with.
+        let main = ShellStackModel(origin: origin, configuration: configuration)
+        main.wideLayout = true
+        main.root.receive(["kind": "state", "url": "https://windows.test/agents/1", "values": [:], "tabs": [], "header": NSNull(),
+                           "panes": ["sidebar": "https://windows.test/agents"]])
+        XCTAssertEqual(main.lastSidebarPane, "https://windows.test/agents")
+
+        // A step's row asks for a window of its own.
+        let turn = URL(string: "https://windows.test/agents/1/turns/7")!
+        main.present(turn, as: .window)
+        XCTAssertEqual(windows, [turn], "the app's window, not a sheet")
+        XCTAssertNil(main.sheet)
+
+        // The app makes that window's model and starts it there: it is the
+        // page alone, with no column from memory before its page says.
+        let page = ShellStackModel(origin: origin, configuration: configuration)
+        page.wideLayout = true
+        page.start(at: turn)
+        XCTAssertTrue(page.opensAlone)
+        XCTAssertNil(page.drawerURL(for: page.lanes[0]), "no sidebar before the page says")
+        XCTAssertFalse(page.splits(page.lanes[0]))
+
+        // Its page declares no sidebar, and the launch still opens split.
+        page.root.receive(["kind": "state", "url": turn.absoluteString, "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertFalse(page.splits(page.lanes[0]))
+        XCTAssertEqual(main.lastSidebarPane, "https://windows.test/agents", "a page window is not where a launch looks")
+
+        // A page window whose page does declare a sidebar is split by it.
+        main.present(URL(string: "https://windows.test/agents/2")!, as: .window)
+        let declared = ShellStackModel(origin: origin, configuration: configuration)
+        declared.wideLayout = true
+        declared.start(at: URL(string: "https://windows.test/agents/2")!)
+        declared.root.receive(["kind": "state", "url": "https://windows.test/agents/2", "values": [:], "tabs": [], "header": NSNull(),
+                               "panes": ["sidebar": "https://windows.test/agents"]])
+        XCTAssertTrue(declared.splits(declared.lanes[0]))
+
+        // A window the person opened for a page (Command-click) is no page
+        // window: it opens split from memory, as a launch does.
+        let clicked = ShellStackModel(origin: origin, configuration: configuration)
+        clicked.wideLayout = true
+        clicked.start(at: URL(string: "https://windows.test/agents/3")!)
+        XCTAssertFalse(clicked.opensAlone)
+        XCTAssertEqual(clicked.drawerURL(for: clicked.lanes[0])?.path, "/agents")
+        #endif
+    }
+
     func testWithNoHookACommandClickOpensAsAPlainOne() {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)
         model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": hubTabs, "header": NSNull()])

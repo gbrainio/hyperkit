@@ -486,11 +486,32 @@ public final class ShellStackModel: ObservableObject {
 
     /// Starts at a URL the app was handed (a new window opened by
     /// `ShellConfiguration.openWindow`), not at the remembered place. A URL
-    /// of another origin starts at the origin.
+    /// of another origin starts at the origin. A page a link asked to see in
+    /// a window of its own (`data-shell="window"`) opens alone
+    /// (`opensAlone`).
     public func start(at url: URL) {
         guard !stopped else { return }
+        if let i = Self.pageWindows.firstIndex(where: { Self.sameAddress($0, url) }) {
+            Self.pageWindows.remove(at: i)
+            opensAlone = true
+        }
         root.load(url.isSameOrigin(as: origin) ? url : origin)
     }
+
+    /// Whether this window was opened for one page by a link that asked for
+    /// a window of its own (`data-shell="window"`), not by the person (a
+    /// launch, Command-N, Command-click). It opens as that page alone: no
+    /// split from what the last launch remembered, only the columns its own
+    /// page declares, so the window appears once, already as it will stand.
+    /// And it is not where a launch looks: the sidebar it declares, or does
+    /// not, is not remembered for the next.
+    public private(set) var opensAlone = false
+
+    /// Pages handed to the app's `openWindow` for a `window` link, until the
+    /// new window's model starts at one (`start(at:)`). Every window is in
+    /// this one process, so this is how the new model learns why it was made
+    /// without the app passing anything along.
+    static var pageWindows: [URL] = []
 
     /// The mirror of `start()`: the network monitor stops, every screen
     /// stops loading and lets go of its page's connection, and the sheet,
@@ -653,7 +674,8 @@ public final class ShellStackModel: ObservableObject {
         if wideLayout {
             // A root that has not answered (no server there, the network
             // gone) gets no split: its sidebar has nothing to show either.
-            let remembered = lane.root.loadFailure == nil ? lastSidebarPane : nil
+            // A window opened for one page has none until its page says.
+            let remembered = lane.root.loadFailure == nil && !opensAlone ? lastSidebarPane : nil
             let raw = lane.root.state.map { $0.panes.sidebar } ?? remembered
             return paneURL(raw)
         }
@@ -1600,6 +1622,10 @@ public final class ShellStackModel: ObservableObject {
             // simply load here; anywhere else the page is a sheet.
             #if os(macOS)
             if let open = configuration.openWindow, case .allow = decide(url) {
+                Self.pageWindows.append(url)
+                // One page asked for and never opened (the app showed a window
+                // it already had for that URL) is let go of soon after.
+                if Self.pageWindows.count > 8 { Self.pageWindows.removeFirst() }
                 open(url)
                 return
             }
@@ -1954,7 +1980,9 @@ public final class ShellStackModel: ObservableObject {
                 // The screen to the left is made as soon as the root names
                 // it, so the first pull shows a page, not a load.
                 if let lane = self.lanes.first(where: { $0.root === s }) {
-                    if self.wideLayout, lane.id == self.mainLaneID { self.lastSidebarPane = state.panes.sidebar }
+                    if self.wideLayout, lane.id == self.mainLaneID, !self.opensAlone {
+                        self.lastSidebarPane = state.panes.sidebar
+                    }
                     _ = self.prepareDrawer(lane.id)
                 }
                 self.tellPanes(after: s)

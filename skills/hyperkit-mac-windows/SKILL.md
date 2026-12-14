@@ -25,6 +25,11 @@ The README shows the code ("For several windows"). This is the checklist.
   window at that address. That is the web's own convention, so there is no
   attribute to add to links. Another origin still goes outside.
 - A plain `target="_blank"` link still pushes in the same window.
+- A link that says `data-shell="window"` opens a window too, with no
+  modifier: a page to watch beside the others (a log, a permalink). It opens
+  as that page alone, never split from the remembered sidebar, and it is not
+  remembered for the next launch (`opensAlone`). On a phone or an iPad it is
+  a sheet.
 
 ## Tabbing
 

@@ -164,6 +164,7 @@ Three places can say it. The first that speaks wins.
 | `push` | pushes a new screen onto the tab's stack |
 | `sheet` | opens a sheet with a stack of its own |
 | `popover` | opens a popover over the screen. On a phone it is drawn as a sheet, except one the bar's title opened (below). |
+| `window` | a page that stands for something of its own (a permalink, a log to watch): a window of its own where the app opens windows (a Mac, `configuration.openWindow`), a sheet anywhere else. The window opens as that page alone (below, "A window for one page"). |
 | `dismiss` | closes whatever is on top (a popover, a sheet, or the pushed screen). With nothing to close, the link loads as a plain link. |
 | `external` | hands the URL to the system (Safari, another app) |
 | `root` | reserved. Today it loads in place. |
@@ -415,6 +416,27 @@ there. Another origin goes outside, as every cross-origin link does. A build
 of 0.1.2 or earlier loaded it over the current screen instead. A browser opens
 a new tab, as always.
 
+**A window for one page.** A link that says `data-shell="window"` opens its
+page in a new window of the app where the app opens windows, a sheet where it
+does not (a phone, an iPad). Give it `target="_blank"` too and a browser
+opens it in a tab of its own, as the web does:
+
+```html
+<a href="/runs/7/log" data-shell="window" target="_blank">Watch it</a>
+```
+
+The window opens as that page alone. It is not split from the sidebar the
+last launch remembered (below, "Before the root has answered"): it has the
+columns its own page declares, and none until the page says, so it appears
+once, already as it will stand, rather than drawing a remembered sidebar and
+folding it away. And it does not change what is remembered: the page's
+sidebar, or the lack of one, is not what the next launch opens with. A page
+meant to be watched in a window usually declares no columns. Every page of a
+sheet declares `sheet` (above), so a page that may open as either says
+`data-shell-present="sheet"`; a window's first page ignores it. A build of
+0.36.4 or earlier opened such a window split from the remembered sidebar and
+let its page overwrite what a launch remembers.
+
 A same-origin link clicked with Command held (or the middle button) opens in a
 new window of the app, when the app opens windows
 (`configuration.openWindow`). That is the web's own convention, so there is
@@ -633,7 +655,9 @@ the pane's page a background of its own (a sidebar meant to show the platform's
 material keeps a transparent one, and its column is painted with nothing).
 
 **Before the root has answered.** The app remembers the sidebar the last root
-of this server declared and opens split at launch, before the page says.
+of this server declared and opens split at launch, before the page says. A
+window opened for one page by a `window` link does neither: it waits for its
+page, and its page is not remembered.
 A root that does not answer (no server, no network) gets no split, and a root
 that declares no sidebar clears what was remembered. A pane whose column the
 main page no longer declares is closed, with its connection.
