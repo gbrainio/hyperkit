@@ -273,35 +273,57 @@ renders afresh, and nothing reloads it. Whatever the landing declares, the
 pop wins. A build of 0.2.0 or earlier loads every landing by the rules above.
 A browser has no stack and follows the link.
 
-**Files to look at.** A link that says `preview` stands for a file the system
-can show (a picture, a PDF):
+**Pictures and files to look at.** Nothing is declared. A picture is an
+`<img>`, and a file is a link to one:
 
 ```html
-<a href="/photos/42" data-shell="preview" data-shell-share="/files/42.jpg">…</a>
+<img src="/photos/42-small.jpg" srcset="/photos/42-small.jpg 480w, /photos/42.jpg 2400w"
+     sizes="160px" alt="The harbour at dawn">
+<a href="/files/report.pdf">The report</a>
 ```
 
-The app shows it in Quick Look, the system's own viewer, which moves from one
-file to the next, makes one larger, shares one and, on a Mac, opens one in the
-app that owns it. Every `preview` link in the page is in the row, in the
-page's order, opened at the one pressed (the forty nearest it, when there are
-more). The file is `data-shell-share`, or the link's `href` without one, and
-is fetched with the page's session; a file of another origin is left out. The
-page draws no viewer of its own for the app. On an iPhone or iPad the viewer
-opens out of the picture pressed and a flick down sends it back there (0.26.1;
-before that it rose as a sheet with no place to go back to). It opens the
-moment the link is tapped, showing the picture the link holds as the page
-drew it, and the file takes its place when it is in, at the same place and
-zoom; until then a small ring in the viewer's corner fills as it comes, and
-if it does not come the page's picture stays and the corner says so. A file
-that is not a picture goes to Quick Look once it is in. Nothing is drawn over
-the page meanwhile, and closing the viewer stops the file. One look is open
-at a time: a tap while one opens or is open opens nothing more (0.36.3; a
-build of 0.36.2 or earlier waited for the file before opening, with a ring
-over the picture, and opened a viewer for every tap made meanwhile). For the
-viewer to open with it, put the picture inside the link as an `<img>`; a
-link with none opens on black. On a Mac the panel opens once the file is in. A browser follows the link, and
-so does a build of 0.23.2 or earlier, so point `href` at a page that shows
-the file.
+In the app, tapping an `<img>` that is not inside a link or a button opens the
+system's viewer on it: links go somewhere, pictures open. A picture that is
+decoration says so as HTML does, `alt=""` or `role="presentation"` (or
+`"none"`), and opens nothing; so does one whose tap the page handles itself
+and says so with `preventDefault()`. Every picture of the page that would
+open is in the row, in the page's order, opened at the one tapped (the forty
+nearest it, when there are more). Each one's file is the largest candidate of
+its `srcset` (the widest `w`, else the densest `x`), else its `src`.
+
+The viewer opens the moment the picture is tapped, on the picture's own
+bytes as the page loaded them (read back from WebKit's cache, so whole and
+with no request; if they do not come at once, a snapshot of what is on the
+screen). When those are the file (no larger candidate) there is nothing more
+to fetch. Otherwise the file is fetched with the page's session and takes
+their place when it is in, at the same place and zoom, while a small ring in
+the viewer's corner fills as it comes (a Mac's panel says it in its title);
+if it does not come, the picture stays and the viewer says so. Nothing is
+drawn over the page. Closing the viewer, from its first frame, stops the
+file. One look is open at a time: a tap while one opens or is open opens
+nothing more (on a Mac, a click on another picture shows that one in the
+panel instead).
+
+A link of the page's own origin is a file to look at when its response says
+it is a picture or a PDF (`Content-Type: image/*` or `application/pdf`). The
+app asks as the finger comes down, with a `HEAD` (or, if the server refuses
+`HEAD` with a 405 or 501, the first byte of a `GET`) carrying the page's
+session, so the answer is usually in before the finger lifts. Such a link
+opens the viewer at once and the file comes in behind it; a PDF goes to Quick
+Look once it is in. Any other link goes on as a link. A link whose answer has
+not come waits for it, never more than 300 ms, and then goes on as a link. A
+link the app already opens a way of its own (`data-shell` saying how, a
+LiveView link, `download`, `target`) is not asked. A file of another origin
+is not fetched, and a picture of another origin does not open.
+
+On an iPhone or iPad the viewer opens out of the picture and a flick down
+sends it back there; anything else, Quick Look; on a Mac, Quick Look's
+panel, from which Esc or its close button closes it. A browser has no viewer:
+its pictures stay pictures and its links links.
+
+This replaced `data-shell="preview"` (0.36.4). A build of 0.36.3 or earlier
+opens a viewer only for a link that says `preview`; 0.36.4 reads that value
+as any other link, which is a file to look at if its response says so.
 
 **Press and hold.** On an iPhone or iPad, a link that says `push`, `sheet`
 or `popover` can be pressed and held: the system's preview rises with the

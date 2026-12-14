@@ -827,7 +827,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             if !files.isEmpty {
                 // One look at a time: a tap while one opens or is open
                 // opens nothing more (`ShellPreview.current`).
-                ShellPreview.show(files, at: at, frames: Self.previewFrames(dict), drawn: Self.previewDrawn(dict),
+                ShellPreview.show(files, at: at, frames: Self.previewFrames(dict), shown: Self.previewShown(dict),
                                   from: webView) { [weak self] challenge in
                     await self?.answer(challenge) ?? (.performDefaultHandling, nil)
                 }
@@ -1110,10 +1110,14 @@ extension ShellScreen: WKNavigationDelegate {
         return found
     }
 
-    /// The files a `preview` message names whose picture the page has drawn.
-    static func previewDrawn(_ message: [String: Any]) -> Set<URL> {
-        guard let named = message["files"] as? [String], let drawn = message["drawn"] as? [Bool] else { return [] }
-        return Set(zip(named, drawn).compactMap { $1 ? URL(string: $0) : nil })
+    /// What the page has of the file pressed (`ShellLook`): a picture's
+    /// loaded bytes, their type and the address they came from.
+    static func previewShown(_ message: [String: Any]) -> ShellPreview.Shown {
+        ShellPreview.Shown(
+            bytes: (message["bytes"] as? String).flatMap { Data(base64Encoded: $0) },
+            type: message["type"] as? String,
+            url: (message["shown"] as? String).flatMap(URL.init(string:)),
+            picture: message["picture"] as? Bool ?? false)
     }
 
     /// Fetch a file of the app's own with the page's session and hand it to

@@ -123,3 +123,18 @@ is built.
   it moves: a viewer that grows open for 0.4 s could not be closed in that
   time. Walk "close it at once" with a UI test (`app.buttons["Close"]`), and
   watch the test server's log for the download being cut off.
+- A WKDownload cancelled can still be asked where to save: a delegate
+  that makes its folder there made it again after the look had removed it
+  (a folder left per quick close-and-tap). Check a stopped flag first.
+- A Mac whose screen is locked (`CGSSessionScreenIsLocked` in
+  `CGSessionCopyCurrentDictionary()`) cannot run XCUITest (Automation Mode
+  asks for a password), cannot bring an app forward, and its Quick Look
+  panel neither closes nor hides. Drive a throwaway Mac host from inside
+  instead (a timed script that clicks with `evaluateJavaScript` and posts
+  the panel's `willClose`) and log `NSApp.windows`; Quick Look's preview is
+  drawn out of process, so `cacheDisplay` of the panel shows nothing of it.
+- To test looks under a bad link, serve solid-colour pictures (the page's
+  at half brightness, the file at full) and read the middle pixel of a
+  simulator screenshot: it says which picture is in view and whether its
+  file is in. A test server that sleeps must still watch its socket, or a
+  cancel during a stall looks like a request that never ended.

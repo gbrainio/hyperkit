@@ -3289,45 +3289,68 @@ final class OneLookTests: XCTestCase {
         second.close()
         XCTAssertNil(ShellPreview.current)
 
-        // A file that does not come: cleared too.
-        let gone = try NWListener(using: .tcp, on: .any)
-        gone.start(queue: .global())
-        try await Task.sleep(for: .milliseconds(200))
-        let port = gone.port?.rawValue ?? 1
-        gone.cancel()
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertTrue(ShellPreview.show([URL(string: "http://127.0.0.1:\(port)/x.pdf")!], at: 0, from: web))
-        for _ in 0..<100 where ShellPreview.current != nil { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertNil(ShellPreview.current, "a file that did not come ends the look")
+        // Its screen not in a window: there is nowhere to open, and it ends.
+        let away = WKWebView()
+        XCTAssertTrue(ShellPreview.show(files, at: 0, from: away))
+        for _ in 0..<100 where ShellPreview.current != nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(ShellPreview.current, "a look with nowhere to open ends")
+        XCTAssertTrue(ShellPreview.show(files, at: 0, from: web), "and the next tap opens")
+        ShellPreview.current?.close()
+    }
+
+    /// A look's folder from a run that ended with its viewer open goes with
+    /// the first look of the next.
+    func testFoldersLeftBehindGoWithTheFirstLook() throws {
+        let left = FileManager.default.temporaryDirectory
+            .appendingPathComponent(ShellPreview.folderPrefix + "left-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        ShellPreview.sweepAgain()
+        ShellPreview.sweep()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: left.path))
     }
 
     /// On an iPhone or iPad the viewer opens at once, with the picture the
     /// page drew, before the file is asked for, and nothing is drawn over
     /// the page while it comes.
     func testAPictureOpensAtOnceAsThePageDrewIt() throws {
+        let bytes = Data([1, 2, 3])
         let message: [String: Any] = [
             "kind": "preview",
             "files": ["https://x.test/a.png", "https://x.test/b"],
-            "drawn": [false, true],
+            "picture": true, "shown": "https://x.test/b-small.png",
+            "bytes": bytes.base64EncodedString(), "type": "image/png",
         ]
-        XCTAssertEqual(ShellScreen.previewDrawn(message), [URL(string: "https://x.test/b")!])
-        XCTAssertTrue(ShellScreen.previewDrawn(["files": ["https://x.test/a.png"]]).isEmpty, "an older page: none drawn")
+        let shown = ShellScreen.previewShown(message)
+        XCTAssertEqual(shown.bytes, bytes)
+        XCTAssertEqual(shown.type, "image/png")
+        XCTAssertEqual(shown.url, URL(string: "https://x.test/b-small.png"))
+        XCTAssertTrue(shown.picture)
+        // A link to a file: nothing of it on the page.
+        let file = ShellScreen.previewShown(["files": ["https://x.test/a.pdf"], "picture": false])
+        XCTAssertNil(file.bytes)
+        XCTAssertFalse(file.picture)
 
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let preview = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellPreview.swift"), encoding: .utf8)
-        // What the page drew is WebKit's own drawing of its place: no request.
+        // Without the page's bytes, WebKit's own drawing of its place: no request.
         XCTAssertTrue(preview.contains("webView.takeSnapshot(configuration: configuration)"))
-        // The viewer is up before the file is asked for.
+        // The viewer is up before a picture's file is asked for. (Only a
+        // link, with no picture to open on, gives its file a moment first.)
         let opening = try XCTUnwrap(preview.range(of: "fileprivate func openAtOnce("))
         let presented = try XCTUnwrap(preview.range(of: "top.present(viewer, animated: false)", range: opening.upperBound..<preview.endIndex))
-        let fetched = try XCTUnwrap(preview.range(of: "Fetch.file(", range: opening.upperBound..<preview.endIndex))
+        let fetched = try XCTUnwrap(preview.range(of: "            first = await Fetch.file(", range: opening.upperBound..<preview.endIndex))
         XCTAssertLessThan(presented.lowerBound, fetched.lowerBound)
-        // No ring over the page's picture on a phone: it is only the Mac's.
-        XCTAssertFalse(String(preview[opening.lowerBound...]).contains("ShellPreviewRing"))
-        XCTAssertTrue(preview.contains("#if os(iOS)\n            await preview.openAtOnce("))
-        let bridge = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellBridge.swift"), encoding: .utf8)
-        XCTAssertTrue(bridge.contains("drawn.push(!!(img && img.complete && img.naturalWidth > 0));"))
+        XCTAssertTrue(preview.contains("if drawn == nil, !shown.picture {"))
+        // Nothing is drawn over the page's picture, on any platform.
+        XCTAssertFalse(preview.contains("ShellPreviewRing"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Hyperkit/ShellPreviewRing.swift").path))
+        // A cancelled file makes no folder again.
+        XCTAssertTrue(preview.contains("if stopped { return nil }"))
+        // The page declares nothing: the old attribute is gone from the bridge.
+        let bridge = ShellBridge.source(queries: [:])
+        XCTAssertFalse(bridge.contains("data-shell=\"preview\""))
+        XCTAssertTrue(bridge.contains("function lookable(img)"))
     }
 
     #if os(iOS)

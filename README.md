@@ -214,7 +214,7 @@ it instead. A popover whose pages declare `popover` lands the same way.
 | `data-shell-account` | a tab link | the tab is the person, drawn apart from the sections |
 | `<meta name="shell:account">` | the page | whose pages these are, so an account switch keeps each account's tabs |
 | `data-shell="push \| sheet \| popover \| dismiss \| external \| root \| inline"` | a link | how the navigation is presented |
-| `data-shell="preview"` | a link to a file (a picture, a PDF) | the system's viewer (Quick Look) shows it, with every other `preview` link's file in the page beside it |
+| an `<img>` not in a link or button (nothing to declare; `alt=""` keeps one out) | the page | tapped, the system's viewer shows it, its largest `srcset` candidate behind it and the page's other pictures in the row ([pictures and files](docs/protocol.md)) |
 | `data-shell-under` | a `push` link | the screen that belongs beneath a deep link |
 | `data-shell-share="<url>"` | a `push`, `sheet` or `popover` link | a file the link stands for: held, the link's menu offers it to the share sheet |
 | `data-shell-warm` | a `popover` or `sheet` link | keep its page loaded and connected, so it shows at once ([warm screens](#warm-screens)) |

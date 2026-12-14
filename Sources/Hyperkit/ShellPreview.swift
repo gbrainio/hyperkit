@@ -7,9 +7,10 @@ import QuickLook
 import Quartz
 #endif
 
-/// Files the page offered to look at (`data-shell="preview"`): pictures, a
-/// PDF, anything the system can show. They are fetched with the page's own
-/// session into a folder of their own and shown by the system's own viewers:
+/// Pictures and files to look at (`ShellLook`): a picture the page shows,
+/// tapped, with every other of its pictures in the row, or a link to a file
+/// the system can show (a picture, a PDF). They are fetched with the page's
+/// own session into a folder of their own and shown by the system's own viewers:
 /// on an iPhone or iPad pictures in `ShellPictureViewer`, anything else in
 /// Quick Look, which moves between them, makes one larger, shares one and
 /// (on a Mac) opens one in the app that owns it. Nothing of that is drawn or
@@ -46,13 +47,18 @@ final class ShellPreview: NSObject {
     /// The page has moved on since the tap: its places are not the files'.
     private var pageMoved = false
     private var work: Task<Void, Never>?
-    private var ring: ShellPreviewRing?
     private var watcher: Watcher?
+    /// The file pressed.
+    private var pressed: URL?
     #if os(iOS)
     private var viewer: ShellPictureViewer?
     #else
     private var chain: Responder?
     private var closing: NSObjectProtocol?
+    /// What the panel shows: the page's picture, then the file.
+    private var items: [Item] = []
+    /// The look this one takes the panel from, once it is up.
+    private var replacing: ShellPreview?
     #endif
 
     private init(folder: URL, page: WKWebView) {
@@ -60,23 +66,33 @@ final class ShellPreview: NSObject {
         self.page = page
     }
 
+    /// What the page already has of the file pressed: a picture's loaded
+    /// bytes (read back from WebKit's cache) and where they came from.
+    struct Shown {
+        var bytes: Data?
+        var type: String?
+        var url: URL?
+        /// A picture the page shows (an `<img>`), rather than a link.
+        var picture = true
+    }
+
     /// What the screen says to a challenge from its own origin
     /// (`ShellScreen.answer`): the same certificate the page is trusted with.
     typealias Answer = @MainActor (URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?)
 
-    /// Show `urls` (already known to be the app's own), opened at `index`.
-    /// `drawn` are those whose link holds a picture the page has loaded, at
-    /// its place in `frames`. Says whether a look began: none does while
-    /// another is opening or open (on a Mac, whose one panel shows what it
-    /// is given, an open one gives way to the new one).
+    /// Show `urls` (already known to be the app's own), opened at `index`,
+    /// each standing at its place in `frames`. Says whether a look began: none does while
+    /// another is opening or open (on a Mac, whose one panel stands beside
+    /// the page, a click on another file shows that one in it instead).
     ///
-    /// On an iPhone or iPad the viewer opens at once, with the picture the
-    /// page drew for the link, and the file takes its place when it is in
-    /// (`ShellPictureViewer`); one that is not a picture then goes to Quick
-    /// Look. Nothing is drawn over the page: the viewer's own corner is the
-    /// one sign of a file on its way, and closing it stops the file. On a
-    /// Mac the panel opens once the file is in, a ring over the picture
-    /// meanwhile; if it does not come, nothing opens.
+    /// The viewer opens at once, with the picture the page has (`shown`: its
+    /// own bytes, else a snapshot of its place), and the file takes its
+    /// place when it is in; when those bytes are the file, nothing more is
+    /// fetched. On an iPhone or
+    /// iPad that is `ShellPictureViewer`, whose corner fills as the file
+    /// comes; one that is not a picture then goes to Quick Look. On a Mac
+    /// it is Quick Look's panel, whose title says how much is in. Nothing
+    /// is drawn over the page, and closing the viewer stops the file.
     ///
     /// Each is fetched by the page's own web view (`WKDownload`), so it goes
     /// as the page's requests do: with its cookies, its server's certificate
@@ -86,33 +102,67 @@ final class ShellPreview: NSObject {
     /// with its own certificate, reached anywhere but the local network,
     /// refused every file and nothing opened (0.34.0).
     @discardableResult
-    static func show(_ urls: [URL], at index: Int, frames: [URL: CGRect] = [:], drawn: Set<URL> = [],
+    static func show(_ urls: [URL], at index: Int, frames: [URL: CGRect] = [:], shown: Shown = Shown(),
                      from webView: WKWebView, answer: Answer? = nil) -> Bool {
         guard urls.indices.contains(index) else { return false }
+        #if os(macOS)
+        var previous: ShellPreview?
+        #endif
+        #if os(macOS)
+        // A panel no longer up ended its look, however it went.
+        if let current, current.phase == .open, current.panel?.isVisible != true { current.close() }
+        #endif
         if let current {
             #if os(macOS)
+            // The panel stands beside the page: a click on another file
+            // while it is open shows that one in it instead. A click on the
+            // one it shows brings it forward; one while it opens does nothing.
             guard current.phase == .open else { return false }
-            current.close()
+            guard current.pressed != urls[index] else {
+                current.panel?.orderFront(nil)
+                return false
+            }
+            current.work?.cancel()
+            previous = current
             #else
             return false
             #endif
         }
+        sweep()
         let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("preview-" + UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(folderPrefix + UUID().uuidString, isDirectory: true)
         let preview = ShellPreview(folder: folder, page: webView)
+        preview.pressed = urls[index]
+        #if os(macOS)
+        preview.replacing = previous
+        #endif
         current = preview
         preview.watch(webView)
         let (wanted, pressed) = nearest(urls, to: index)
         preview.work = Task { @MainActor in
-            #if os(iOS)
-            await preview.openAtOnce(wanted, at: pressed, frames: frames, drawn: drawn,
+            await preview.openAtOnce(wanted, at: pressed, frames: frames, shown: shown,
                                      from: webView, answer: answer)
-            #else
-            await preview.openFiles(wanted, at: pressed, frames: frames, from: webView, answer: answer)
-            #endif
         }
         return true
     }
+
+    static let folderPrefix = "preview-"
+    private static var swept = false
+
+    /// Folders of looks a process before this one left behind (it ended
+    /// with a viewer open): the first look of a run takes them away.
+    static func sweep() {
+        guard !swept else { return }
+        swept = true
+        let temporary = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
+        for name in names where name.hasPrefix(folderPrefix) {
+            try? FileManager.default.removeItem(at: temporary.appendingPathComponent(name))
+        }
+    }
+
+    /// For tests: the next look sweeps again.
+    static func sweepAgain() { swept = false }
 
     /// The page `webView` shows has moved on (a new document, or a live
     /// navigation): a look from it still opening is let go, and an open one
@@ -123,37 +173,54 @@ final class ShellPreview: NSObject {
         current.pageMoved = true
     }
 
-    /// Fetch the pressed file with a ring over its picture, then those
-    /// beside it, and show them: a Mac's way, whose panel shows only a file
-    /// that is in.
-    private func openFiles(_ wanted: [URL], at pressed: Int, frames: [URL: CGRect],
-                           from webView: WKWebView, answer: Answer?) async {
-        // The one pressed comes first, alone, with a ring over its
-        // picture filling as it arrives: on a slow link the person sees
-        // it coming, and nothing else shares the link with it.
-        let ring = ShellPreviewRing.show(over: webView, at: frames[wanted[pressed]])
-        self.ring = ring
-        let first = await Fetch.file(
-            wanted[pressed], by: webView,
-            into: folder.appendingPathComponent(String(pressed), isDirectory: true),
-            answer: answer, progress: { ring.fraction = $0 })
-        ring.remove()
-        guard phase == .opening, !Task.isCancelled else { return }
-        guard let first else { return close() }
-        // The rest come along if they are quick (a local network: every
-        // one, and the viewer pages through them); the pressed one is
-        // never held up for long by those that are not.
-        var others = Array(wanted.indices)
-        others.remove(at: pressed)
-        var fetched = await Self.fetch(others.map { wanted[$0] }, from: webView, into: folder,
-                                       folders: others, answer: answer, within: Self.othersWait)
-        guard phase == .opening, !Task.isCancelled else { return }
-        fetched[pressed] = first
-        files = wanted.indices.compactMap { fetched[$0] }
-        for (index, url) in wanted.enumerated() {
-            if let file = fetched[index], let frame = frames[url] { self.frames[file] = frame }
+    /// The part of the page's picture in sight, as it is drawn in `frame`
+    /// of `webView`, and where that part stands. WebKit draws only what is
+    /// in sight: a picture half off the screen is the half the person saw.
+    static func snapshot(of frame: CGRect?, in webView: WKWebView) async -> (PlatformImage, CGRect)? {
+        guard let frame, webView.window != nil else { return nil }
+        let inSight = frame.intersection(webView.bounds)
+        guard !inSight.isNull, inSight.width >= 1, inSight.height >= 1 else { return nil }
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = inSight
+        guard let image = try? await webView.takeSnapshot(configuration: configuration) else { return nil }
+        return (image, inSight)
+    }
+
+    #if os(iOS)
+    typealias PlatformImage = UIImage
+    #else
+    typealias PlatformImage = NSImage
+    #endif
+
+    /// How long a link's file has to come before its viewer opens without it.
+    static var linkWait: Duration = .milliseconds(300)
+
+    /// What a download came to, once it has.
+    final class Arrival {
+        var done = false
+        var file: URL?
+    }
+
+    /// Whether `arrival` is in within `wait`.
+    static func within(_ wait: Duration, _ arrival: Arrival) async -> Bool {
+        let deadline = ContinuousClock.now + wait
+        while !arrival.done, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(15))
         }
-        present(at: files.firstIndex(of: first) ?? 0, from: webView)
+        return arrival.done
+    }
+
+    /// The page's bytes, when they are the pressed file itself (no larger
+    /// one to fetch), written as that file.
+    private func fileFromPage(_ shown: Shown, for url: URL, at pressed: Int) -> URL? {
+        guard let bytes = shown.bytes, shown.url == url else { return nil }
+        let place = folder.appendingPathComponent(String(pressed), isDirectory: true)
+        let file = place.appendingPathComponent(ShellScreen.fileName(url.lastPathComponent, type: shown.type))
+        do {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            try bytes.write(to: file)
+            return file
+        } catch { return nil }
     }
 
     /// Follow the web view out of the window: a look still opening from a
@@ -309,6 +376,9 @@ final class ShellPreview: NSObject {
 
         func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                       suggestedFilename: String) async -> URL? {
+            // Stopped (its look closed, its folder gone): nothing is made
+            // again for it. A cancel that crossed this left a folder behind.
+            if stopped { return nil }
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 finish(nil)
                 return nil
@@ -344,13 +414,17 @@ final class ShellPreview: NSObject {
         phase = .closed
         work?.cancel()
         work = nil
-        ring?.remove()
-        ring = nil
         watcher?.removeFromSuperview()
         watcher = nil
         #if os(iOS)
         viewer = nil
         #else
+        // Let go before it took the panel: the panel goes with the old one.
+        if let replacing {
+            self.replacing = nil
+            replacing.close()
+            QLPreviewPanel.shared()?.close()
+        }
         if let closing { NotificationCenter.default.removeObserver(closing) }
         closing = nil
         if let chain, let window = chain.window, window.nextResponder === chain {
@@ -369,25 +443,57 @@ final class ShellPreview: NSObject {
 
 #if os(iOS)
 extension ShellPreview: QLPreviewControllerDataSource, @preconcurrency QLPreviewControllerDelegate {
-    /// The viewer opens at once with the picture the page drew for the link
-    /// (or none), and the file comes in behind it. The neighbours follow as
-    /// they always have, and join the row once in. A file that is not a
-    /// picture (a PDF) goes to Quick Look, in the viewer's place, once in.
+    /// The viewer opens at once with the picture the page has (or none, for
+    /// a link to a file), and the file comes in behind it. The neighbours
+    /// follow as they always have, and join the row once in. A file that is
+    /// not a picture (a PDF) goes to Quick Look, in the viewer's place, once in.
     ///
-    /// The page's picture is a snapshot of its place in the web view
-    /// (`takeSnapshot`): WebKit draws it from what it already has, so it is
-    /// there on a link that is slow or gone, and it is what the person
-    /// tapped, cropped as the page cropped it. Reading the picture's own
-    /// address again would be another request on that same link, and its
-    /// bytes are the page's process's, not the app's.
-    fileprivate func openAtOnce(_ wanted: [URL], at pressed: Int, frames: [URL: CGRect], drawn: Set<URL>,
+    /// The page's picture is its own loaded bytes, whole, as the page read
+    /// them back from WebKit's cache. Without them (they did not come at
+    /// once) it is a snapshot of its place in the web view, the part of it
+    /// in sight, as the page drew it.
+    fileprivate func openAtOnce(_ wanted: [URL], at pressed: Int, frames: [URL: CGRect], shown: Shown,
                                  from webView: WKWebView, answer: Answer?) async {
         let url = wanted[pressed]
-        let frame = frames[url]
-        let seen = drawn.contains(url) ? await Self.snapshot(of: frame, in: webView) : nil
+        var frame = frames[url]
+        var drawn = shown.bytes.flatMap(UIImage.init(data:))
+        if drawn == nil, shown.picture, let seen = await Self.snapshot(of: frame, in: webView) {
+            // It grows out of the part the person saw, and goes back there.
+            drawn = seen.0
+            frame = seen.1
+        }
         guard phase == .opening, !Task.isCancelled else { return }
-        // It grows out of the part the person saw, and goes back there.
-        let picture = ShellPictureViewer.Picture(drawn: seen?.0, frame: seen?.1 ?? frame)
+        let picture = ShellPictureViewer.Picture(drawn: drawn, frame: frame)
+
+        // A link to a file has no picture to open on: a file that comes at
+        // once opens in its own viewer (Quick Look for a PDF), with no
+        // black one before it; one that does not, in the viewer, its ring
+        // filling.
+        var download: Task<URL?, Never>?
+        if drawn == nil, !shown.picture {
+            let into = folder.appendingPathComponent(String(pressed), isDirectory: true)
+            let arrival = Arrival()
+            let file = Task { @MainActor [weak self] () -> URL? in
+                let file = await Fetch.file(url, by: webView, into: into, answer: answer, progress: { [weak self] in
+                    guard let viewer = self?.viewer else { return }
+                    viewer.progress($0, of: picture)
+                })
+                arrival.file = file
+                arrival.done = true
+                return file
+            }
+            download = file
+            let quick = await withTaskCancellationHandler {
+                await Self.within(Self.linkWait, arrival)
+            } onCancel: { file.cancel() }
+            guard phase == .opening, !Task.isCancelled else { return file.cancel() }
+            // (One that failed at once opens the viewer, which says so.)
+            if quick, let first = arrival.file {
+                files = [first]
+                return present(at: 0, from: webView)
+            }
+        }
+
         let viewer = ShellPictureViewer(pictures: [picture], at: 0) { [weak self] in self?.place(of: $0.frame) }
         viewer.onClose = { [weak self] in self?.close() }
         guard let top = Self.top(of: webView) else { return close() }
@@ -400,9 +506,16 @@ extension ShellPreview: QLPreviewControllerDataSource, @preconcurrency QLPreview
         // there is no viewer to close, and the look ends here.
         guard top.presentedViewController === viewer else { return close() }
 
-        let first = await Fetch.file(
-            url, by: webView, into: folder.appendingPathComponent(String(pressed), isDirectory: true),
-            answer: answer, progress: { [weak viewer] in viewer?.progress($0, of: picture) })
+        let first: URL?
+        if drawn != nil, let page = fileFromPage(shown, for: url, at: pressed) {
+            first = page
+        } else if let download {
+            first = await withTaskCancellationHandler { await download.value } onCancel: { download.cancel() }
+        } else {
+            first = await Fetch.file(
+                url, by: webView, into: folder.appendingPathComponent(String(pressed), isDirectory: true),
+                answer: answer, progress: { [weak viewer] in viewer?.progress($0, of: picture) })
+        }
         guard phase == .open, !Task.isCancelled else { return }
         guard let first else { return viewer.failed(picture) }
         guard Self.isPicture(first) else {
@@ -450,19 +563,6 @@ extension ShellPreview: QLPreviewControllerDataSource, @preconcurrency QLPreview
             guard let self, self.phase == .open else { return }
             self.quickLook(at: at, from: presenting)
         }
-    }
-
-    /// The part of the page's picture in sight, as it is drawn in `frame`
-    /// of `webView`, and where that part stands. WebKit draws only what is
-    /// in sight: a picture half off the screen is the half the person saw.
-    static func snapshot(of frame: CGRect?, in webView: WKWebView) async -> (UIImage, CGRect)? {
-        guard let frame, webView.window != nil else { return nil }
-        let inSight = frame.intersection(webView.bounds)
-        guard !inSight.isNull, inSight.width >= 1, inSight.height >= 1 else { return nil }
-        let configuration = WKSnapshotConfiguration()
-        configuration.rect = inSight
-        guard let image = try? await webView.takeSnapshot(configuration: configuration) else { return nil }
-        return (image, inSight)
     }
 
     private static func top(of webView: WKWebView) -> UIViewController? {
@@ -535,6 +635,138 @@ extension ShellPreview: QLPreviewControllerDataSource, @preconcurrency QLPreview
 }
 #else
 extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    /// One thing the panel shows: what the page drew (a picture of it, in a
+    /// file of its own) until the file is in, then the file. Its title says
+    /// how much is in meanwhile, in the panel's own bar.
+    final class Item: NSObject, QLPreviewItem {
+        var previewItemURL: URL?
+        let name: String
+        /// Whether what it shows is the page's picture, not the file.
+        var standIn: Bool
+        /// How much of the file is in, 0 to 1, or nil while its size is not known.
+        var fraction: Double?
+        var coming = true
+        var failed = false
+
+        init(url: URL?, name: String, standIn: Bool) {
+            previewItemURL = url
+            self.name = name
+            self.standIn = standIn
+        }
+
+        var previewItemTitle: String? {
+            if failed { return name + " \u{2014} " + (standIn ? "Full resolution didn\u{2019}t load" : "Didn\u{2019}t load") }
+            guard coming else { return name }
+            let what = standIn ? "Loading full resolution" : "Loading"
+            return name + " \u{2014} " + what + (fraction.map { " \(Int($0 * 100))%" } ?? "")
+        }
+    }
+
+    /// The panel opens at once, on the picture the page drew for the link
+    /// (a snapshot, written to a file Quick Look can show), and the file
+    /// takes its place when it is in. Nothing is drawn over the page.
+    fileprivate func openAtOnce(_ wanted: [URL], at pressed: Int, frames: [URL: CGRect], shown: Shown,
+                                from webView: WKWebView, answer: Answer?) async {
+        let url = wanted[pressed]
+        let name = url.lastPathComponent
+        // The page's bytes are the file: it is all there is.
+        if let page = fileFromPage(shown, for: url, at: pressed) {
+            let item = Item(url: page, name: name, standIn: false)
+            item.coming = false
+            items = [item]
+            guard present(at: 0, from: webView) else { return }
+            return await neighbours(of: item, wanted, at: pressed, from: webView, answer: answer)
+        }
+        var standIn: URL?
+        if let bytes = shown.bytes {
+            standIn = writeStandIn(bytes, type: shown.type)
+        } else if shown.picture, let seen = await Self.snapshot(of: frames[url], in: webView) {
+            standIn = writeStandIn(seen.0)
+        }
+        guard phase == .opening, !Task.isCancelled else { return }
+        let item = Item(url: standIn, name: name, standIn: standIn != nil)
+        items = [item]
+        guard present(at: 0, from: webView) else { return }
+
+        var told = -1
+        let first = await Fetch.file(
+            url, by: webView, into: folder.appendingPathComponent(String(pressed), isDirectory: true),
+            answer: answer, progress: { [weak self, weak item] fraction in
+                guard let self, let item, item.coming else { return }
+                item.fraction = fraction
+                // The bar says it in tens: what moves it is the file.
+                let tens = fraction.map { Int($0 * 10) } ?? -1
+                if tens != told { told = tens; self.refresh() }
+            })
+        guard phase == .open, !Task.isCancelled else { return }
+        item.coming = false
+        guard let first else {
+            item.failed = true
+            return refresh()
+        }
+        item.previewItemURL = first
+        item.standIn = false
+        reload(at: 0)
+        await neighbours(of: item, wanted, at: pressed, from: webView, answer: answer)
+    }
+
+    /// The files beside the pressed one, if they come quickly, join it.
+    private func neighbours(of item: Item, _ wanted: [URL], at pressed: Int, from webView: WKWebView,
+                            answer: Answer?) async {
+        var others = Array(wanted.indices)
+        others.remove(at: pressed)
+        let fetched = await Self.fetch(others.map { wanted[$0] }, from: webView, into: folder,
+                                       folders: others, answer: answer, within: Self.othersWait)
+        guard phase == .open, !Task.isCancelled else { return }
+        func row(_ range: Range<Int>) -> [Item] {
+            range.compactMap { index in
+                guard let file = fetched[index] else { return nil }
+                let item = Item(url: file, name: wanted[index].lastPathComponent, standIn: false)
+                item.coming = false
+                return item
+            }
+        }
+        let before = row(0..<pressed)
+        items = before + [item] + row(pressed + 1..<wanted.count)
+        if items.count > 1 { reload(at: before.count) }
+    }
+
+    /// The page's picture, as a file of its own in the look's folder.
+    private func writeStandIn(_ image: NSImage) -> URL? {
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
+        return writeStandIn(png, type: "image/png")
+    }
+
+    private func writeStandIn(_ bytes: Data, type: String?) -> URL? {
+        let place = folder.appendingPathComponent("drawn", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            let file = place.appendingPathComponent(ShellScreen.fileName("picture", type: type ?? "image/png"))
+            try bytes.write(to: file)
+            return file
+        } catch { return nil }
+    }
+
+    fileprivate var panel: QLPreviewPanel? {
+        guard let panel = QLPreviewPanel.shared(), panel.dataSource === self else { return nil }
+        return panel
+    }
+
+    /// The item in view says again what it is.
+    private func refresh() { panel?.refreshCurrentPreviewItem() }
+
+    private func reload(at index: Int) {
+        guard let panel else { return }
+        panel.reloadData()
+        panel.currentPreviewItemIndex = index
+        panel.refreshCurrentPreviewItem()
+    }
+
+    static func isPicture(_ file: URL) -> Bool {
+        UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) ?? false
+    }
+
     /// Stands in the window's chain of responders, after the window, which
     /// is where the panel looks for whoever says what it shows.
     final class Responder: NSResponder {
@@ -551,10 +783,27 @@ extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanel
         // The panel is kept showing what it shows when another window comes
         // to the front; the files go when the panel closes.
         override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {}
+
+        // Esc closes it from the page's window too (the page let the key
+        // go), as it does from the panel.
+        override func cancelOperation(_ sender: Any?) {
+            guard let preview, preview.phase == .open, let panel = preview.panel, panel.isVisible else {
+                return super.cancelOperation(sender)
+            }
+            panel.close()
+        }
     }
 
-    private func present(at index: Int, from webView: WKWebView) {
-        guard let panel = QLPreviewPanel.shared() else { return close() }
+    private func present(at index: Int, from webView: WKWebView) -> Bool {
+        guard let panel = QLPreviewPanel.shared(), webView.window != nil else {
+            close()
+            return false
+        }
+        // The look it takes the panel from goes, its file with it.
+        if let replacing {
+            self.replacing = nil
+            replacing.close()
+        }
         phase = .open
         watcher?.removeFromSuperview()
         watcher = nil
@@ -566,10 +815,12 @@ extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanel
             window.nextResponder = chain
             self.chain = chain
         }
+        // Closed (Esc, its button): the look ends there and then, so a
+        // click straight after opens a new one.
         closing = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: panel, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+            MainActor.assumeIsolated { self?.close() }
         }
         panel.makeKeyAndOrderFront(nil)
         panel.updateController()
@@ -580,12 +831,13 @@ extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanel
         }
         panel.reloadData()
         panel.currentPreviewItemIndex = index
+        return true
     }
 
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { files.count }
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { items.count }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
-        files.indices.contains(index) ? files[index] as NSURL : nil
+        items.indices.contains(index) ? items[index] : nil
     }
 }
 #endif
