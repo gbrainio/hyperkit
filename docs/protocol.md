@@ -696,7 +696,7 @@ there opens as it says (`data-shell="sheet"`, a row for the main pane).
 ```
 
 The pane's `<html>` is marked `shell-pane-items` when the app draws them, so
-the page hides its own copy and no button is there twice:
+the page hides its own copy and no button is there twice (0.37.0):
 `html.shell-pane-items [data-shell-chrome="header"] { display: none; }`, or
 hide a button elsewhere in the page that does the same thing. The sidebar's
 show and hide is the split's, and a pane has no way back, so `sidebar`,
