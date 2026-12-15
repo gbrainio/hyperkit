@@ -196,6 +196,8 @@ public final class ShellStackModel: ObservableObject {
         let id = ObjectIdentifier(screen)
         warmRestoring.insert(id)
         Task { @MainActor [weak self, weak screen] in
+            // Kept: SwiftUI says when a dismissal begins, not when its
+            // animation has ended; this bounds that animation.
             try? await Task.sleep(for: Self.warmRestoreDelay)
             guard let self, let screen, self.warmRestoring.contains(id), self.isIdleWarm(screen) else { return }
             self.restoreWarm(screen)
@@ -3758,12 +3760,17 @@ enum SheetFit {
             // again each time the keyboard has done moving; never while it
             // leaves.
             .task {
+                // Kept: SwiftUI has no signal for a sheet done arriving;
+                // this bounds its slide in.
                 try? await Task.sleep(for: SheetFit.arrival)
                 guard !Task.isCancelled else { return }
                 arrived = true
             }
             .task(id: [arrived, keyboardMoving]) {
                 guard arrived, !keyboardMoving, !leaving else { return }
+                // Kept: a debounce. The keyboard's did-change is the
+                // signal; this lets a move that follows at once land
+                // before the sheet stands.
                 try? await Task.sleep(for: SheetFit.calm)
                 guard !Task.isCancelled, !leaving else { return }
                 settle.stand()

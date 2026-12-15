@@ -195,18 +195,49 @@ final class ShellPreview: NSObject {
     /// How long a link's file has to come before its viewer opens without it.
     static var linkWait: Duration = .milliseconds(300)
 
-    /// What a download came to, once it has.
+    /// What a download came to, once it has. Those waiting on it (`within`)
+    /// are woken when it comes, not by looking again and again.
+    @MainActor
     final class Arrival {
-        var done = false
-        var file: URL?
+        private(set) var done = false
+        private(set) var file: URL?
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        /// It came: `file`, or nil for a download that failed.
+        func arrive(_ file: URL?) {
+            self.file = file
+            done = true
+            wake()
+        }
+
+        /// Until it comes or `wake` is called, whichever is first.
+        fileprivate func wait() async {
+            guard !done else { return }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+
+        fileprivate func wake() {
+            let woken = waiting
+            waiting = []
+            for one in woken { one.resume() }
+        }
     }
 
-    /// Whether `arrival` is in within `wait`.
+    /// Whether `arrival` is in within `wait`: woken by its coming, by the
+    /// deadline, or by the task being cancelled, whichever is first. The
+    /// sleep is the deadline itself.
     static func within(_ wait: Duration, _ arrival: Arrival) async -> Bool {
-        let deadline = ContinuousClock.now + wait
-        while !arrival.done, ContinuousClock.now < deadline, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(15))
+        guard !arrival.done, !Task.isCancelled else { return arrival.done }
+        let deadline = Task { @MainActor in
+            try? await Task.sleep(for: wait)
+            arrival.wake()
         }
+        await withTaskCancellationHandler {
+            await arrival.wait()
+        } onCancel: {
+            Task { @MainActor in arrival.wake() }
+        }
+        deadline.cancel()
         return arrival.done
     }
 
@@ -295,6 +326,17 @@ final class ShellPreview: NSObject {
     /// and left out.
     static func fetch(_ urls: [URL], from webView: WKWebView, into folder: URL, folders: [Int]? = nil,
                       answer: Answer?, within: Duration? = nil) async -> [Int: URL] {
+        // The sleep is the deadline itself: how long the others are given.
+        await fetch(urls, from: webView, into: folder, folders: folders, answer: answer,
+                    until: within.map { within in { try? await Task.sleep(for: within) } })
+    }
+
+    /// As `fetch(_:from:into:folders:answer:within:)`, with the deadline
+    /// any wait (`until`, its end stops those not in), and `each` told of
+    /// each one as it comes, by its folder.
+    static func fetch(_ urls: [URL], from webView: WKWebView, into folder: URL, folders: [Int]? = nil,
+                      answer: Answer?, until deadline: (@MainActor () async -> Void)?,
+                      each: (@MainActor (Int, URL?) -> Void)? = nil) async -> [Int: URL] {
         let names = folders ?? Array(urls.indices)
         let all = Task { @MainActor in
             await withTaskGroup(of: (Int, URL?).self) { group in
@@ -305,14 +347,22 @@ final class ShellPreview: NSObject {
                     }
                 }
                 var found: [Int: URL] = [:]
-                for await (index, file) in group { if let file { found[index] = file } }
+                for await (index, file) in group {
+                    if let file { found[index] = file }
+                    each?(index, file)
+                }
                 return found
             }
         }
-        if let within {
-            Task { @MainActor in
-                try? await Task.sleep(for: within)
+        if let deadline {
+            let stopping = Task { @MainActor in
+                await deadline()
                 all.cancel()
+            }
+            // Done before it: the deadline has nothing left to stop.
+            Task { @MainActor in
+                _ = await all.value
+                stopping.cancel()
             }
         }
         // A look closed while they come stops them.
@@ -478,8 +528,7 @@ extension ShellPreview: QLPreviewControllerDataSource, @preconcurrency QLPreview
                     guard let viewer = self?.viewer else { return }
                     viewer.progress($0, of: picture)
                 })
-                arrival.file = file
-                arrival.done = true
+                arrival.arrive(file)
                 return file
             }
             download = file
