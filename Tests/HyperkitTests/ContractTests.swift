@@ -2037,6 +2037,35 @@ final class PageAsksTests: XCTestCase {
         )
     }
 
+    #if os(macOS)
+    /// In a window: the system's alert as a sheet on it, and its first
+    /// button is the page's "yes".
+    func testAConfirmInAWindowIsASheetWhoseFirstButtonSaysYes() async throws {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: ShellConfiguration())
+        let web = model.root.webView
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        web.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        window.contentView?.addSubview(web)
+        window.orderFront(nil)
+        let said = Said()
+        web.evaluateJavaScript("confirm('Archive it?')") { value, _ in said.value = value as? Bool }
+        var sheet: NSWindow?
+        for _ in 0..<100 where sheet == nil {
+            try await Task.sleep(for: .milliseconds(50))
+            sheet = window.attachedSheet
+        }
+        let shown = try XCTUnwrap(sheet, "no alert came up on the window")
+        window.endSheet(shown, returnCode: .alertFirstButtonReturn)
+        for _ in 0..<100 where said.value == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(said.value, true)
+        web.removeFromSuperview()
+        window.orderOut(nil)
+    }
+
+    @MainActor private final class Said { var value: Bool? }
+    #endif
+
     /// A page not in a window has nowhere to ask: answered "no" at once,
     /// never left unanswered (WebKit aborts the app on a dropped handler).
     func testAConfirmWithNoWindowIsAnsweredNo() async {
