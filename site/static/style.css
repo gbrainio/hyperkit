@@ -433,3 +433,28 @@ html[data-ogplus] .og-card {
 .article-item h2 a { color: var(--ink); text-decoration: none; }
 .article-item h2 a:hover { text-decoration: underline; }
 .article-item p:not(.num) { margin: 10px 0 0; color: var(--ink-2); }
+
+/* Dictation on the home page: the two steps side by side, the facts below. */
+.dictation-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--u) * 6); }
+@media (max-width: 860px) { .dictation-steps { grid-template-columns: minmax(0, 1fr); } }
+.dictation-facts { margin-top: calc(var(--u) * 6); }
+
+/* ------------------------------------------------------------------ features */
+/* A feature's way on through the set: the one before, the one after. */
+.feature-steps { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
+.doc-next .prev { display: inline-flex; flex-direction: column; gap: 6px; padding: 18px 22px; border: 1px solid var(--line); border-radius: 16px; text-decoration: none; color: var(--ink); font-weight: 650; font-size: 18px; }
+.doc-next .prev span { font: 500 12px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); }
+.doc-next .prev:hover { background: var(--panel); }
+.feature-steps .next { margin-left: auto; text-align: right; }
+.feature-all { margin-top: 20px; font: 500 14px/1 var(--mono); }
+/* The phone on a feature's page: a picture in the reading column, not the
+   sticky one of the home page. */
+.prose .feature-phone { position: static; max-width: 300px; margin: 32px auto; }
+.prose .feature-phone img { border-radius: 34px; }
+/* A feature's card: its title is the link. */
+.bet h3 a { color: inherit; text-decoration: none; }
+.bet h3 a:hover { text-decoration: underline; }
+.bets.features { margin-top: calc(var(--u) * 12); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 960px) { .bets.features { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .bets.features { grid-template-columns: minmax(0, 1fr); } }
+.fit { margin: calc(var(--u) * 8) 0 0; max-width: var(--measure); font-size: 18px; color: var(--ink-2); }
