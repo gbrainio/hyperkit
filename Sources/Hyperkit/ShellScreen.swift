@@ -1265,6 +1265,60 @@ private final class UISink: NSObject, WKUIDelegate {
         return nil
     }
 
+    /// A page's `alert()` and `confirm()` ask the UI delegate for a panel;
+    /// with no answer WebKit shows nothing and answers "no", so a button
+    /// that asks before it acts (a form's "Are you sure?") did nothing at
+    /// all in an app. These are the system's own alert, on the page's
+    /// window. Where none can be shown the answer is "no", at once: the
+    /// handler is always called (WebKit aborts the app when one is dropped).
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable () -> Void
+    ) {
+        UISink.ask(message, cancel: false, on: webView) { _ in completionHandler() }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable (Bool) -> Void
+    ) {
+        UISink.ask(message, cancel: true, on: webView, completionHandler)
+    }
+
+    @MainActor
+    private static func ask(
+        _ message: String,
+        cancel: Bool,
+        on webView: WKWebView,
+        _ done: @escaping @MainActor @Sendable (Bool) -> Void
+    ) {
+        #if os(macOS)
+        guard let window = webView.window else { return done(false) }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        if cancel { alert.addButton(withTitle: "Cancel") }
+        alert.beginSheetModal(for: window) { response in
+            done(response == .alertFirstButtonReturn)
+        }
+        #else
+        // The screen in front: a sheet's when the page is in one.
+        var front = webView.window?.rootViewController
+        while let over = front?.presentedViewController, !over.isBeingDismissed { front = over }
+        guard let front else { return done(false) }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        if cancel {
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done(false) })
+        }
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in done(true) })
+        front.present(alert, animated: true)
+        #endif
+    }
+
     #if os(macOS)
     /// A page's file input (`<input type=file>`) asks the UI delegate for a
     /// panel on macOS; with no answer WebKit does nothing, so a page's file
