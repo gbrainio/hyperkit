@@ -11,8 +11,7 @@ There is no route table in the app and no path configuration file to keep in ste
 with the server. A declaration travels with the response it describes, so shipping a
 new screen is a deploy, not an App Store review.
 
-Hyperkit was built for [GBrain](https://gbrain.io)'s iPhone, iPad and Mac apps and is
-what they run on. It is early: the API will move, and the examples in the code
+Hyperkit runs iPhone, iPad and Mac apps in production today. It is early: the API will move, and the examples in the code
 comments still read like the app it grew up in.
 
 ## Start with a prompt
