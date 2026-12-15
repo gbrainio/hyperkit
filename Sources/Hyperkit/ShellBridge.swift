@@ -505,12 +505,18 @@ public enum ShellBridge {
       // is the page's own, the one that marks `shell-native`. The sidebar
       // is the element that says `data-shell-sidebar`, or (GBrain's, kept
       // forever) the one with id `facet-rail`.
+      // In a split's sidebar pane it is the other way about: the pane IS
+      // the sidebar, and a row picked there is for the main pane beside
+      // it (a push from a sidebar pane takes the main pane, in place). A
+      // page shown in part (data-shell-pane with no address) contains the
+      // sidebar it shows, so its rows are the ones to send there.
       var compact = window.__lvShellAlwaysWide === true
         ? { matches: false }
         : window.matchMedia("(max-width: 767px)");
-      function inPlaceOnWide(a) {
-        if (compact.matches) { return false; }
-        if (a.getAttribute("data-phx-link") === "patch") { return true; }
+      function inSidebarPane() {
+        return document.documentElement.classList.contains("shell-pane-sidebar");
+      }
+      function sidebarRow(a) {
         var url;
         try { url = new URL(a.href, location.href); } catch (err) { return false; }
         var rows = document.querySelectorAll("[data-shell-sidebar] a[href], #facet-rail a[href]");
@@ -520,6 +526,17 @@ public enum ShellBridge {
           if (row.pathname === url.pathname) { return true; }
         }
         return false;
+      }
+      function paneRow(a) {
+        if (a.hasAttribute("data-method") || a.hasAttribute("download") || a.hasAttribute("target")) { return false; }
+        if (a.closest("[data-shell-chrome], [data-shell-tabs], [data-shell-item]")) { return false; }
+        try { if (new URL(a.href, location.href).origin !== location.origin) { return false; } } catch (err) { return false; }
+        return sidebarRow(a);
+      }
+      function inPlaceOnWide(a) {
+        if (compact.matches || inSidebarPane()) { return false; }
+        if (a.getAttribute("data-phx-link") === "patch") { return true; }
+        return sidebarRow(a);
       }
 
       // Pictures and files to look at (ShellLook): before the link
@@ -564,6 +581,9 @@ public enum ShellBridge {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { return; }
         var present = a.getAttribute("data-shell") || (deeper(a) ? "push" : null);
         if (present === "push" && inPlaceOnWide(a)) { present = null; }
+        // A row of a sidebar pane's own sidebar, with no word (a patch
+        // too): the main pane's, as the row in a page shown whole is.
+        if (!present && !a.hasAttribute("data-shell") && inSidebarPane() && paneRow(a)) { present = "push"; }
         if (["push", "sheet", "popover", "window", "dismiss", "external"].indexOf(present) === -1) { return; }
         e.preventDefault();
         e.stopPropagation();

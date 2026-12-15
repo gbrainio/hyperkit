@@ -679,11 +679,18 @@ There are two ways to pay it:
 **Where a pane's links go.** A link in the sidebar that says `push`, or goes
 deeper than the sidebar's own page (above, "Links with no word"), opens in the
 main pane, in place (a live navigation where the page is LiveView, a load
-where it is not). A `sheet`, `popover`, `window` or `external` link opens as
-it says. Any other link (one with no word that is not deeper, `inline`,
-`root`) loads in the sidebar's own pane, as does, on a Mac, a link to the same
-path as a row of the pane page's own `[data-shell-sidebar]` (above, "The
-page's sidebar"). A link in the inspector opens as it would from the main
+where it is not). So does a row: a link with no word to the same path as a
+link in the pane page's own `[data-shell-sidebar]` (or `#facet-rail`), a
+LiveView patch included, at any width. That is what makes the same page shown
+in part work as a sidebar: its rows are siblings of the page, not deeper, and
+without this they would load in the pane. A `sheet`, `popover`, `window` or
+`external` link opens as it says. Any other link (one with no word that is
+neither deeper nor a row, `inline`, `root`) loads in the sidebar's own pane.
+Say `data-shell="inline"` on a row that should stay in the pane. A build of
+0.38.3 or earlier loads a row with no word in the pane when it is not deeper,
+and on a Mac even when it is, so a same-page sidebar's rows stayed in the pane
+there. A browser and a phone, where the page is not a pane, are unchanged. A
+link in the inspector opens as it would from the main
 pane: a `push` or a link deeper than the inspector's own page pushes onto the
 main pane; any other link loads in the inspector. The inspector follows the main pane: when the main pane's page names a
 different `data-shell-pane` for its trailing column, the inspector goes there,
