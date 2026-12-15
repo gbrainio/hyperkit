@@ -475,8 +475,17 @@ public enum ShellBridge {
       // segments than this page's. A link up or sideways (Cancel, an
       // eyebrow, a sibling section) stays inline; so does a replace, a
       // patch, a form, and anything the chrome or the bar owns.
+      // A link that names a method (`data-method`, or any `data-*-method`:
+      // the word a page's own script reads to send something other than a
+      // GET) is that script's, and a pushed screen would load it with a GET.
+      function hasMethod(a) {
+        for (var i = 0; i < a.attributes.length; i++) {
+          if (/^data-([a-z0-9-]+-)?method$/.test(a.attributes[i].name)) { return true; }
+        }
+        return false;
+      }
       function deeper(a) {
-        if (!a.href || a.hasAttribute("data-shell") || a.hasAttribute("data-method")) { return false; }
+        if (!a.href || a.hasAttribute("data-shell") || hasMethod(a)) { return false; }
         // A file to save, or a link that names another window, is not a screen.
         if (a.hasAttribute("download") || a.hasAttribute("target")) { return false; }
         if (a.closest("[data-shell-chrome], [data-shell-tabs], [data-shell-item]")) { return false; }

@@ -159,7 +159,7 @@ click on <a href> (or a native tab, item, title or menu tap,
 **Deeper links.** A same-origin link with no `data-shell` is pushed when its
 path has more segments than the current page's and shares the current page's
 path (or its parent's) as a prefix: `/threads` to `/threads/7`. It is never
-pushed when it has `download`, `target`, `data-method`, a `#hash`,
+pushed when it has `download`, `target`, `data-method` or any `data-*-method`, a `#hash`,
 `data-phx-link="patch"` or `data-phx-link-state="replace"`, or sits inside
 `[data-shell-chrome]`, `[data-shell-tabs]` or `[data-shell-item]`. Say
 `data-shell="inline"` on a deeper link that should load in place. See "Links with

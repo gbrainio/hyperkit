@@ -410,10 +410,20 @@ than the current path pushes without being told: its path has more segments
 than this page's and lies under this page's parent (`/threads` to
 `/threads/7`). On a wide window, one to the same path as a sidebar row, or a
 LiveView patch, loads in place instead (below, "The page's sidebar"). A link
-with any `data-shell` value or a `data-method`, one to a file (`download`),
-another window (`target`), another origin or a `#hash`, and one inside
-`[data-shell-chrome]`, `[data-shell-tabs]` or a `[data-shell-item]` never
-does. Say `data-shell="inline"` on a deeper link that should load in place.
+with any `data-shell` value, one that names a method, one to a file
+(`download`), another window (`target`), another origin or a `#hash`, and one
+inside `[data-shell-chrome]`, `[data-shell-tabs]` or a `[data-shell-item]`
+never does. Say `data-shell="inline"` on a deeper link that should load in
+place.
+
+A link names a method with `data-method` or with any attribute of the form
+`data-*-method` (`data-turbo-method`, say). It is a script's word for a link
+that is not a `GET`, and a pushed screen would load it with a `GET`, so the
+app leaves the click to the page. The app reads the name, not the value. A
+browser ignores these attributes unless a script of the page reads them. A
+build of 0.38.2 or earlier reads only `data-method`, and pushes a deeper link
+with any other method attribute; give such a link `data-shell="inline"` for
+those builds.
 
 **A file to keep.** A same-origin link that says `download` is fetched by
 the app with the page's own session and handed to the system: the share
@@ -1357,10 +1367,11 @@ class BillingController < ApplicationController
 end
 ```
 
-Turbo's `data-turbo-method` is not read. A link that carries it to a path
-deeper than the page's would be pushed as a new screen, which loads it with a
-`GET`; give such a link `data-shell="inline"`. rails-ujs's `data-method` is
-read, and a link with it is never pushed for going deeper.
+A link with Turbo's `data-turbo-method` or rails-ujs's `data-method` names a
+method, and is never pushed for going deeper (section 3, "Links with no
+word"). A build of 0.38.2 or earlier pushes a deeper `data-turbo-method` link
+as a new screen, which loads it with a `GET`; for those builds give such a
+link `data-shell="inline"`.
 
 Open questions for Rails: Turbo Frames change part of a page without
 `turbo:load`, which the DOM observer should cover; Turbo's own link handling
@@ -1415,9 +1426,6 @@ These are in the code today and are honest limits, not design:
   place even when it says `push`. A link with any `data-phx-link` is never
   taken for a file to look at. Those are LiveView's attributes; other
   frameworks have no way to say the same thing yet except `data-shell="inline"`.
-- A link with `data-method` (Phoenix.HTML's and rails-ujs's word for a link
-  that is not a `GET`) is never pushed for going deeper. No other framework's
-  method attribute is read (section 7, Rails).
 - A screen not showing is told to let go of its connection through
   `window.liveSocket` (section 5), LiveView's name for its socket. The kinds
   of `phx:page-loading-start` the app reads, `redirect` and `error`, are
