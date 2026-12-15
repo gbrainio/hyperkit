@@ -17,17 +17,38 @@ rather than markup:
 ## The page's half of the extensions
 
 The app's extensions (docs/extensions.md) each have a module for the page,
-shipped here and exported from `package.json`. With `NODE_PATH` set to your
-`deps` (Phoenix's esbuild config does), import one as you do LiveView:
+shipped here and exported by name from `package.json`: `hyperkit/dictation`,
+`hyperkit/dictation.css`, `hyperkit/mic_picker`, `hyperkit/purchases` and
+`hyperkit/shell`. Import one by that name:
 
 ```js
-// Installed from GitHub with sparse: "elixir", the package is deps/hyperkit/elixir.
-import {dictate} from "hyperkit/elixir/priv/static/dictation.js"
+import {dictate} from "hyperkit/dictation"
+import {settle, openOutside} from "hyperkit/shell"
 ```
 
-and its stylesheet, `priv/static/dictation.css` beside it (or copy it and
-restyle). See the
-head of `priv/static/dictation.js` for the options and hooks.
+The name resolves wherever the folder with `package.json` is the package
+`hyperkit`:
+
+- **Installed from Hex**, it is `deps/hyperkit`, and Phoenix's esbuild config
+  (`NODE_PATH` set to your `deps`) finds it as it finds LiveView.
+- **Installed from GitHub** (`sparse: "elixir"`), the folder is
+  `deps/hyperkit/elixir`. Name it in `assets/package.json` as Phoenix names
+  its own, and run `npm install` in `assets`:
+
+  ```json
+  {"dependencies": {"hyperkit": "file:../deps/hyperkit/elixir"}}
+  ```
+
+  (From Hex, the same line is `file:../deps/hyperkit`.)
+
+The path an older page imports by, through the `deps` folder's layout
+(`hyperkit/elixir/priv/static/dictation.js` from a GitHub install), still
+works, and `hyperkit/priv/static/<file>` is exported too; the names above are
+the ones that do not depend on where the package was installed from.
+
+Take the stylesheet as `hyperkit/dictation.css` (or copy
+`priv/static/dictation.css` and restyle). See the head of
+`priv/static/dictation.js` for the options and hooks.
 
 Beside them, `priv/static/shell.js` has the small pieces every page in the
 shell ends up needing: `settle({page, pinned})` puts back a page that fills
@@ -63,8 +84,11 @@ def deps do
 end
 ```
 
+Once the package is on Hex, the line is `{:hyperkit, "~> 0.38"}`.
+
 The package lives in the `elixir/` folder of the Swift package's repository and
-takes its version from the same release tag. It needs `plug` and `jason`.
+takes its version from the same release tag (`mix.exs` and `package.json` say
+the same version; CI checks). It needs `plug` and `jason`.
 `Hyperkit.Shell` reads LiveView sockets and `Hyperkit.Components` is compiled
 only when your app has `phoenix_live_view`; everything else works in a plain
 Plug app.
@@ -278,8 +302,11 @@ A driver of your own is a module with the `Hyperkit.Images.Driver` callbacks:
 ```bash
 cd elixir
 mix deps.get
+mix format --check-formatted
 mix test
 ```
+
+CI runs these on every pull request, and `mix hex.build`.
 
 The picture tests make their PNGs in the test and run with each driver the
 machine has; with neither `magick` nor `sips` they are skipped.
