@@ -694,6 +694,29 @@ page is from its first byte (section 2), so `shell-toolbar`, and on an iPad,
 whose panes are narrower than 768px, `shell-native`. `--shell-inset-top` is
 the height of the toolbar over the pane, where the main page's is 0.
 
+**A sidebar's own buttons.** A sidebar pane's page declares items in its
+header as any page does (`data-shell-item`, "The page's header" above), and
+the app draws them in the part of the toolbar that stands over the sidebar's
+column: where a Mac's and an iPad's own apps keep the button that makes a new
+one of what the sidebar lists. A tap clicks the pane's own control, so a link
+there opens as it says (`data-shell="sheet"`, a row for the main pane).
+
+```html
+<header data-shell-chrome="header">
+  <a href="/threads/new" data-shell="sheet" data-shell-item="add" data-shell-icon="plus" data-shell-label="New thread">New thread</a>
+</header>
+```
+
+The pane's `<html>` is marked `shell-pane-items` when the app draws them, so
+the page hides its own copy and no button is there twice (0.37.0):
+`html.shell-pane-items [data-shell-chrome="header"] { display: none; }`, or
+hide a button elsewhere in the page that does the same thing. The sidebar's
+show and hide is the split's, and a pane has no way back, so `sidebar`,
+`inspector` and `back` there are not drawn. An inspector pane's items are not
+drawn. A build of 0.36.6 or earlier draws none of a pane's items and sets no
+mark, so the page's own button stays; a browser and a phone, where the page is
+not a pane, are unchanged.
+
 **The sidebar's material.** A sidebar pane stands on the platform's sidebar
 material: make its page's background transparent
 (`html.shell-pane-sidebar body { background: transparent }`) and the material
