@@ -1332,8 +1332,11 @@ The [Elixir package](../elixir/README.md) in this repository does the server's
 few parts that are code: `Hyperkit.Shell.app?/2` and `build/2` read section 2's
 user agent from a request or a LiveView socket (list `:user_agent` in the
 endpoint's `connect_info`), `Hyperkit.Probe.Plug` takes and keeps the reports of
-"How a screen performs", and `Hyperkit.Images` serves pictures at the size they
-are shown. None of it is needed to speak the protocol.
+"How a screen performs", `Hyperkit.Components` writes section 3's attributes
+as function components (`<.shell_tabs>`, `<.shell_header>`, `<.shell_menu>`,
+`<.shell_sidebar>`), `Hyperkit.Shell.put_present/2` and `put_minimum_build/2`
+send its headers, and `Hyperkit.Images` serves pictures at the size they are
+shown. None of it is needed to speak the protocol.
 
 ### Rails
 

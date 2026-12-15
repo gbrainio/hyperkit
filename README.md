@@ -411,8 +411,10 @@ events are in [docs/protocol.md](docs/protocol.md), under "Purchases".
 
 [`elixir/`](elixir/README.md) is a small Elixir package for the server's side:
 whether a request or a LiveView is from the app and which build, a plug that
-keeps the performance probe's reports, the probe's meta tags as a component,
-and pictures served at the size the screen needs. The markup needs none of it.
+keeps the performance probe's reports, function components for the tabs, the
+header, the title's menu, the panes and the probe's meta tags, the
+`X-Shell-Present` and `X-Shell-Minimum-Build` headers, and pictures served at
+the size the screen needs. The markup needs none of it.
 
 ```elixir
 {:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.38.3"}
