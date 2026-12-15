@@ -866,8 +866,11 @@ X-Shell-Minimum-Build: 12
 
 An app whose build is below this shows an update card and does not render the
 page. A minimum of 0, or none, serves every build. An app that says build 0
-(the default, when it sets none) is below any minimum above 0. Leave the
-header off until you need it.
+(the default, when it sets none) has not said a build, and is served whatever
+the minimum. Leave the header off until you need it.
+
+A browser ignores the header. A build of 0.38.2 or earlier that says build 0
+shows the update card for any minimum above 0.
 
 ## 4. Sessions
 

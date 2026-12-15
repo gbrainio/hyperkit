@@ -87,7 +87,8 @@ public struct ShellConfiguration {
     /// in the user agent) so the server can answer with the oldest build it
     /// still serves (`X-Shell-Minimum-Build`, design doc "Compatibility").
     /// Below that line a screen shows the update card instead of a page it
-    /// cannot work. Zero is a build that says nothing (a local Debug run).
+    /// cannot work. Zero is a build that says nothing (a local Debug run)
+    /// and is never outdated.
     public var build: Int = 0
 
     /// How the app answers an HTTP authentication challenge (Basic or
@@ -165,9 +166,11 @@ public struct ShellConfiguration {
     }()
 
     /// Whether a build is below the line the server drew. A server that
-    /// draws none (no header, an older server) serves everyone.
+    /// draws none (no header, an older server) serves everyone. A build of
+    /// zero was never set (a local Debug run, an app that names none): it
+    /// says nothing, so no line is drawn against it.
     public static func outdated(build: Int, minimum: Int?) -> Bool {
-        guard let minimum, minimum > 0 else { return false }
+        guard build > 0, let minimum, minimum > 0 else { return false }
         return build < minimum
     }
 
