@@ -921,6 +921,15 @@ public final class ShellStackModel: ObservableObject {
         lanes.contains { mainScreen(of: $0) === screen && $0.inspector != nil && inspectorURL(for: $0) != nil }
     }
 
+    /// What a split's sidebar pane has in the toolbar over its own column:
+    /// the items its page declares in its header, as any page declares
+    /// them (`data-shell-item`). A tap clicks the pane's own control. Its
+    /// folds are the split's, and the way back is not a pane's.
+    public func paneItems(_ pane: ShellScreen?) -> [ShellHeaderItem] {
+        guard wideLayout, let pane, pane.pane != nil else { return [] }
+        return pane.state?.header?.trailing ?? []
+    }
+
     /// The page to the right of a lane's main screen, as it declares it.
     public func inspectorURL(for lane: ShellLane) -> URL? {
         guard wideLayout else { return nil }
@@ -2327,6 +2336,7 @@ struct LaneView: View {
                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { if $0 > 0 { model.sidebarWidth = $0 } }
                     .navigationSplitViewColumnWidth(min: 220, ideal: 280, max: 440)
                     .id(ObjectIdentifier(sidebar))
+                    .modifier(PaneItems(pane: sidebar, model: model, active: lane.id == model.visibleLaneID))
             } detail: {
                 // The page between the columns keeps room to be read: past
                 // this the window grows or a column gives way, never it.
@@ -2420,6 +2430,38 @@ struct LaneView: View {
                 closing = 0
                 if far { model.closeDrawer() }
             }
+    }
+}
+
+/// What a split's sidebar says it has in the bar: drawn by the platform in
+/// the part of the toolbar that stands over that column, where a Mac's and
+/// an iPad's own apps keep the button that makes a new one of what the
+/// sidebar lists. Only the lane in view draws them: a Mac window has one
+/// toolbar and every lane is alive in it.
+struct PaneItems: ViewModifier {
+    @ObservedObject var pane: ShellScreen
+    let model: ShellStackModel
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if active {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    ForEach(model.paneItems(pane)) { item in
+                        Button {
+                            pane.activate(item: item.id)
+                        } label: {
+                            if let icon = item.icon {
+                                Label(item.label, systemImage: ShellIconMap.symbol(for: icon))
+                            } else {
+                                Text(item.label)
+                            }
+                        }
+                        .help(item.label)
+                    }
+                }
+            }
+        }
     }
 }
 

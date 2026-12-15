@@ -591,6 +591,32 @@ final class SheetCompletionTests: XCTestCase {
         XCTAssertNil(model.lanes[0].drawer)
     }
 
+    /// A split's sidebar has the items its own page declares, in the bar
+    /// over its column; the main page's items stay the main page's. A phone,
+    /// whose sidebar is a drawer with no bar of its own, draws none.
+    func testASidebarPanesItemsAreItsOwn() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = true
+        model.root.receive(["kind": "state", "url": "https://x.test/threads/7", "values": [:], "tabs": [],
+                            "header": ["title": "Seven", "items": [["id": "share", "label": "Share", "icon": "share"]]],
+                            "panes": ["sidebar": "https://x.test/threads"]])
+        let sidebar = model.lanes[0].drawer!
+        XCTAssertEqual(model.paneItems(sidebar), [], "none until its page says")
+        sidebar.receive(["kind": "state", "url": "https://x.test/threads", "values": [:], "tabs": [],
+                         "header": ["title": "Threads", "items": [
+                            ["id": "add", "label": "New thread", "icon": "plus", "href": "/threads/new"],
+                            ["id": "sidebar", "label": "Sidebar", "icon": "sidebar"],
+                            ["id": "back", "label": "Back", "icon": "back"]]]])
+        XCTAssertEqual(model.paneItems(sidebar).map(\.id), ["add"], "its own items; the folds are the split's, and no way back")
+        XCTAssertEqual(model.paneItems(sidebar).first?.label, "New thread")
+        XCTAssertEqual(model.root.state?.header?.trailing.map(\.id), ["share"], "the main page keeps its own")
+        XCTAssertEqual(model.paneItems(model.root), [], "the main screen is not a pane")
+        XCTAssertEqual(model.paneItems(nil), [])
+
+        model.wideLayout = false
+        XCTAssertEqual(model.paneItems(sidebar), [], "a narrow window has no bar over a sidebar")
+    }
+
     /// On a phone the drawer is the sidebar: it is told where the main
     /// screen is, as a split's sidebar is, so it can light the page open.
     func testAPhonesDrawerIsToldWhereTheMainScreenIs() {
