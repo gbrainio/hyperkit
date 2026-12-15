@@ -32,7 +32,7 @@ and in a browser.
 ## Install
 
 ```swift
-.package(url: "https://github.com/gbrainio/hyperkit", from: "0.2.0")
+.package(url: "https://github.com/hyperkitapp/hyperkit", from: "0.2.0")
 ```
 
 ## The app
@@ -396,7 +396,7 @@ keeps the performance probe's reports, the probe's meta tags as a component,
 and pictures served at the size the screen needs. The markup needs none of it.
 
 ```elixir
-{:hyperkit, github: "gbrainio/hyperkit", sparse: "elixir", tag: "0.14.0"}
+{:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.14.0"}
 ```
 
 ## Agent skills
@@ -421,7 +421,7 @@ is still the one-paste start; it does not need them.
 
 ## Docs
 
-- The site: [gbrainio.github.io/hyperkit](https://gbrainio.github.io/hyperkit/), from `site/`.
+- The site: [hyperkit.app](https://hyperkit.app/), from `site/`.
 
 - [docs/protocol.md](docs/protocol.md): what a server says and what the app does with
   it, for Rails, Laravel or any server that is not Phoenix.
