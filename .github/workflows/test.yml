@@ -11,3 +11,31 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift --version
       - run: swift test
+  elixir:
+    # The Phoenix package in elixir/: its tests, its formatting, and that it
+    # builds as a Hex package.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: elixir
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            elixir/deps
+            elixir/_build
+          key: elixir-${{ runner.os }}-${{ hashFiles('elixir/mix.lock') }}
+      - run: mix deps.get
+      - run: mix compile --warnings-as-errors
+      - run: mix format --check-formatted
+      - run: mix test
+      # One version for both halves of the package: mix.exs and package.json.
+      - run: test "$(node -p 'require("./package.json").version')" = "$(grep -m1 '@version "' mix.exs | cut -d'"' -f2)"
+      - run: mix hex.build
