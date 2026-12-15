@@ -2017,6 +2017,33 @@ final class FileInputTests: XCTestCase {
 }
 #endif
 
+/// A page's `confirm()` and `alert()` show the system's alert. WebKit asks
+/// the UI delegate and answers "no" without one, so a button that asks
+/// before it acts did nothing in an app.
+@MainActor
+final class PageAsksTests: XCTestCase {
+    func testAScreenAnswersConfirmAndAlert() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: ShellConfiguration())
+        let delegate = model.root.webView.uiDelegate
+        XCTAssertTrue(
+            delegate?.responds(to: #selector(WKUIDelegate.webView(_:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))) ?? false,
+            "with no answer WebKit answers a confirm() with no"
+        )
+        XCTAssertTrue(
+            delegate?.responds(to: #selector(WKUIDelegate.webView(_:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))) ?? false
+        )
+    }
+
+    /// A page not in a window has nowhere to ask: answered "no" at once,
+    /// never left unanswered (WebKit aborts the app on a dropped handler).
+    func testAConfirmWithNoWindowIsAnsweredNo() async {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!, configuration: ShellConfiguration())
+        let web = model.root.webView
+        let answer: Any? = try? await web.callAsyncJavaScript("return confirm('sure?')", contentWorld: .page)
+        XCTAssertEqual(answer as? Bool, false)
+    }
+}
+
 /// `<nav data-shell-tabs="hidden">`: a screen that hides the bar while it is
 /// on top (UIKit's hidesBottomBarWhenPushed), a chat whose composer is the
 /// bottom of a phone. Its tabs still count (a wide window's sections, the

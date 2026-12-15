@@ -1253,6 +1253,11 @@ and needs none. On a Mac, `manage()` opens
   `X-Shell-Minimum-Build` is above the app's build (an update card), or the
   page's web process has ended four times in a minute.
 
+A page's `confirm()` and `alert()` show the system's alert on the page's
+window (0.36.6). Earlier the app answered every `confirm()` with "no" and
+showed nothing, so a button that asks before it acts (Rails' and Phoenix's
+`data-confirm`) did nothing in an app. `prompt()` is not answered.
+
 ## 7. By framework
 
 ### Phoenix LiveView
