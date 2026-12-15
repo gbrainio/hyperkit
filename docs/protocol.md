@@ -450,17 +450,29 @@ opens it in a tab of its own, as the web does:
 <a href="/runs/7/log" data-shell="window" target="_blank">Watch it</a>
 ```
 
-The window opens as that page alone. It is not split from the sidebar the
-last launch remembered (below, "Before the root has answered"): it has the
-columns its own page declares, and none until the page says, so it appears
-once, already as it will stand, rather than drawing a remembered sidebar and
-folding it away. And it does not change what is remembered: the page's
-sidebar, or the lack of one, is not what the next launch opens with. A page
-meant to be watched in a window usually declares no columns. Every page of a
-sheet declares `sheet` (above), so a page that may open as either says
-`data-shell-present="sheet"`; a window's first page ignores it. A build of
-0.36.4 or earlier opened such a window split from the remembered sidebar and
-let its page overwrite what a launch remembers.
+That window is a **page window**: a sheet that is a window (0.37.0). The app
+is told what kind of window to open, and the window lives by its kind's rules
+from before its first page loads; nothing is worked out later from what a page
+says.
+
+- It has no sidebar and no tabs, whatever a page loaded in it declares, and
+  nothing about it is remembered for the next launch.
+- `dismiss` with nothing over its page closes the window. A page that is
+  finished says so that way, and never by going somewhere else.
+- Its pages declare the flow as a sheet's pages do
+  (`data-shell-present="sheet"`), which is also what makes the same pages a
+  sheet on a phone or an iPad. Once one has, a page that does not is the
+  landing: the window closes and the window that opened it shows the landing,
+  by the rules a sheet's landing follows. A push inside the flow is its next
+  page and loads in place.
+- A page window whose pages never declare a flow keeps loading its links
+  inside, and a push pushes.
+
+A build of 0.36.5 or 0.36.6 opened such a window as a copy of the main one
+that left out the remembered sidebar: a page in it that declared a sidebar
+split the window, `dismiss` loaded its link, and a page that went elsewhere
+turned it into another main window. A build of 0.36.4 or earlier also opened
+it split from the remembered sidebar.
 
 A same-origin link clicked with Command held (or the middle button) opens in a
 new window of the app, when the app opens windows

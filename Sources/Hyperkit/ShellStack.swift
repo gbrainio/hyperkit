@@ -46,6 +46,24 @@ public struct ShellLane: Identifiable {
 @MainActor
 public final class ShellStackModel: ObservableObject {
     public let origin: URL
+    /// This window's model, by name: what a window it opens says of who
+    /// asked (`ShellWindowRequest.opener`).
+    public let id = UUID()
+    /// What this window is for (`ShellWindowKind`). `main` until it is
+    /// handed a request that says otherwise (`open(_:)`).
+    @Published public private(set) var kind: ShellWindowKind = .main
+    /// The window that asked for this one: where a page window's flow lands.
+    public private(set) var opener: UUID?
+    /// Whether one of a page window's pages has declared its flow, which
+    /// makes a page that does not the landing (the popover's rule).
+    private var pageFlow = false
+
+    /// The models alive in this process, to find a window's opener by.
+    private static let live = NSHashTable<ShellStackModel>.weakObjects()
+    static func model(_ id: UUID?) -> ShellStackModel? {
+        guard let id else { return nil }
+        return live.allObjects.first { $0.id == id && !$0.stopped }
+    }
     @Published public var lanes: [ShellLane] {
         // A pop, or a kept root back in view, says nothing new about its
         // page: the panes are told the main screen moved all the same.
@@ -435,6 +453,7 @@ public final class ShellStackModel: ObservableObject {
         adopt(main.root)
         applyFace()
         watchReachability()
+        Self.live.add(self)
     }
 
     /// The impatient path is the Retry button; THIS is the patient one —
@@ -484,34 +503,49 @@ public final class ShellStackModel: ObservableObject {
         if let i = laneIndex(visibleLaneID) { lanes[i].path.append(contentsOf: screens) }
     }
 
-    /// Starts at a URL the app was handed (a new window opened by
-    /// `ShellConfiguration.openWindow`), not at the remembered place. A URL
-    /// of another origin starts at the origin. A page a link asked to see in
-    /// a window of its own (`data-shell="window"`) opens alone
-    /// (`opensAlone`).
+    /// Starts at a URL, not at the remembered place: a `main` window the
+    /// app opens somewhere of its own. A URL of another origin starts at
+    /// the origin.
     public func start(at url: URL) {
         guard !stopped else { return }
-        if let i = Self.pageWindows.firstIndex(where: { Self.sameAddress($0, url) }) {
-            Self.pageWindows.remove(at: i)
-            opensAlone = true
-        }
         root.load(url.isSameOrigin(as: origin) ? url : origin)
     }
 
-    /// Whether this window was opened for one page by a link that asked for
-    /// a window of its own (`data-shell="window"`), not by the person (a
-    /// launch, Command-N, Command-click). It opens as that page alone: no
-    /// split from what the last launch remembered, only the columns its own
-    /// page declares, so the window appears once, already as it will stand.
-    /// And it is not where a launch looks: the sidebar it declares, or does
-    /// not, is not remembered for the next.
-    public private(set) var opensAlone = false
+    /// Starts as the window a request asked for
+    /// (`ShellConfiguration.openWindow`): its kind and its opener are the
+    /// request's, from before its first page loads.
+    public func open(_ request: ShellWindowRequest) {
+        guard !stopped else { return }
+        kind = request.kind
+        opener = request.opener
+        start(at: request.url)
+    }
 
-    /// Pages handed to the app's `openWindow` for a `window` link, until the
-    /// new window's model starts at one (`start(at:)`). Every window is in
-    /// this one process, so this is how the new model learns why it was made
-    /// without the app passing anything along.
-    static var pageWindows: [URL] = []
+    /// Closes this model's window. A page window is closed by its page
+    /// (`dismiss`, its flow's landing); the app's own windows are the
+    /// person's to close.
+    var closeWindow: (ShellStackModel) -> Void = { model in
+        #if os(macOS)
+        model.root.webView.window?.close()
+        #endif
+    }
+
+    /// A page window's flow reached its landing: the window goes, and the
+    /// window that opened it shows the landing, as the screen under a
+    /// sheet does. With that window gone too, the app is asked for a main
+    /// window there.
+    private func landFromPageWindow(_ url: URL, declared: String?) {
+        let opener = Self.model(self.opener)
+        closeWindow(self)
+        if let opener {
+            opener.land(url, declared: declared, beneath: opener.visible.path.last ?? opener.visible.root, holdingUp: false)
+            #if os(macOS)
+            opener.root.webView.window?.makeKeyAndOrderFront(nil)
+            #endif
+        } else if case .allow = decide(url) {
+            configuration.openWindow?(ShellWindowRequest(url: url))
+        }
+    }
 
     /// The mirror of `start()`: the network monitor stops, every screen
     /// stops loading and lets go of its page's connection, and the sheet,
@@ -668,14 +702,16 @@ public final class ShellStackModel: ObservableObject {
     /// The drawer's page for a lane: its tab's href, when the tab names a
     /// root of its own.
     public func drawerURL(for lane: ShellLane) -> URL? {
+        // A page window is its page: it has nothing to its left, whatever
+        // a page loaded in it declares.
+        if kind == .page { return nil }
         // A wide window: the sidebar the root's page declares as a page of
         // its own, beside it in a split. Before the root has said, the one
         // the last did, so a launch opens split rather than growing one.
         if wideLayout {
             // A root that has not answered (no server there, the network
             // gone) gets no split: its sidebar has nothing to show either.
-            // A window opened for one page has none until its page says.
-            let remembered = lane.root.loadFailure == nil && !opensAlone ? lastSidebarPane : nil
+            let remembered = lane.root.loadFailure == nil ? lastSidebarPane : nil
             let raw = lane.root.state.map { $0.panes.sidebar } ?? remembered
             return paneURL(raw)
         }
@@ -1203,6 +1239,7 @@ public final class ShellStackModel: ObservableObject {
     /// should open (2026-10-22: the app relaunched onto the checkout page,
     /// a door with no bar under it).
     func remember(_ state: ShellState, of screen: ShellScreen) {
+        guard kind == .main else { return } // a page window is not a place
         guard let url = URL(string: state.url), url.isSameOrigin(as: origin) else { return }
         if screen === visible.root {
             guard !state.tabs.isEmpty else { return }
@@ -1217,6 +1254,7 @@ public final class ShellStackModel: ObservableObject {
     /// the top `rememberedDepth` screens of the visible lane, by the
     /// address each shows (a redirect's destination once it reports).
     func rememberPath() {
+        guard kind == .main else { return }
         let urls = visible.path.suffix(Self.rememberedDepth)
             .compactMap(\.address).filter { $0.isSameOrigin(as: origin) }.map(\.absoluteString)
         if urls.isEmpty {
@@ -1333,6 +1371,7 @@ public final class ShellStackModel: ObservableObject {
     /// point empty tabs dismiss the bar (chrome still follows the document,
     /// just with a settle instead of a blink).
     public var lineageTabs: [ShellTab] {
+        if kind == .page { return [] } // one page: nothing to switch between
         for screen in ([visible.root] + visible.path).reversed() {
             if let state = screen.state { return state.tabs }
         }
@@ -1622,16 +1661,20 @@ public final class ShellStackModel: ObservableObject {
             // simply load here; anywhere else the page is a sheet.
             #if os(macOS)
             if let open = configuration.openWindow, case .allow = decide(url) {
-                Self.pageWindows.append(url)
-                // One page asked for and never opened (the app showed a window
-                // it already had for that URL) is let go of soon after.
-                if Self.pageWindows.count > 8 { Self.pageWindows.removeFirst() }
-                open(url)
+                // Asked for from a page window, it is still the main
+                // window's to land in.
+                open(ShellWindowRequest(url: url, kind: .page, opener: kind == .page ? opener : id))
                 return
             }
             #endif
             self.present(url, as: .sheet, under: under)
         case .push:
+            // In a page window whose flow is declared a push is the flow's
+            // next page, as in a sheet: it loads in place.
+            if kind == .page, pageFlow {
+                (visible.path.last ?? visible.root).load(url)
+                return
+            }
             // A deep-link push may declare its PARENT (`data-shell-under`,
             // the hub's thread rows name the workspace's threads
             // list, so back means "up" (that workspace's threads) rather
@@ -1801,6 +1844,8 @@ public final class ShellStackModel: ObservableObject {
             sheet = nil
         } else if !visible.path.isEmpty {
             if let i = laneIndex(visibleLaneID) { lanes[i].path.removeLast() }
+        } else if kind == .page {
+            closeWindow(self) // the page is done: its window goes
         } else {
             return false
         }
@@ -1912,7 +1957,7 @@ public final class ShellStackModel: ObservableObject {
         // opens one and the resolver would simply load the URL here.
         screen.openWindow = { [weak self] url in
             guard let self, let open = self.configuration.openWindow, case .allow = self.decide(url) else { return false }
-            open(url)
+            open(ShellWindowRequest(url: url, kind: .main, opener: self.id))
             return true
         }
         screen.presentFromResponse = { [weak self, weak screen] present, url in
@@ -1980,7 +2025,7 @@ public final class ShellStackModel: ObservableObject {
                 // The screen to the left is made as soon as the root names
                 // it, so the first pull shows a page, not a load.
                 if let lane = self.lanes.first(where: { $0.root === s }) {
-                    if self.wideLayout, lane.id == self.mainLaneID, !self.opensAlone {
+                    if self.wideLayout, lane.id == self.mainLaneID, self.kind == .main {
                         self.lastSidebarPane = state.panes.sidebar
                     }
                     _ = self.prepareDrawer(lane.id)
@@ -2045,6 +2090,17 @@ public final class ShellStackModel: ObservableObject {
                         self.leavingPopover = s
                         self.popover = nil
                         self.land(url, declared: state.present, beneath: presenter, holdingUp: false)
+                    }
+                }
+                // A page window's flow lands the same way: once a page of
+                // it has declared the flow, a page that does not is the
+                // landing, which the window that opened it shows.
+                if self.kind == .page, s === self.root, self.sheet == nil, let url = URL(string: state.url) {
+                    if state.present == ShellPresentation.sheet.rawValue {
+                        self.pageFlow = true
+                    } else if self.pageFlow {
+                        self.landFromPageWindow(url, declared: state.present)
+                        return
                     }
                 }
                 if s === self.sheet,

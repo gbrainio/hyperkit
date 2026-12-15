@@ -2367,8 +2367,14 @@ final class AccentColorTests: XCTestCase {
 /// with its own model. With no hook, nothing opens a window.
 @MainActor
 final class OpenWindowTests: XCTestCase {
+    private func state(_ url: String, present: String? = nil, sidebar: String? = nil, tabs: [[String: Any]] = []) -> [String: Any] {
+        var body: [String: Any] = ["kind": "state", "url": url, "values": present.map { ["present": $0] } ?? [:], "tabs": tabs, "header": NSNull()]
+        if let sidebar { body["panes"] = ["sidebar": sidebar] }
+        return body
+    }
+
     func testANewWindowRequestGoesToTheAppsHookAndOnlyForThisOrigin() {
-        var windows: [URL] = []
+        var windows: [ShellWindowRequest] = []
         var outside: [URL] = []
         var configuration = ShellConfiguration()
         configuration.externalLinks = .systemBrowser
@@ -2378,7 +2384,9 @@ final class OpenWindowTests: XCTestCase {
         model.root.receive(["kind": "state", "url": "https://x.test/agents", "values": [:], "tabs": hubTabs, "header": NSNull()])
 
         model.root.windowRequested(URL(string: "https://x.test/agents/2")!, newWindow: true)
-        XCTAssertEqual(windows.map(\.path), ["/agents/2"])
+        XCTAssertEqual(windows.map(\.url.path), ["/agents/2"])
+        XCTAssertEqual(windows.first?.kind, .main, "a window the person asked for is the app again, there")
+        XCTAssertEqual(windows.first?.opener, model.id)
         XCTAssertTrue(model.visible.path.isEmpty, "a new window, not a push")
 
         model.root.windowRequested(URL(string: "https://elsewhere.test/")!, newWindow: true)
@@ -2394,71 +2402,184 @@ final class OpenWindowTests: XCTestCase {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)
         model.start(at: URL(string: "https://x.test/agents/2")!)
         XCTAssertEqual(model.root.requestedURL?.path, "/agents/2")
+        XCTAssertEqual(model.kind, .main)
         let other = ShellStackModel(origin: URL(string: "https://x.test")!)
         other.start(at: URL(string: "https://elsewhere.test/agents/2")!)
         XCTAssertEqual(other.root.requestedURL?.absoluteString, "https://x.test")
     }
 
-    /// A link that asks for a window of its own (`data-shell="window"`)
-    /// opens one for that page alone: not split from what the last launch
-    /// remembered, then folded once its page says it has no sidebar (the
-    /// window showed a column and took it away), and its page, sidebar or
-    /// none, is not remembered for the next launch. A window the person
-    /// opens (Command-N, Command-click) still opens split at once.
-    func testAPageOpenedInAWindowOfItsOwnStandsAloneAndLeavesTheLaunchAsItWas() {
-        #if os(macOS)
+    /// What crosses to the app is the whole of what the window is: the
+    /// system can keep it, so a window restored at launch is the kind it was.
+    func testARequestIsAValueTheSystemCanKeepAndOnePageIsOneWindow() throws {
+        let asked = ShellWindowRequest(url: URL(string: "https://x.test/agents/1/settings")!, kind: .page, opener: UUID())
+        let kept = try JSONDecoder().decode(ShellWindowRequest.self, from: JSONEncoder().encode(asked))
+        XCTAssertEqual(kept.kind, .page)
+        XCTAssertEqual(kept.opener, asked.opener)
+        XCTAssertEqual(asked, ShellWindowRequest(url: asked.url, kind: .page), "the same page asked for again is the window already open")
+        XCTAssertNotEqual(asked, ShellWindowRequest(url: asked.url, kind: .main))
+    }
+
+    /// A link that says `data-shell="window"` opens a page window: a sheet
+    /// that is a window. Its kind is handed over, not worked out, and it
+    /// has no sidebar, no tabs and no memory whatever a page in it says.
+    func testAPageWindowIsItsPageWhateverThePageSays() {
         let origin = URL(string: "https://windows.test")!
         let key = "hyperkit.v2.sidebarPane." + origin.absoluteString
         defer { UserDefaults.standard.removeObject(forKey: key) }
-        var windows: [URL] = []
+        let suite = "hyperkit.tests.windows.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var windows: [ShellWindowRequest] = []
         var configuration = ShellConfiguration()
         configuration.openWindow = { windows.append($0) }
 
-        // The main window is split; its sidebar is what a launch opens with.
         let main = ShellStackModel(origin: origin, configuration: configuration)
+        main.defaults = defaults
         main.wideLayout = true
-        main.root.receive(["kind": "state", "url": "https://windows.test/agents/1", "values": [:], "tabs": [], "header": NSNull(),
-                           "panes": ["sidebar": "https://windows.test/agents"]])
+        main.root.receive(state("https://windows.test/agents/1", sidebar: "https://windows.test/agents", tabs: hubTabs))
+        XCTAssertTrue(main.splits(main.lanes[0]))
+        let place = main.launchURL
+
+        let settings = URL(string: "https://windows.test/agents/1/settings")!
+        main.present(settings, as: .window)
+        #if os(macOS)
+        XCTAssertEqual(windows, [ShellWindowRequest(url: settings, kind: .page)])
+        XCTAssertEqual(windows.first?.opener, main.id)
+        XCTAssertNil(main.sheet, "the app's window, not a sheet")
+        #else
+        XCTAssertTrue(windows.isEmpty)
+        XCTAssertNotNil(main.sheet, "a sheet where the app opens no windows")
+        #endif
+
+        let page = ShellStackModel(origin: origin, configuration: configuration)
+        page.defaults = defaults
+        page.wideLayout = true
+        page.open(ShellWindowRequest(url: settings, kind: .page, opener: main.id))
+        XCTAssertEqual(page.kind, .page)
+        XCTAssertEqual(page.root.requestedURL, settings)
+        XCTAssertFalse(page.splits(page.lanes[0]), "no sidebar from memory before the page says")
+
+        // A page that declares everything a main window draws changes nothing.
+        page.root.receive(state(settings.absoluteString, sidebar: "https://windows.test/agents", tabs: hubTabs))
+        XCTAssertNil(page.drawerURL(for: page.lanes[0]))
+        XCTAssertFalse(page.splits(page.lanes[0]))
+        XCTAssertTrue(page.lineageTabs.isEmpty)
+        XCTAssertEqual(main.launchURL, place, "a page window is not where a launch looks")
         XCTAssertEqual(main.lastSidebarPane, "https://windows.test/agents")
 
-        // A step's row asks for a window of its own.
-        let turn = URL(string: "https://windows.test/agents/1/turns/7")!
-        main.present(turn, as: .window)
-        XCTAssertEqual(windows, [turn], "the app's window, not a sheet")
-        XCTAssertNil(main.sheet)
-
-        // The app makes that window's model and starts it there: it is the
-        // page alone, with no column from memory before its page says.
-        let page = ShellStackModel(origin: origin, configuration: configuration)
-        page.wideLayout = true
-        page.start(at: turn)
-        XCTAssertTrue(page.opensAlone)
-        XCTAssertNil(page.drawerURL(for: page.lanes[0]), "no sidebar before the page says")
-        XCTAssertFalse(page.splits(page.lanes[0]))
-
-        // Its page declares no sidebar, and the launch still opens split.
-        page.root.receive(["kind": "state", "url": turn.absoluteString, "values": [:], "tabs": [], "header": NSNull()])
-        XCTAssertFalse(page.splits(page.lanes[0]))
-        XCTAssertEqual(main.lastSidebarPane, "https://windows.test/agents", "a page window is not where a launch looks")
-
-        // A page window whose page does declare a sidebar is split by it.
-        main.present(URL(string: "https://windows.test/agents/2")!, as: .window)
-        let declared = ShellStackModel(origin: origin, configuration: configuration)
-        declared.wideLayout = true
-        declared.start(at: URL(string: "https://windows.test/agents/2")!)
-        declared.root.receive(["kind": "state", "url": "https://windows.test/agents/2", "values": [:], "tabs": [], "header": NSNull(),
-                               "panes": ["sidebar": "https://windows.test/agents"]])
-        XCTAssertTrue(declared.splits(declared.lanes[0]))
-
-        // A window the person opened for a page (Command-click) is no page
-        // window: it opens split from memory, as a launch does.
-        let clicked = ShellStackModel(origin: origin, configuration: configuration)
-        clicked.wideLayout = true
-        clicked.start(at: URL(string: "https://windows.test/agents/3")!)
-        XCTAssertFalse(clicked.opensAlone)
-        XCTAssertEqual(clicked.drawerURL(for: clicked.lanes[0])?.path, "/agents")
+        // A window asked for from a page window is the main window's.
+        page.present(URL(string: "https://windows.test/agents/1/turns/7")!, as: .window)
+        #if os(macOS)
+        XCTAssertEqual(windows.last?.opener, main.id)
         #endif
     }
+
+    /// `dismiss` closes whatever is on top, and in a page window with
+    /// nothing over its page that is the window. In a main window it has
+    /// nothing to close and the link loads.
+    func testDoneClosesAPageWindow() {
+        let origin = URL(string: "https://x.test")!
+        let page = ShellStackModel(origin: origin)
+        page.open(ShellWindowRequest(url: URL(string: "https://x.test/agents/1/settings")!, kind: .page))
+        var closed = 0
+        page.closeWindow = { _ in closed += 1 }
+        XCTAssertTrue(page.dismissTop())
+        XCTAssertEqual(closed, 1)
+
+        let main = ShellStackModel(origin: origin)
+        main.closeWindow = { _ in closed += 1 }
+        XCTAssertFalse(main.dismissTop(), "the person's window is theirs to close")
+        XCTAssertEqual(closed, 1)
+    }
+
+    /// A page window's flow lands as a sheet's does: once a page of it has
+    /// declared the flow, a page that does not closes the window and the
+    /// window that opened it shows the landing. A push inside is the
+    /// flow's next page, in place.
+    func testAPageWindowsFlowLandsInTheWindowThatOpenedIt() async throws {
+        let origin = URL(string: "https://x.test")!
+        var configuration = ShellConfiguration()
+        configuration.settleCookies = {}
+        let main = ShellStackModel(origin: origin, configuration: configuration)
+        main.root.receive(state("https://x.test/agents/1", tabs: hubTabs))
+
+        let page = ShellStackModel(origin: origin, configuration: configuration)
+        var closed = 0
+        page.closeWindow = { _ in closed += 1 }
+        page.open(ShellWindowRequest(url: URL(string: "https://x.test/agents/1/settings")!, kind: .page, opener: main.id))
+        page.root.receive(state("https://x.test/agents/1/settings", present: "sheet"))
+
+        page.present(URL(string: "https://x.test/agents/1/settings/model")!, as: .push)
+        XCTAssertTrue(page.visible.path.isEmpty, "the flow's next page loads in place")
+        XCTAssertEqual(page.root.requestedURL?.path, "/agents/1/settings/model")
+        page.root.receive(state("https://x.test/agents/1/settings/model", present: "sheet"))
+        XCTAssertEqual(closed, 0)
+
+        // Archived: the page goes home. Home is not the window's to show.
+        page.root.receive(state("https://x.test/"))
+        XCTAssertEqual(closed, 1)
+        for _ in 0..<50 where main.root.requestedURL?.path != "/" { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(main.root.requestedURL?.path, "/", "the window that opened it shows the landing")
+    }
+
+    /// A page window whose pages never declare a flow (a conversation in a
+    /// window of its own) keeps its links: a push pushes, nothing lands.
+    func testAPageWindowWithNoFlowKeepsItsLinks() {
+        let origin = URL(string: "https://x.test")!
+        let page = ShellStackModel(origin: origin)
+        var closed = 0
+        page.closeWindow = { _ in closed += 1 }
+        page.open(ShellWindowRequest(url: URL(string: "https://x.test/agents/1/chat")!, kind: .page))
+        page.root.receive(state("https://x.test/agents/1/chat"))
+        page.present(URL(string: "https://x.test/agents/1/chat/turns/7")!, as: .push)
+        XCTAssertEqual(page.visible.path.count, 1)
+        page.root.receive(state("https://x.test/agents/2/chat"))
+        XCTAssertEqual(closed, 0)
+    }
+
+    #if os(macOS)
+    /// What is drawn, not what a flag says: a main window whose page
+    /// declares a sidebar is a split, and a page window showing the very
+    /// same page has no split in it at any moment.
+    func testAPageWindowNeverDrawsASplit() async throws {
+        let origin = URL(string: "https://drawn.test")!
+        let key = "hyperkit.v2.sidebarPane." + origin.absoluteString
+        UserDefaults.standard.set("https://drawn.test/agents", forKey: key) // the last launch was split
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+
+        func window(_ model: ShellStackModel) -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: ShellStack(model: model))
+            window.orderFront(nil)
+            return window
+        }
+        func splits(in view: NSView?) -> Int {
+            guard let view else { return 0 }
+            return (view is NSSplitView ? 1 : 0) + view.subviews.reduce(0) { $0 + splits(in: $1) }
+        }
+
+        let page = ShellStackModel(origin: origin)
+        page.open(ShellWindowRequest(url: URL(string: "https://drawn.test/agents/1/settings")!, kind: .page))
+        let pageWindow = window(page)
+        var seen = 0
+        for step in 0..<12 {
+            if step == 4 { page.root.receive(state("https://drawn.test/", sidebar: "https://drawn.test/agents", tabs: hubTabs)) }
+            try await Task.sleep(for: .milliseconds(50))
+            seen = max(seen, splits(in: pageWindow.contentView))
+        }
+        XCTAssertEqual(seen, 0, "a page window drew a split")
+        pageWindow.orderOut(nil)
+
+        let main = ShellStackModel(origin: origin)
+        main.root.receive(state("https://drawn.test/", sidebar: "https://drawn.test/agents", tabs: hubTabs))
+        let mainWindow = window(main)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertGreaterThan(splits(in: mainWindow.contentView), 0, "the same server's main window is split from the start")
+        mainWindow.orderOut(nil)
+        page.stop(); main.stop()
+    }
+    #endif
 
     func testWithNoHookACommandClickOpensAsAPlainOne() {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)

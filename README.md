@@ -81,23 +81,34 @@ One model drives one window. A second window on the same model takes the web vie
 from the first.
 
 For several windows (Command-N on a Mac), give each window its own model, made in
-the window's content, and pass `start(at:)` the URL a window was opened for.
-Cookies are shared by every web view, so every window is signed in; web views are
-not. With `configuration.openWindow` set, Command-click (or a middle click) on a
-same-origin link opens that page in a new window, as a browser does, and so does
-a link that says `data-shell="window"`; that window is its page alone, with no
-columns but its page's own:
+the window's content. Cookies are shared by every web view, so every window is
+signed in; web views are not. With `configuration.openWindow` set, the app is
+handed a `ShellWindowRequest` whenever a page asks for a window, and hands it
+back whole to the new window's model (`open(_:)`). A request says what kind of
+window it is:
+
+- `main`: the app again, at that page. What a Command-click (or a middle
+  click) on a same-origin link opens, as a browser opens a window.
+- `page`: one page that stands by itself, for a link that says
+  `data-shell="window"`. It is a sheet that is a window: no sidebar, no tabs,
+  nothing remembered for the next launch. `dismiss` closes it, and a link that
+  leads out of its flow opens in the window that asked for it. Give it a scene
+  of its own, so it has its own size:
 
 ```swift
 @main
 struct MyApp: App {
     var body: some Scene {
-        WindowGroup(for: URL.self) { $url in AppWindow(url: url) }
+        WindowGroup { AppWindow(request: nil) }                    // a launch, Command-N
+        WindowGroup(for: ShellWindowRequest.self) { $request in    // a page asked
+            AppWindow(request: request)
+        }
+        .defaultSize(width: 560, height: 720)
     }
 }
 
 struct AppWindow: View {
-    let url: URL?
+    let request: ShellWindowRequest?
     @Environment(\.openWindow) private var openWindow
     @State private var stack: ShellStackModel?
 
@@ -111,7 +122,7 @@ struct AppWindow: View {
                 configuration.openWindow = { openWindow(value: $0) }
                 let model = ShellStackModel(origin: URL(string: "https://example.com")!,
                                             configuration: configuration)
-                if let url { model.start(at: url) } else { model.start() }
+                if let request { model.open(request) } else { model.start() }
                 stack = model
             }
     }
@@ -399,7 +410,7 @@ keeps the performance probe's reports, the probe's meta tags as a component,
 and pictures served at the size the screen needs. The markup needs none of it.
 
 ```elixir
-{:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.36.6"}
+{:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.37.0"}
 ```
 
 ## Agent skills
