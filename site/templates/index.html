@@ -125,11 +125,42 @@
   </div>
 </section>
 
+<!-- §4. Dictation: the first thing the app adds that a browser cannot do. -->
+<section class="section" id="dictation" aria-labelledby="dictation-title">
+  <header class="section-head">
+    <p class="num">§4</p>
+    <h2 id="dictation-title">Dictation, on the device</h2>
+    <p>Any text box can take speech. The app turns it into text with the device's own speech models, so the words are heard on the iPhone, iPad or Mac and never leave it. One line in the app's Info.plist turns it on, and nothing is declared in the page.</p>
+  </header>
+  <ol class="legend dictation-steps">
+      <li>
+        <h3>A page looks for it, like any browser feature</h3>
+        <p>The app puts <code>window.shellDictation</code> on every page before its scripts run, and <code>shell-dictation</code> on <code>&lt;html&gt;</code>. A browser has neither, so the microphone simply isn't there.</p>
+<pre><code><span class="k">if</span> (window.shellDictation) { <span class="c">/* show a microphone */</span> }</code></pre>
+      </li>
+      <li>
+        <h3>A message box in a line</h3>
+        <p>The Phoenix package has the page's half: the words drawn as they are heard, the model's guess lighter until it settles, a microphone that moves with the voice, and a choice of microphone.</p>
+<pre><code><span class="k">import</span> {dictate}
+  <span class="k">from</span> <span class="s">"hyperkit/elixir/priv/static/dictation.js"</span>
+
+dictate({box: textarea, mic: button})</code></pre>
+      </li>
+  </ol>
+  <ul class="facts dictation-facts">
+      <li><strong>It follows the person.</strong> One session for the whole app. Open another screen and the words can go with it.</li>
+      <li><strong>It knows your words.</strong> Pass the names and terms a model might not know, and they are given to it as context.</li>
+      <li><strong>Any microphone.</strong> Headphones, a USB microphone, or an iPhone held up to a Mac, picked from a menu with a level beside each.</li>
+      <li><strong>It respects the room.</strong> It goes on while the person switches apps, and stops when the device sleeps or after a silence.</li>
+  </ul>
+  <p class="contribute"><a href="{{base}}docs/protocol/#dictation">Dictation in the protocol</a> · <a href="{{base}}docs/extensions/">How extensions work</a></p>
+</section>
+
 <!-- §6. Honest status. A reader trusts the project that says what it
      doesn't do yet. -->
 <section class="section" id="status" aria-labelledby="status-title">
   <header class="section-head">
-    <p class="num">§4</p>
+    <p class="num">§5</p>
     <h2 id="status-title">Status</h2>
     <p>Hyperkit runs apps in production on iPhone, iPad and the Mac today. It is Apple only: there is no Android app. It is early as a library: the API will move, though the names on the wire will not.</p>
   </header>
@@ -143,6 +174,7 @@
         <li>A native split on the Mac and a wide iPad: a sidebar to resize and fold, an inspector, and a bus between the panes</li>
         <li>Dark mode, read from the page's own background</li>
         <li>Offline, timed-out and update screens</li>
+        <li>Dictation: speech to text on the device, into any text box</li>
         <li>Downloads, the file picker, the camera, and pictures in the system's viewer</li>
       </ul>
     </div>

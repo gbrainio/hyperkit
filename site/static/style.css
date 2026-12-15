@@ -433,3 +433,8 @@ html[data-ogplus] .og-card {
 .article-item h2 a { color: var(--ink); text-decoration: none; }
 .article-item h2 a:hover { text-decoration: underline; }
 .article-item p:not(.num) { margin: 10px 0 0; color: var(--ink-2); }
+
+/* Dictation on the home page: the two steps side by side, the facts below. */
+.dictation-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--u) * 6); }
+@media (max-width: 860px) { .dictation-steps { grid-template-columns: minmax(0, 1fr); } }
+.dictation-facts { margin-top: calc(var(--u) * 6); }

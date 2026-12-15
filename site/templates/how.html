@@ -183,3 +183,17 @@ addEventListener(<span class="s">"shell:message"</span>, e =&gt; …)</code></pr
   </ul>
 </section>
 
+<!-- Extensions: what the app adds to HTML that a browser cannot do. -->
+<section class="section" id="extensions" aria-labelledby="ext-title">
+  <header class="section-head">
+    <p class="num">§8</p>
+    <h2 id="ext-title">Extensions</h2>
+    <p>Some things a browser cannot do, or cannot do well, on the device. An extension adds one to HTML the way a browser adds a feature: an object on <code>window</code> that a page looks for, and nothing at all where the app cannot offer it.</p>
+  </header>
+  <ul class="facts">
+    <li><strong>Dictation.</strong> Speech to text with the device's own models, into any text box. <code>window.shellDictation</code>, on when the app says why it uses the microphone. <a href="{{base}}#dictation">More</a></li>
+    <li><strong>Purchases.</strong> The App Store's in-app purchases, for a page that sells something. <code>window.shellPurchases</code>, on in any app bundle.</li>
+    <li><strong>Turned on by what the app already says.</strong> There is no setting: an Info.plist entry, or the app's identity, is enough.</li>
+    <li><strong>A contract like the rest.</strong> Each extension's object and events are in the protocol, and its page's half ships in the Phoenix package. <a href="{{base}}docs/extensions/">How extensions work</a></li>
+  </ul>
+</section>

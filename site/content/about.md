@@ -70,6 +70,11 @@ pushes, sheets, popovers, toolbar buttons, large titles, a sidebar and an
 inspector on a Mac and a wide iPad, and windows of their own on a Mac. All
 of it comes from attributes the server already renders.
 
+**What a browser cannot do, added to HTML.** Dictation turns speech into
+text with the device's own models, into any text box, and the words never
+leave the device. A page looks for it the way it looks for a browser
+feature, and a browser simply has none.
+
 **Made to be adopted by an agent.** [A prompt](https://github.com/hyperkitapp/hyperkit/blob/main/PROMPT.md)
 takes an existing web app to a running app. Skills teach an agent to adopt
 it, verify it and debug it, and a server can check itself against the
