@@ -49,7 +49,8 @@ It is set in Libre Franklin (self-hosted, SIL OFL, `static/fonts/OFL.txt`)
 on paper and ink, with the 4px grid shown as the ground, mono for every
 label, numbered sections, and one hue of its own (clay, in its own four
 weights only). The screenshot (`static/img/app.png`) is an iPhone app built
-on Hyperkit, showing demo data.
+on Hyperkit, showing demo data. The laser horse on the home page's code
+window is a salute to htmx; it stands on the window's edge by its hooves.
 
 ## Not covered by the MIT license
 

@@ -156,8 +156,13 @@ h1 { font: 800 clamp(42px, 6.4vw, 76px)/0.98 var(--display); letter-spacing: -0.
 .specs { display: flex; flex-wrap: wrap; gap: 6px; margin: calc(var(--u) * 9) 0 0; padding: 0; font: 500 12.5px/1 var(--mono); color: var(--ink-3); }
 .specs span { padding: 6px 8px; border: 1px dashed var(--line); border-radius: 6px; }
 
-/* A code window. */
-.hero-code { position: relative; }
+/* A code window, with the laser horse standing on its top edge by its
+   hooves (the solid figure ends 98.9% down the picture), beams running out
+   to the left and fading before the picture's own edge. */
+.hero-code { position: relative; padding-top: 250px; }
+.perch.horse { position: absolute; z-index: 2; right: 3%; top: 250px; width: min(360px, 82%); height: auto; transform: translateY(-98.6%); pointer-events: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22%); mask-image: linear-gradient(to right, transparent 0, #000 22%); }
+.note.salute { margin-top: 6px; font-size: 13px; color: var(--ink-3); }
 .prompt pre { background: var(--code-bg); border-radius: 14px; max-height: 420px; overflow: auto; }
 .prompt pre code { display: block; padding: 22px 24px; padding-right: 24px; font: 13.5px/1.7 var(--mono); color: var(--code-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt .copy { top: 12px; right: 12px; translate: none; }
