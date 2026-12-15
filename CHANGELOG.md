@@ -1,10 +1,14 @@
 # Changelog
 
 Each release is a git tag. Newest first. The commit a tag points at has the
-long version.
+long version. A release sets the same version in `elixir/mix.exs` and
+`elixir/package.json`; CI fails when they differ.
 
 ## 0.38
 
+- **0.38.3** A portrait iPad keeps its sidebar beside the page, and the page
+  is as wide as the split leaves it. It had been held to 768 points and
+  clipped on both sides.
 - **0.38.2** A window's first page is shown once it has drawn, not as it
   loads. A main pane is no longer left empty when its page is the first to
   name a sidebar.
