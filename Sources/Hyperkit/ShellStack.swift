@@ -2446,7 +2446,10 @@ struct PaneItems: ViewModifier {
     func body(content: Content) -> some View {
         content.toolbar {
             if active {
-                ToolbarItemGroup(placement: .primaryAction) {
+                // No placement of the trailing edge: left to the platform,
+                // an item of the sidebar's column stands over that column,
+                // where `.primaryAction` put it at the far end of the window.
+                ToolbarItemGroup(placement: .automatic) {
                     ForEach(model.paneItems(pane)) { item in
                         Button {
                             pane.activate(item: item.id)

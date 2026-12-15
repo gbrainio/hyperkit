@@ -669,6 +669,9 @@ public enum ShellBridge {
           var html = document.documentElement;
           html.classList.remove("shell-native", "shell-toolbar");
           html.classList.add("shell-pane", "shell-pane-" + mode);
+          // The bar over a sidebar has the items its page's header
+          // declares (ShellStackModel.paneItems): the page hides its own.
+          if (mode === "sidebar") { html.classList.add("shell-pane-items"); }
           // The same page as the main pane's, in a pane (data-shell-pane
           // with no address of its own): only its own column shows, filling
           // the pane. A page made for the pane has no such column, and is

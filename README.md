@@ -347,6 +347,11 @@ follows the main page: it goes wherever the main page's `data-shell-pane` for
 it says, and closes when it says none. As the window narrows the inspector
 gives way first, then the sidebar, and they come back as it widens.
 
+A sidebar pane's page may declare items in its header (`data-shell-item`), and
+the app draws them in the toolbar over the sidebar: the button that makes a new
+one of what it lists. The pane is marked `shell-pane-items` then, so the page
+hides its own copy.
+
 **The bus.** Panes talk on the device, with no server between them:
 
 ```js

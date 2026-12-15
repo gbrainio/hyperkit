@@ -615,6 +615,9 @@ final class SheetCompletionTests: XCTestCase {
 
         model.wideLayout = false
         XCTAssertEqual(model.paneItems(sidebar), [], "a narrow window has no bar over a sidebar")
+
+        // The pane's page is told its items are drawn, so it hides its own.
+        XCTAssertTrue(ShellBridge.source(queries: ShellQuery.defaults).contains(#"if (mode === "sidebar") { html.classList.add("shell-pane-items"); }"#))
     }
 
     /// On a phone the drawer is the sidebar: it is told where the main
