@@ -14,7 +14,7 @@ Do the work in this order and stop after each step to show me what changed.
 2. Server: mark up what we already render. Do not build new pages.
    - Put data-shell-tabs on the main nav and data-shell-tab plus data-shell-icon on its links, with aria-current="page" on the selected one. Three to five tabs.
    - Mark the page header with data-shell-chrome="header" and its title with data-shell-title.
-   - Add CSS that hides the page header under .shell-toolbar (every window the app opens) and the web nav under .shell-native (a phone-width window), and pads the page bottom by var(--shell-inset-bottom, 0px).
+   - Add CSS that hides the page header under .shell-toolbar (every window the app opens) and the web nav under .shell-native (an iPhone, or an iPad window under 768px), and pads the page bottom by var(--shell-inset-bottom, 0px).
    - Pick one flow that should be a sheet (settings, a new-item form) and declare it with data-shell="sheet" on its link and the sheet presentation on every page of the flow.
    - Rows and summaries that open a page of their own should be real links that say how they open (data-shell="push" or "sheet"): the app then previews them when pressed and held, with nothing more to write.
    - Pictures need nothing: an <img> that is not inside a link opens in the app's own viewer when tapped. Give it srcset with the full-size file as its largest candidate, give decorative ones alt="", and do not wrap a picture in a link just to show it larger. A link to a PDF or a picture opens in the viewer too.

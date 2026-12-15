@@ -511,7 +511,8 @@ public enum ShellBridge {
       // (selecting the item), and a patch (the page shows the destination
       // itself: another chat beside the same list, which a new screen
       // blanked and redrew: "this kind of gross flicker"). The breakpoint
-      // is the page's own, the one that marks `shell-native`. The sidebar
+      // is the one that marks `shell-native` (ShellScreen.markScript), the
+      // app's own wide layout's too. The sidebar
       // is the element that says `data-shell-sidebar`, or (GBrain's, kept
       // forever) the one with id `facet-rail`.
       // In a split's sidebar pane it is the other way about: the pane IS
@@ -519,9 +520,9 @@ public enum ShellBridge {
       // it (a push from a sidebar pane takes the main pane, in place). A
       // page shown in part (data-shell-pane with no address) contains the
       // sidebar it shows, so its rows are the ones to send there.
-      var compact = window.__lvShellAlwaysWide === true
+      var compact = window.__lvShellCompact || (window.__lvShellAlwaysWide === true
         ? { matches: false }
-        : window.matchMedia("(max-width: 767px)");
+        : window.matchMedia("(max-width: 767px)"));
       function inSidebarPane() {
         return document.documentElement.classList.contains("shell-pane-sidebar");
       }
@@ -683,8 +684,9 @@ public enum ShellBridge {
       window.__lvShellAck = function(mode) {
         // A phone-shaped window only: a wide one keeps the web's chrome
         // (ShellScreen.markScript has the rule). The drawer is a phone's.
-        var compact = window.__lvShellAlwaysWide !== true &&
-          (!window.matchMedia || window.matchMedia("(max-width: 767px)").matches);
+        var compact = window.__lvShellCompact ? window.__lvShellCompact.matches
+          : window.__lvShellAlwaysWide !== true &&
+            (!window.matchMedia || window.matchMedia("(max-width: 767px)").matches);
         document.documentElement.classList.add("shell-toolbar");
         if (mode === "drawer" || compact) { document.documentElement.classList.add("shell-native"); }
         // The screen to the left of a section's root has no native bar

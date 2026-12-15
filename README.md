@@ -246,7 +246,7 @@ it instead. A popover whose pages declare `popover` lands the same way.
 The native chrome is tinted with the page's CSS `accent-color` on `:root`, when it
 sets one.
 
-In a phone-width window (under 768px) the app adds a `shell-native` class to `<html>`
+In a phone-shaped window (an iPhone, or an iPad window under 768px; never a Mac) the app adds a `shell-native` class to `<html>`
 as each document starts, and sets `--shell-inset-bottom` to the height the tab bar
 covers (`0px` where no bar covers the screen, as in a sheet). Every window the app opens gets `shell-toolbar`. Hide your web chrome under
 those classes: the app draws the bar on every window, at every width, and the
