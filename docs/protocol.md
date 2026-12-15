@@ -767,6 +767,13 @@ opened beside them is put away, or folds the sidebar while it is open. What a
 person folded or closed stays so; a column a person opens where it does not
 fit is kept, and the other gives way.
 
+**A page on its way is never a blank.** A screen whose page has not drawn
+anything yet (one just pushed or presented), and a sheet or popover hiding its
+page while the next one comes, shows nothing for 0.7 s, then the platform's
+indicator, and after 6 s a line saying it is still loading. Nothing to
+declare; it goes the moment the page draws or fails (and a failure shows the
+offline card as before).
+
 **What stands behind a pane.** Each pane is painted behind with its own page's
 background, as WebKit reads it from the page, so a column resized faster than
 its page redraws shows the page's colour at its edge. Nothing to declare: give

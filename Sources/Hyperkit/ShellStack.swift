@@ -2369,6 +2369,8 @@ public struct ShellStack: View {
                     // while the landing loads beneath: the landing never
                     // paints in the sheet.
                     .opacity(model.sheetConcealed ? 0 : 1)
+                    // Its wash alone, on a slow link, was a blank sheet.
+                    .overlay { SlowLoad(waiting: model.sheetConcealed && screen.loadFailure == nil) }
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
             }
             // On the sheet, not on the page inside it: the ✕ stands in the
@@ -2388,6 +2390,7 @@ public struct ShellStack: View {
             NavigationStack {
                 ShellScreenView(screen: screen, fallbackColor: model.themeColor)
                     .opacity(model.conceals(screen) ? 0 : 1)
+                    .overlay { SlowLoad(waiting: model.conceals(screen) && screen.loadFailure == nil) }
                     .modifier(ScreenChrome(screen: screen, model: model, pushed: true, presented: true))
             }
             .tint(model.accentColor)
@@ -3290,6 +3293,7 @@ struct TitlePopover: View {
             // and while it closes on one (`conceals`): the landing never
             // paints in here.
             .opacity(concealed ? 0 : 1)
+            .overlay { SlowLoad(waiting: concealed && screen.loadFailure == nil) }
             .frame(width: size.width, height: size.height)
             .onChange(of: concealed, initial: true) { _, now in held = now ? (held ?? fresh) : nil }
             .presentationCompactAdaptation(.popover)
@@ -3532,6 +3536,10 @@ public struct ShellScreenView: View {
     public var body: some View {
         ShellWebView(screen: screen)
             .overlay {
+                // A page asked for that has not drawn anything yet (a
+                // screen just pushed or presented, on a slow link): never
+                // only a blank (`SlowLoad`).
+                SlowLoad(waiting: screen.requestedURL != nil && screen.state == nil && screen.loadFailure == nil)
                 if screen.loadFailure != nil {
                     OfflineView(screen: screen, originHint: Self.offlineOriginHint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

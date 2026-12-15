@@ -3826,3 +3826,17 @@ final class OneLookTests: XCTestCase {
     }
     #endif
 }
+
+/// A page on its way with nothing of it in view: a quick answer shows only
+/// the page, a slow one the platform's indicator after a beat, and a long
+/// one a line saying it is still coming. Never a blank that reads as stuck.
+final class SlowLoadTests: XCTestCase {
+    func testABlankIsSaidAfterABeatAndInWordsAfterAWhile() {
+        XCTAssertEqual(SlowLoad.stage(after: .milliseconds(200)), .quiet, "a quick page shows nothing before it")
+        XCTAssertEqual(SlowLoad.stage(after: .milliseconds(700)), .indicator)
+        XCTAssertEqual(SlowLoad.stage(after: .seconds(3)), .indicator)
+        XCTAssertEqual(SlowLoad.stage(after: .seconds(6)), .words)
+        XCTAssertLessThanOrEqual(SlowLoad.beat, .seconds(1), "past a second a blank reads as stuck")
+    }
+}
+
