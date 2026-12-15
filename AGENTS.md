@@ -52,3 +52,5 @@ check; they point at the protocol rather than repeat it.
 4. It was walked in an app on a simulator, from each kind of screen it can
    happen on (a root, a pushed screen, a sheet, a drawer), not only tested.
 5. `cd site && npm ci && node build.mjs` builds.
+6. `CHANGELOG.md` has an entry for it, under the version it ships in: one or
+   two plain sentences that say what changed for a server or an app.
