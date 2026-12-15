@@ -450,7 +450,7 @@ opens it in a tab of its own, as the web does:
 <a href="/runs/7/log" data-shell="window" target="_blank">Watch it</a>
 ```
 
-That window is a **page window**: a sheet that is a window (0.37.0). The app
+That window is a **page window**: a sheet that is a window (0.38.0). The app
 is told what kind of window to open, and the window lives by its kind's rules
 from before its first page loads; nothing is worked out later from what a page
 says.
@@ -468,7 +468,7 @@ says.
 - A page window whose pages never declare a flow keeps loading its links
   inside, and a push pushes.
 
-A build of 0.36.5 or 0.36.6 opened such a window as a copy of the main one
+A build of 0.36.5 to 0.37.0 opened such a window as a copy of the main one
 that left out the remembered sidebar: a page in it that declared a sidebar
 split the window, `dismiss` loaded its link, and a page that went elsewhere
 turned it into another main window. A build of 0.36.4 or earlier also opened
