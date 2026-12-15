@@ -65,11 +65,60 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         let clock = ContinuousClock()
         let end = clock.now + limit
         var quiet = 0
-        while clock.now < end, quiet < 6 {
-            quiet = (state != nil && !documentPending && !loading && loadFailure == nil) ? quiet + 1 : 0
+        // A page that has failed has its failure to show, now.
+        while clock.now < end, quiet < 6, loadFailure == nil {
+            quiet = settled ? quiet + 1 : 0
             try? await Task.sleep(for: .milliseconds(16))
         }
     }
+
+    /// Whether the page stands as it will be read: its document has
+    /// reported, nothing is on its way, and what a round trip changed has
+    /// been reported too (`stateOwed`).
+    var settled: Bool {
+        state != nil && !documentPending && !loading && !stateOwed && loadFailure == nil
+    }
+
+    /// A round trip has stopped and the page has not yet said what it
+    /// declares now. A page's first connection redraws it (a header item
+    /// the page as served had and the connected page has not), and the
+    /// bridge reports again once it stops: until that report the bar would
+    /// be drawn from the page as served, then change.
+    private(set) var stateOwed = false
+
+    /// Whether this screen's first page has drawn (`drawn`), or has failed
+    /// and has its failure to show. A lane is not shown before its root
+    /// has: until then the bar, the room it takes from the page and the
+    /// split are still being made from what the page declares, and each
+    /// was a frame of its own on screen. Once true it stays true: a page
+    /// that loads another in its place is seen doing it, as before.
+    @Published public private(set) var arrived = false
+    private var arrival: Task<Void, Never>?
+
+    /// Waits for the first page, once: for as long as nothing has come
+    /// (there is nothing to show; a failure or a load given up ends the
+    /// wait), then for the page to draw, no longer than
+    /// `ShellStackModel.arrivalLimit`.
+    private func awaitArrival() {
+        loadEnded = false
+        // Shown for its failure alone, and trying again: it has yet to
+        // draw a first page.
+        if arrived, state == nil, !committedSinceLoad { arrived = false }
+        guard !arrived, arrival == nil else { return }
+        arrival = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled, !self.committedSinceLoad, !self.loadEnded, self.loadFailure == nil {
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            guard !Task.isCancelled else { return }
+            if let self, self.committedSinceLoad { await self.drawn(within: ShellStackModel.arrivalLimit) }
+            guard !Task.isCancelled else { return }
+            self?.arrived = true
+            self?.arrival = nil
+        }
+    }
+    /// The load asked for ended with no page: it failed, or was given up
+    /// (a response the stack presented elsewhere, a policy's refusal).
+    private var loadEnded = false
     /// The page has begun going to another page and has not reported it:
     /// a new document (as `documentPending`), or a LiveView navigation
     /// (page-loading `redirect`), whose new page is drawn before its state
@@ -119,6 +168,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     }
 
     func classify(_ error: Error) {
+        loadEnded = true
         loadWatchdog?.cancel()
         documentLoading = false
         let code = (error as NSError).code
@@ -388,6 +438,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         requestedURL = url
         webView.load(URLRequest(url: url))
         armLoadWatchdog()
+        awaitArrival()
     }
 
     /// Loads a request the app built itself (the sign-in exchange, a POST
@@ -398,6 +449,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         requestedURL = origin
         webView.load(request)
         armLoadWatchdog()
+        awaitArrival()
     }
 
     /// An unroutable origin HANGS — TCP keeps trying for 60+ seconds
@@ -506,6 +558,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// The screen is done (`ShellStackModel.stop()`): nothing more loads,
     /// the page lets go of its connection, and no event leaves it.
     public func stop() {
+        arrival?.cancel()
         loadWatchdog?.cancel()
         webView.stopLoading()
         setSuspended(true)
@@ -622,6 +675,24 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
       function panes() { document.documentElement.classList.toggle("shell-panes", !compact.matches); }
       panes();
       if (compact.addEventListener) { compact.addEventListener("change", panes); }
+
+      // The page's own loading lifecycle (LiveView's page-loading events:
+      // its first connection, a live navigation, a form submit, a
+      // reconnect), heard from the document's start. A page's deferred
+      // scripts run before the document's end, where the bridge is added,
+      // and begin its first connection there: listened for from the bridge,
+      // that start went unheard, and a page still connecting read as drawn.
+      // LiveView says why: "error" is a dropped socket on its way back,
+      // which the page's own pill words; "redirect" is a page on its way.
+      function say(message) {
+        try { window.webkit.messageHandlers.shell.postMessage(message); } catch (e) {}
+      }
+      window.addEventListener("phx:page-loading-start", function (e) {
+        say({ kind: "loading", on: true, reason: (e.detail && e.detail.kind) || null });
+      });
+      window.addEventListener("phx:page-loading-stop", function () {
+        say({ kind: "loading", on: false });
+      });
 
       // The bus between the panes of a window (client to client, never the
       // server): shellBus.post(to, name, detail) with to "main", "sidebar",
@@ -880,6 +951,8 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         }
         if dict["kind"] as? String == "loading", let on = dict["on"] as? Bool {
             pageLoading = on
+            // The bridge reports the page again once a round trip stops.
+            if !on, state != nil { stateOwed = true }
             if on { reconnecting = (dict["reason"] as? String) == "error" }
             if on, (dict["reason"] as? String) == "redirect" { navigating = true }
             return
@@ -902,6 +975,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         if let previousURL, previousURL != state.url { ShellPreview.pageMoved(webView) }
         documentPending = false
         navigating = false
+        stateOwed = false
         self.state = state
         // A pane is painted behind with its own page's colour, as WebKit
         // reads it from the page: a column resized faster than the page
@@ -984,6 +1058,7 @@ extension ShellScreen: WKNavigationDelegate {
         // A new document's page is not mid-round-trip; the old one's
         // events do not carry over.
         pageLoading = false
+        stateOwed = false
     }
 
     public func webView(
@@ -1555,7 +1630,11 @@ public final class ShellWebHost: UIView {
         clipsToBounds = true // nothing shows until there is a size
         web.transform = .identity
         addSubview(web)
+        Self.hosts.add(self)
     }
+
+    /// Every host there is, so one that leaves can tell the others.
+    private static let hosts = NSHashTable<ShellWebHost>.weakObjects()
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
@@ -1563,6 +1642,14 @@ public final class ShellWebHost: UIView {
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         reclaim()
+        // Leaving with the web view in it: a host that is staying takes
+        // it. A layout that changes shape around a screen (a root that
+        // comes to stand in a split once its page has named a sidebar)
+        // makes the new host while the old one is still in the window, so
+        // the new one could not take the web view then, and nothing laid
+        // it out again once the old one had gone: the column stayed empty.
+        guard window == nil, web.superview === self else { return }
+        for host in Self.hosts.allObjects where host !== self && host.web === web { host.reclaim() }
     }
 
     public override func layoutSubviews() {
@@ -1583,6 +1670,8 @@ public final class ShellWebHost: UIView {
     private func reclaim() {
         guard window != nil, web.superview !== self, web.superview?.window == nil else { return }
         addSubview(web)
+        // At this host's size now, not a frame later at the last one's.
+        if bounds.width > 0, bounds.height > 0, web.frame != bounds { web.frame = bounds }
         setNeedsLayout()
     }
 }

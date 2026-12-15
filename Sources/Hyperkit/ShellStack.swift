@@ -1159,6 +1159,23 @@ public final class ShellStackModel: ObservableObject {
         broadcastChromeInset()
     }
 
+    /// Whether a lane is held out of view: its root is loading its first
+    /// page and has not drawn it (`ShellScreen.arrived`). A root never
+    /// asked to load has nothing to wait for.
+    public func veils(_ lane: ShellLane) -> Bool {
+        lane.root.requestedURL != nil && !lane.root.arrived
+    }
+
+    /// Whether a lane that splits is still waiting for its sidebar's first
+    /// page. A lane not yet seen waits for it too: a root whose page is
+    /// the first to name a sidebar (nothing remembered for this server)
+    /// was shown beside a column still loading, its own page moved over a
+    /// moment later. One already in view never goes for this.
+    public func awaitsPane(_ lane: ShellLane) -> Bool {
+        guard splits(lane), let pane = lane.drawer else { return false }
+        return pane.requestedURL != nil && !pane.arrived
+    }
+
     /// Whether a screen is a kept root that is not in view: it stays
     /// connected and keeps its own state, and says nothing to the stack.
     func isKept(_ screen: ShellScreen) -> Bool {
@@ -2379,8 +2396,28 @@ struct LaneView: View {
     var body: some View {
         // Drawn again as the root's page loads or fails: whether it splits
         // is the page's to say.
-        Observing(lane.root) { split }
+        Observing(lane.root) {
+            // Not shown until its root's first page has drawn
+            // (`ShellScreen.arrived`): the bar, the room it takes from the
+            // page and the split are made from what the page declares, and
+            // shown from the first byte each was a frame on screen (the
+            // page under the status bar, then the bar, then an item the
+            // connected page does not have). The window's own colour
+            // stands meanwhile, as it did while nothing had come.
+            // A split's sidebar is waited for as well, the first time only.
+            Observing(lane.drawer ?? lane.root) {
+                let veiled = model.veils(lane) || (!seen && model.awaitsPane(lane))
+                split
+                    .opacity(veiled ? 0 : 1)
+                    .allowsHitTesting(!veiled)
+                    .onChange(of: veiled, initial: true) { _, veiled in if !veiled { seen = true } }
+            }
+        }
     }
+
+    /// Whether this lane has been in view: after that only its root's own
+    /// first page hides it.
+    @State private var seen = false
 
     @ViewBuilder private var split: some View {
         // A wide window whose page declares its sidebar as a page of its

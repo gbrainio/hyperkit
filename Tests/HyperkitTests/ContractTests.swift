@@ -1150,10 +1150,145 @@ final class DocumentMarkTests: XCTestCase {
 /// screen alive.
 @MainActor
 final class LoadingAndWakeTests: XCTestCase {
-    func testTheBridgeReportsThePagesLoadingLifecycle() {
-        let source = ShellBridge.source(queries: [:])
-        XCTAssertTrue(source.contains("phx:page-loading-start"))
-        XCTAssertTrue(source.contains("phx:page-loading-stop"))
+    /// The lifecycle is heard from the document's start: a page's deferred
+    /// scripts begin its first connection before the document's end, where
+    /// the bridge is added, and a start listened for from there went
+    /// unheard (a page still connecting read as drawn). The bridge says
+    /// what the page declares once a round trip stops, and nothing of the
+    /// lifecycle itself, which would be said twice.
+    func testThePagesLoadingLifecycleIsHeardFromTheDocumentsStart() {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        let atStart = screen.webView.configuration.userContentController.userScripts
+            .filter { $0.injectionTime == .atDocumentStart }.map(\.source).joined()
+        XCTAssertTrue(atStart.contains("phx:page-loading-start"))
+        XCTAssertTrue(atStart.contains("phx:page-loading-stop"))
+        let bridge = ShellBridge.source(queries: [:])
+        XCTAssertFalse(bridge.contains("phx:page-loading-start"))
+        XCTAssertFalse(bridge.contains(#"kind: "loading""#), "said once, from the start")
+        XCTAssertTrue(bridge.contains("phx:page-loading-stop"), "a round trip that stops is followed by a report")
+    }
+
+    /// A page's first connection redraws it, and the bar is drawn from what
+    /// it declares then: a screen is not settled while a round trip runs,
+    /// nor after it until the page has reported again.
+    func testAScreenIsNotSettledUntilThePageReportsAfterItsRoundTrip() {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        let state: [String: Any] = ["kind": "state", "url": "https://x.test/", "values": [:], "tabs": [], "header": NSNull()]
+        screen.webView(screen.webView, didStartProvisionalNavigation: nil)
+        screen.webView(screen.webView, didCommit: nil)
+        XCTAssertFalse(screen.settled, "nothing reported")
+        screen.receive(["kind": "loading", "on": true, "reason": "initial"])
+        screen.receive(state)
+        screen.webView(screen.webView, didFinish: nil)
+        XCTAssertFalse(screen.settled, "its first connection is on its way")
+        screen.receive(["kind": "loading", "on": false])
+        XCTAssertFalse(screen.settled, "connected, and not yet said what it declares now")
+        screen.receive(state)
+        XCTAssertTrue(screen.settled)
+        // A page with no lifecycle is settled by its report alone.
+        let plain = ShellScreen(origin: URL(string: "https://x.test")!)
+        plain.webView(plain.webView, didStartProvisionalNavigation: nil)
+        plain.webView(plain.webView, didCommit: nil)
+        plain.receive(state)
+        plain.webView(plain.webView, didFinish: nil)
+        XCTAssertTrue(plain.settled)
+    }
+
+    /// A lane is held out of view until its root's first page has drawn:
+    /// the bar and the room it takes are made from what the page declares,
+    /// and shown from the first byte each step was a frame on screen. A
+    /// root that was never asked to load holds nothing back, one that
+    /// failed shows its failure at once, and a root that has arrived stays
+    /// in view when it loads another page in its place.
+    func testALaneIsNotShownUntilItsRootsFirstPageHasDrawn() async {
+        let limit = ShellStackModel.arrivalLimit
+        ShellStackModel.arrivalLimit = .seconds(30)
+        defer { ShellStackModel.arrivalLimit = limit }
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        let root = model.root
+        XCTAssertFalse(model.veils(model.lanes[0]), "nothing asked for: nothing to wait for")
+        root.load(URL(string: "https://x.test/")!)
+        XCTAssertTrue(model.veils(model.lanes[0]))
+        root.webView(root.webView, didStartProvisionalNavigation: nil)
+        root.webView(root.webView, didCommit: nil)
+        root.receive(["kind": "state", "url": "https://x.test/", "values": [:], "tabs": [], "header": NSNull()])
+        root.webView(root.webView, didFinish: nil)
+        let shown = await eventually(.seconds(5)) { !model.veils(model.lanes[0]) }
+        XCTAssertTrue(shown)
+        XCTAssertTrue(root.arrived)
+        // Another page in its place: seen loading, as before.
+        root.webView(root.webView, didStartProvisionalNavigation: nil)
+        XCTAssertFalse(model.veils(model.lanes[0]))
+        model.stop()
+    }
+
+    /// A wide window whose root is the first to name a sidebar: the lane
+    /// waits for that page's first drawing as well.
+    func testASplitWaitsForItsSidebarsFirstPage() async {
+        let limit = ShellStackModel.arrivalLimit
+        ShellStackModel.arrivalLimit = .seconds(30)
+        defer { ShellStackModel.arrivalLimit = limit }
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = true
+        XCTAssertFalse(model.awaitsPane(model.lanes[0]), "no sidebar named: nothing to wait for")
+        model.root.receive(["kind": "state", "url": "https://x.test/", "values": [:], "tabs": [], "header": NSNull(),
+                            "panes": ["sidebar": "/list"]])
+        guard let pane = model.lanes[0].drawer else { return XCTFail("the sidebar is made when the root names it") }
+        XCTAssertTrue(model.awaitsPane(model.lanes[0]))
+        pane.webView(pane.webView, didStartProvisionalNavigation: nil)
+        pane.webView(pane.webView, didCommit: nil)
+        pane.receive(["kind": "state", "url": "https://x.test/list", "values": [:], "tabs": [], "header": NSNull()])
+        pane.webView(pane.webView, didFinish: nil)
+        let shown = await eventually(.seconds(5)) { !model.awaitsPane(model.lanes[0]) }
+        XCTAssertTrue(shown)
+        model.wideLayout = false
+        XCTAssertFalse(model.awaitsPane(model.lanes[0]), "a drawer is out of view: never waited for")
+        model.stop()
+    }
+
+    func testARootThatFailsShowsItsFailureAtOnce() async {
+        let limit = ShellStackModel.arrivalLimit
+        ShellStackModel.arrivalLimit = .seconds(30)
+        defer { ShellStackModel.arrivalLimit = limit }
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        screen.load(URL(string: "https://x.test/")!)
+        XCTAssertFalse(screen.arrived)
+        screen.classify(URLError(.cannotConnectToHost))
+        let shown = await eventually(.seconds(5)) { screen.arrived }
+        XCTAssertTrue(shown, "the failure's card is not held back")
+        screen.stop()
+        // A load given up (its response was presented elsewhere) is not
+        // waited for either.
+        let given = ShellScreen(origin: URL(string: "https://x.test")!)
+        given.load(URL(string: "https://x.test/")!)
+        given.classify(URLError(.cancelled))
+        let letGo = await eventually(.seconds(5)) { given.arrived }
+        XCTAssertTrue(letGo)
+        given.stop()
+        // Tried again, the screen that showed only its failure waits for
+        // its first page as a new one does.
+        let again = ShellScreen(origin: URL(string: "https://x.test")!)
+        again.load(URL(string: "https://x.test/")!)
+        again.classify(URLError(.cannotConnectToHost))
+        _ = await eventually(.seconds(5)) { again.arrived }
+        again.retry()
+        XCTAssertFalse(again.arrived)
+        again.stop()
+    }
+
+    /// A page that never connects is shown as it stands after the limit.
+    func testAPageThatNeverSettlesIsShownAfterTheLimit() async {
+        let limit = ShellStackModel.arrivalLimit
+        ShellStackModel.arrivalLimit = .milliseconds(60)
+        defer { ShellStackModel.arrivalLimit = limit }
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        screen.load(URL(string: "https://x.test/")!)
+        screen.webView(screen.webView, didStartProvisionalNavigation: nil)
+        screen.webView(screen.webView, didCommit: nil)
+        screen.receive(["kind": "loading", "on": true, "reason": "initial"])
+        let shown = await eventually(.seconds(5)) { screen.arrived }
+        XCTAssertTrue(shown)
+        screen.stop()
     }
 
     func testAPagesRoundTripTurnsLoadingOnAndOff() {

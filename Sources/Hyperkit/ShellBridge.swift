@@ -8,7 +8,9 @@ import Foundation
 ///
 /// Keyed on `phx:navigate` + a debounced MutationObserver — NOT
 /// `phx:page-loading-stop`, which never fires for back/forward
-/// (interfaces doc §2, trap 1).
+/// (interfaces doc §2, trap 1). A stop is one more reason to read the page
+/// again, never the only one; the loading lifecycle itself is relayed from
+/// the document's start (`ShellScreen.markScript`).
 public enum ShellBridge {
     public static let messageHandlerName = "shell"
 
@@ -577,20 +579,16 @@ public enum ShellBridge {
         });
       }, true);
 
-      // The page's own loading lifecycle (LiveView's page-loading events:
-      // a live navigation, a form submit, a reconnect) reaches the shell,
-      // which draws the platform's indicator in the bar; the web's own
-      // bar stays out of the app. The shell adds the
-      // document loads it sees itself, so one indicator covers the
-      // latency the page cannot see (before its first byte) and the
-      // latency the shell cannot (a round trip on the socket).
-      // LiveView says why: "error" is a dropped socket on its way back,
-      // which the page's own pill words; the shell's bar says nothing of it.
-      window.addEventListener("phx:page-loading-start", function(e) {
-        post({ kind: "loading", on: true, reason: (e.detail && e.detail.kind) || null });
-      });
+      // The page's own loading lifecycle (LiveView's page-loading events)
+      // reaches the shell from the document's start (`ShellScreen.markScript`):
+      // a page's first connection begins before this script is added.
+      // A round trip that stops has redrawn the page: what it declares now
+      // (a header item the page as served had and the connected page has
+      // not) is said at once, a beat after the patch as a navigation's is,
+      // not when the observer below next comes round. The shell holds a
+      // screen it has not shown yet until this report.
       window.addEventListener("phx:page-loading-stop", function() {
-        post({ kind: "loading", on: false });
+        requestAnimationFrame(function() { setTimeout(function() { state(null); }, 50); });
       });
 
       // Server-driven native acts (interfaces doc §5, `action`): LiveView's

@@ -79,7 +79,7 @@ Two traps:
    too.
 
 `phx:page-loading-start` with `kind: "error"` is how LiveView says the socket
-dropped and is on its way back. The bridge relays it as a `loading` message with
+dropped and is on its way back. The script added at the document's start relays it as a `loading` message with
 `reason: "error"`, and the screen sets `reconnecting`. That is all: the page's own
 UI words the reconnect, and the shell's bar says nothing of it. It does not mark
 the screen failed.
@@ -234,7 +234,11 @@ action   {name}
 loading  {on, reason}
          phx:page-loading-start (on: true, reason: LiveView's kind) and
          -stop (on: false). "error" sets reconnecting; "redirect" marks
-         the screen as navigating.
+         the screen as navigating. Posted by the script added at the
+         document's start, not the bridge: a page's deferred scripts
+         begin its first connection before the document's end. After a
+         stop the bridge posts state again, and the screen is not drawn
+         (ShellScreen.drawn) until it has.
 
 heading  {visible, text}
          Whether the page's heading ([data-shell-heading], else the first
@@ -414,7 +418,8 @@ Recorded so the docs stay honest about their order:
 
 1. **Re-read trigger.** The bridge keys on **`phx:navigate` + a debounced
    `MutationObserver`**, not `phx:page-loading-stop`, which never fires for
-   back/forward (§2, trap 1).
+   back/forward (§2, trap 1). A stop is read too, as one more reason to
+   read the page again, never the only one.
 2. **Link transport is knowable before the click** via `data-phx-link`, so the
    bridge classifies an activation up front instead of watching what happens (§1).
 3. **Screen-birth is a short list**, given in §4: a link the bridge took, a

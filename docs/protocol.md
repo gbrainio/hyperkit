@@ -918,8 +918,8 @@ framework dispatches them from a few lines of JavaScript.
 | Window event | `detail` | Tells the app |
 |---|---|---|
 | `phx:navigate` | `{ href, patch, pop }` | the URL changed in place, and the script reads the page again. `patch: true` means the same page updated; `false` means a new page replaced it, and the `shell:present` and `shell:sheet` metas are dropped (below). `pop: true` for back and forward. Of `detail`, only `patch` is read today: the URL is read from the document. |
-| `phx:page-loading-start` | `{ kind }` | a round trip started. Nothing is drawn for it: a root loading off screen is not shown until the round trip stops (up to its limit, below), and `kind: "redirect"` hides a popover whose flow lands until the next page reports. |
-| `phx:page-loading-stop` | none | it finished |
+| `phx:page-loading-start` | `{ kind }` | a round trip started. Heard from the document's start, so a page whose own scripts begin its first connection before the document ends is heard too. Nothing is drawn for it: a window's first page and a root loading off screen are not shown until the round trip stops (up to their limit, below), and `kind: "redirect"` hides a popover whose flow lands until the next page reports. |
+| `phx:page-loading-stop` | none | it finished. The script reads the page again a moment later and reports it, and the screen is not counted as drawn until that report is in: what the page declares once connected (a header item it no longer has) is what is first shown. |
 | `phx:shell-action` | `{ name }` | run a native action the app registered under `name` |
 
 The names carry LiveView's `phx:` prefix because that is where they came from.
@@ -968,6 +968,15 @@ drawn and current the moment they do:
   document has reported and nothing is loading, which for a page with a
   loading lifecycle means its first connection is up. After
   `ShellStackModel.arrivalLimit` (0.9s) it is shown as it stands.
+- A window's first page. A lane is not shown until its root's first page
+  has drawn, by the same measure and with the same limit, counted from the
+  moment the document arrives: the bar, the room it takes from the page and
+  the split are made from what the page declares, and are shown settled
+  rather than one after another. In a wide window that splits, a lane not
+  yet shown waits for its sidebar's first page as well. The window's own
+  colour stands meanwhile. A page that fails is shown at once, with its
+  failure. In a browser, and in an app built before this, the page is seen
+  as it loads.
 
 A page needs to do nothing for any of them. It should expect to stay connected
 while off screen, and not treat a connection as someone looking.

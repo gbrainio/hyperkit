@@ -138,3 +138,20 @@ is built.
   simulator screenshot: it says which picture is in view and whether its
   file is in. A test server that sleeps must still watch its socket, or a
   cancel during a stall looks like a request that never ended.
+- A first frame that is wrong for a frame or two (a page under the status
+  bar, a bar item that comes and goes, a column in the wrong place) is not
+  seen in a screenshot. Film the launch (`simctl io recordVideo`), cut it
+  to frames at 30 a second and list the frames that differ from the one
+  before. Then log, with times, each navigation callback, each message
+  from the page and each size a web view's host is given, and read the
+  three against the frames. Ask of each message whether it was heard at
+  all: a listener added at the document's end misses what a deferred
+  script did before it (the first `phx:page-loading-start`), and a page
+  as served can declare what the connected page does not.
+- In a split, log `window.innerWidth` and the page's classes from the
+  document's start. A column that lies partly under another has a safe
+  area on that side, and a page can begin at the narrower width (and its
+  phone layout) and change a few frames later.
+- A column left empty after a layout changed shape (a root that came to
+  stand in a split): look for two hosts of one web view. The new host is
+  made while the old one is still in the window.
