@@ -68,6 +68,9 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // A page that has failed has its failure to show, now.
         while clock.now < end, quiet < 6, loadFailure == nil {
             quiet = settled ? quiet + 1 : 0
+            // A frame's time, kept: what is waited on is `settled` holding
+            // for six frames running, and no one signal says that; `limit`
+            // bounds the whole wait.
             try? await Task.sleep(for: .milliseconds(16))
         }
     }
@@ -107,6 +110,11 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         guard !arrived, arrival == nil else { return }
         arrival = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled, !self.committedSinceLoad, !self.loadEnded, self.loadFailure == nil {
+                // A frame's time, kept: the screen is held only weakly
+                // between looks, so one let go without `stop()` is freed;
+                // a continuation woken by the three flags would hold it
+                // until one changed. The load watchdog bounds the wait
+                // (it sets `loadFailure`).
                 try? await Task.sleep(for: .milliseconds(16))
             }
             guard !Task.isCancelled else { return }
@@ -466,6 +474,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         committedSinceLoad = false
         loadWatchdog?.cancel()
         loadWatchdog = Task { @MainActor [weak self] in
+            // The grace window itself: nothing to wait on but time.
             try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled,
                   !self.committedSinceLoad, self.loadFailure == nil

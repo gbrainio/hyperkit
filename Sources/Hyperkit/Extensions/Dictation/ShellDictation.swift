@@ -574,6 +574,8 @@ public final class ShellDictation: ShellExtension {
         guard since == opened else { return }
         let left = toneEnds - CFAbsoluteTimeGetCurrent()
         if left > 0 {
+            // Kept: the tone's own end, known from its length, plus a
+            // margin so letting go does not clip its tail.
             DispatchQueue.main.asyncAfter(deadline: .now() + left + 0.15) {
                 MainActor.assumeIsolated { letGoOfSession(since: since) }
             }
@@ -811,6 +813,8 @@ public final class ShellDictation: ShellExtension {
             // Twelve seconds in all: long enough for a web view's audio or
             // a headphone to settle, short of holding a dead microphone on
             // through a call.
+            // Kept: a back-off between tries. The system says the route
+            // changed, not when a device will open.
             for wait in [150, 400, 1000, 2000, 3500, 5000] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard let self else { return }

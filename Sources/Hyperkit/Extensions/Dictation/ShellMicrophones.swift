@@ -84,7 +84,9 @@ enum ShellMicrophones {
         watch()
     }
 
-    /// Debounced: plugging a device in raises several notices at once.
+    /// Debounced: plugging a device in raises several notices at once. The
+    /// delay is the debounce, the time those notices take to come; there
+    /// is no signal for the last of them.
     static func changed() {
         guard !announcing else { return }
         announcing = true

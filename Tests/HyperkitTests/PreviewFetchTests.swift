@@ -8,8 +8,9 @@ import WebKit
 /// are not waited on past their time.
 @MainActor
 final class PreviewFetchTests: XCTestCase {
-    /// A server of two files: `/fast.png` at once, `/slow.png` a piece at a
-    /// time, both with their size said up front.
+    /// A server of three files: `/fast.png` at once, `/slow.png` a piece at
+    /// a time, and `/stalled.png`, whose first piece comes and then nothing,
+    /// all with their size said up front.
     final class Server: @unchecked Sendable {
         let listener: NWListener
         let body = Data(repeating: 7, count: 64_000)
@@ -22,11 +23,13 @@ final class PreviewFetchTests: XCTestCase {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
                     let request = String(decoding: data ?? Data(), as: UTF8.self)
                     let slow = request.hasPrefix("GET /slow")
+                    let stalled = request.hasPrefix("GET /stalled")
                     let head = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
                     connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
-                    let pieces = slow ? 16 : 1
+                    let pieces = slow || stalled ? 16 : 1
                     let size = body.count / pieces
                     func send(_ i: Int) {
+                        if stalled, i > 0 { return }
                         guard i < pieces else { return connection.send(content: nil, isComplete: true, completion: .contentProcessed { _ in connection.cancel() }) }
                         let piece = body.subdata(in: i * size ..< (i == pieces - 1 ? body.count : (i + 1) * size))
                         connection.send(content: piece, completion: .contentProcessed { _ in
@@ -60,14 +63,51 @@ final class PreviewFetchTests: XCTestCase {
         // Heard on its way, not only at its end.
         XCTAssertTrue(seen.contains { $0 > 0 && $0 < 1 }, "progress on the way: \(seen)")
 
-        // The quick one comes; the slow one is stopped at the deadline.
-        let start = Date()
+        // The quick one is kept; the one that stalls is stopped at the
+        // deadline. The deadline is the quick one coming, not a time, so a
+        // loaded machine (which can take seconds over a small file) does
+        // not cut the quick one off with it.
+        let (fastIn, cameIn) = AsyncStream<Void>.makeStream()
         let rest = await ShellPreview.fetch(
-            [URL(string: base + "/fast.png")!, URL(string: base + "/slow.png")!], from: web,
-            into: folder, folders: [1, 2], answer: nil, within: .milliseconds(1500))
+            [URL(string: base + "/fast.png")!, URL(string: base + "/stalled.png")!], from: web,
+            into: folder, folders: [1, 2], answer: nil,
+            until: { for await _ in fastIn { return } },
+            each: { index, _ in if index == 1 { cameIn.yield() } })
         XCTAssertNotNil(rest[1])
         XCTAssertNil(rest[2])
-        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+
+        // A deadline in time stops one that stalls as well.
+        let late = await ShellPreview.fetch(
+            [URL(string: base + "/stalled.png")!], from: web,
+            into: folder, folders: [3], answer: nil, within: .milliseconds(200))
+        XCTAssertTrue(late.isEmpty)
+    }
+}
+
+/// How long a look waits on its file: woken by the file, or by its deadline.
+@MainActor
+final class PreviewWaitTests: XCTestCase {
+    func testAFileThatComesWakesItsWaitBeforeTheDeadline() async {
+        let arrival = ShellPreview.Arrival()
+        let file = URL(fileURLWithPath: "/tmp/a.png")
+        Task { @MainActor in arrival.arrive(file) }
+        let start = ContinuousClock.now
+        let quick = await ShellPreview.within(.seconds(60), arrival)
+        XCTAssertTrue(quick)
+        XCTAssertEqual(arrival.file, file)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(30))
+    }
+
+    func testAFileThatDoesNotComeIsGivenUpAtTheDeadline() async {
+        let quick = await ShellPreview.within(.milliseconds(50), ShellPreview.Arrival())
+        XCTAssertFalse(quick)
+    }
+
+    func testAFileAlreadyInIsNotWaitedOn() async {
+        let arrival = ShellPreview.Arrival()
+        arrival.arrive(nil)
+        let quick = await ShellPreview.within(.seconds(60), arrival)
+        XCTAssertTrue(quick)
     }
 }
 
