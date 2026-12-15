@@ -1,0 +1,83 @@
+<section class="section page-head">
+  <header class="section-head">
+    <p class="num">Quick start</p>
+    <h1 id="page-title">From a web app to a running app</h1>
+    <p>Hand the work to a coding agent with one prompt, or do the three steps yourself.</p>
+  </header>
+</section>
+
+<!-- The prompt: the quickest way in is to hand the work to a coding agent. -->
+<section class="section" id="prompt" aria-labelledby="prompt-title">
+  <header class="section-head">
+    <p class="num">§1</p>
+    <h2 id="prompt-title">Start with a prompt</h2>
+    <p class="lede">Paste this into the coding agent you use, in your web app's repository. It reads the guide and the protocol, marks up the navigation you already render, makes the Xcode project and checks the result.</p>
+  </header>
+  <div class="prompt copyable">
+    <pre><code>{{prompt}}</code></pre>
+    <button class="copy" type="button" data-copy="{{prompt}}">Copy</button>
+  </div>
+  <p class="prompt-source">The same text is <a href="https://github.com/hyperkitapp/hyperkit/blob/main/PROMPT.md"><code>PROMPT.md</code></a> in the repository. Not on Phoenix? Read <a href="{{base}}docs/protocol/">the protocol</a> first.</p>
+</section>
+
+<!-- §4. From nothing to a running app. -->
+<section class="section" id="start" aria-labelledby="start-title">
+  <header class="section-head">
+    <p class="num">§2</p>
+    <h2 id="start-title">Quick start</h2>
+  </header>
+  <div class="steps">
+    <div class="step">
+      <p class="step-n">1 · Package.swift</p>
+      <div class="copyable">
+<pre><code>.package(url: <span class="s">"https://github.com/hyperkitapp/hyperkit"</span>, from: <span class="s">"0.36.0"</span>)</code></pre>
+        <button class="copy" type="button" data-copy='.package(url: "https://github.com/hyperkitapp/hyperkit", from: "0.36.0")'>Copy</button>
+      </div>
+    </div>
+    <div class="step">
+      <p class="step-n">2 · The app</p>
+<pre><code><span class="k">import</span> SwiftUI
+<span class="k">import</span> Hyperkit
+
+<span class="k">@main</span> <span class="k">struct</span> MyApp: App {
+  <span class="k">@StateObject</span> <span class="k">private var</span> app = AppModel()
+  <span class="k">var</span> body: <span class="k">some</span> Scene { WindowGroup { ShellStack(model: app.stack) } }
+}
+
+<span class="k">@MainActor final class</span> AppModel: ObservableObject {
+  <span class="k">let</span> stack: ShellStackModel
+  <span class="k">init</span>() {
+    <span class="k">var</span> config = ShellConfiguration()
+    config.userAgentProduct = <span class="s">"MyAppShell"</span>   <span class="c">// what your server looks for</span>
+    <span class="k">#if</span> os(macOS)                             <span class="c">// where a link off your origin goes</span>
+    config.openExternally = { NSWorkspace.shared.open($0) }
+    <span class="k">#else</span>
+    config.openExternally = { UIApplication.shared.open($0) }
+    <span class="k">#endif</span>
+    stack = ShellStackModel(origin: URL(string: <span class="s">"https://example.com"</span>)!,
+                            configuration: config)
+    stack.start()
+  }
+}</code></pre>
+    </div>
+    <div class="step">
+      <p class="step-n">3 · Your server</p>
+      <p>Mark up what you already render, then hide your web chrome where the app draws its own. The app puts <code>shell-toolbar</code> on <code>&lt;html&gt;</code> in every window it opens, and <code>shell-native</code> in a phone-width one, where the tab bar is.</p>
+<pre><code><span class="k">.shell-toolbar</span> [data-shell-chrome] { display: none; }
+<span class="k">.shell-native</span> [data-shell-tabs] { display: none; }
+<span class="k">main</span> { padding-bottom: var(--shell-inset-bottom, 0px); }</code></pre>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="next-title">
+  <header class="section-head">
+    <p class="num">§3</p>
+    <h2 id="next-title">Then</h2>
+  </header>
+  <ul class="facts">
+    <li><strong><a href="{{base}}docs/">The guide</a></strong> walks through the app, the markup and the Phoenix helpers.</li>
+    <li><strong><a href="{{base}}docs/protocol/">The protocol</a></strong> is the contract, written for any server. Its section 9 is the checklist a server walks to check itself.</li>
+    <li><strong><a href="https://github.com/hyperkitapp/hyperkit/tree/main/skills">The skills</a></strong> teach a coding agent to adopt, verify and debug it.</li>
+  </ul>
+</section>

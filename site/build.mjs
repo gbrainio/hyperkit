@@ -13,7 +13,7 @@
 // the build draws the same card itself with Chrome, when Chrome is there, so
 // a page never shares as a bare link.
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync, mkdtempSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync, mkdtempSync, statSync } from "node:fs";
 import { dirname, join, posix, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
@@ -54,11 +54,31 @@ const DOCS = [
 ];
 
 const HOME = {
-  path: "", template: "index.html", label: "Open source",
-  title: "Hyperkit: native chrome for Phoenix LiveView apps",
-  og_title: "Native chrome for Phoenix LiveView apps",
-  description: "Your pages stay HTML in a web view. The tab bar, navigation stack, sheets and toolbar are drawn by SwiftUI, from attributes your server already renders.",
+  path: "", template: "index.html", label: "Open source", nav: "home",
+  title: "Hyperkit: native apps from the HTML you already render",
+  og_title: "Native apps from the HTML you already render",
+  description: "Your pages stay HTML in a web view. The tab bar, navigation stacks, sheets, toolbar, sidebar and Mac windows are drawn by SwiftUI, from attributes a browser ignores.",
 };
+
+// The other pages written as HTML templates.
+const PAGES = [
+  HOME,
+  { path: "how-it-works/", template: "how.html", label: "How it works", nav: "how",
+    title: "How Hyperkit works", og_title: "How Hyperkit works",
+    description: "The page declares its native frame with attributes, meta tags and headers a browser ignores. The app reads them from two places, resolves them in one, and draws the platform's own chrome." },
+  { path: "start/", template: "start.html", label: "Quick start", nav: "start",
+    title: "Quick start · Hyperkit", og_title: "From a web app to a running app",
+    description: "Hand the work to a coding agent with one prompt, or add the package, write the app and mark up what your server already renders." },
+];
+
+// Pages written in markdown that are not docs: About, and every file in
+// content/articles, newest first. An article's file name is its date and
+// its address: 2026-12-14-some-title.md is /articles/some-title/.
+const ABOUT = { src: "site/content/about.md", path: "about/", kicker: "About", label: "About", nav: "about" };
+const ARTICLES = readdirSync(join(SITE, "content", "articles"))
+  .filter((f) => /^\d{4}-\d{2}-\d{2}-.+\.md$/.test(f)).sort().reverse()
+  .map((f) => ({ src: `site/content/articles/${f}`, date: f.slice(0, 10), path: `articles/${f.slice(11, -3)}/`,
+    kicker: "Article", label: "Article", nav: "articles" }));
 
 // ---------------------------------------------------------------- templates
 
@@ -87,7 +107,7 @@ function linkFor(href, fromSrc) {
   if (/^([a-z]+:|#|\/\/)/i.test(href)) return href;
   const [path, hash] = href.split("#");
   const resolved = posix.normalize(posix.join(posix.dirname(fromSrc), path));
-  const page = DOCS.find((d) => d.src === resolved);
+  const page = [...DOCS, ABOUT, ...ARTICLES].find((d) => d.src === resolved);
   if (page) return BASE + page.path + (hash ? `#${hash}` : "");
   return `${GITHUB}/blob/main/${resolved}${hash ? `#${hash}` : ""}`;
 }
@@ -149,7 +169,8 @@ function layout(page, content) {
     title: page.title, description: page.description, url: pageUrl(page.path),
     og_title: page.og_title, og_label: page.label, og_sub: page.og_sub, og_image: ogImage(page.path),
     base: BASE, body_class: page.body_class || "",
-    nav_how: "", nav_docs: page.path.startsWith("docs/") || page.path.startsWith("license/") ? ' aria-current="page"' : "",
+    ...Object.fromEntries(["how", "docs", "start", "articles", "about"].map((n) => [`nav_${n}`,
+      (page.nav || (page.path.startsWith("docs/") || page.path.startsWith("license/") ? "docs" : "")) === n ? ' aria-current="page"' : ""])),
     content,
   });
 }
@@ -166,13 +187,59 @@ cpSync(join(SITE, "static"), OUT, { recursive: true });
 
 const built = [];
 
-// The home page.
+// The template pages. The starter prompt is one file in the repository;
+// the quick start shows it and copies it.
+const prompt = readFileSync(join(REPO, "PROMPT.md"), "utf8").trim();
+for (const page of PAGES) {
+  const content = render(tpl(page.template), { base: BASE, prompt });
+  write(page.path, layout({ ...page, og_sub: page.description, body_class: page === HOME ? "home" : "page" }, content));
+  built.push(page.path);
+}
+
+// About and the articles: a markdown file in an article's frame, with no
+// docs column beside it.
+const dateWords = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+for (const page of [ABOUT, ...ARTICLES]) {
+  const md = markdown(page.src);
+  const heading = md.h1;
+  const lede = md.first ? firstSentences(md.first, 400) : "";
+  const content = render(tpl("article.html"), {
+    kicker: page.date ? `Article · ${dateWords(page.date)}` : page.kicker, heading,
+    lede: lede ? `      <p class="doc-lede">${esc(lede)}</p>` : "",
+    source: page.src, source_url: `${GITHUB}/blob/main/${page.src}`, edit_url: `${GITHUB}/edit/main/${page.src}`,
+    body: md.body, base: BASE,
+  });
+  write(page.path, layout({
+    path: page.path, label: page.label, nav: page.nav, title: `${heading} · Hyperkit`, og_title: heading,
+    description: firstSentences(esc(lede || HOME.description), 300), og_sub: firstSentences(esc(lede || ""), 180), body_class: "docs",
+  }, content));
+  built.push(page.path);
+}
+
+// The articles' index.
 {
-  // The starter prompt is one file in the repository; the page shows it and copies it.
-  const prompt = readFileSync(join(REPO, "PROMPT.md"), "utf8").trim();
-  const content = render(tpl(HOME.template), { base: BASE, prompt });
-  write(HOME.path, layout({ ...HOME, og_sub: HOME.description, body_class: "home" }, content));
-  built.push(HOME.path);
+  const list = ARTICLES.map((a) => {
+    const md = markdown(a.src);
+    return `    <li class="article-item">
+      <p class="num">${esc(dateWords(a.date))}</p>
+      <h2><a href="${BASE}${a.path}">${esc(md.h1)}</a></h2>
+      <p>${esc(md.first ? firstSentences(md.first, 240) : "")}</p>
+    </li>`;
+  }).join("\n");
+  const content = `<section class="section page-head">
+  <header class="section-head">
+    <p class="num">Articles</p>
+    <h1 id="page-title">Articles</h1>
+    <p>Why Hyperkit is the way it is, and how it compares with what came before. Each one is a markdown file in the repository.</p>
+  </header>
+  <ol class="articles">
+${list}
+  </ol>
+</section>`;
+  const page = { path: "articles/", label: "Articles", nav: "articles", title: "Articles · Hyperkit", og_title: "Articles",
+    description: "Why Hyperkit is the way it is, and how it compares with what came before." };
+  write(page.path, layout({ ...page, og_sub: page.description, body_class: "page" }, content));
+  built.push(page.path);
 }
 
 // The markdown pages.

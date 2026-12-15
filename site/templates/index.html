@@ -3,13 +3,13 @@
 <section class="hero grid-ground">
   <div class="hero-copy">
     <p class="kicker"><span class="dot" aria-hidden="true"></span>Open source · MIT</p>
-    <h1>Native chrome for Phoenix LiveView apps</h1>
-    <p class="lede">Your pages stay HTML in a web view. The tab bar, navigation stack, sheets and toolbar are drawn by SwiftUI, from attributes your server already renders. A new screen ships with a deploy, not an App Store review.</p>
+    <h1>Native apps from the HTML you already render</h1>
+    <p class="lede">Your pages stay HTML in a web view. The tab bar, navigation stacks, sheets, toolbar, sidebar and Mac windows are drawn by SwiftUI, from attributes a browser ignores. A new screen ships with a deploy, not an App Store review.</p>
     <div class="actions">
-      <a class="button" href="https://github.com/hyperkitapp/hyperkit">View on GitHub</a>
-      <a class="button quiet" href="{{base}}docs/">Read the guide</a>
+      <a class="button" href="{{base}}start/">Quick start</a>
+      <a class="button quiet" href="{{base}}how-it-works/">How it works</a>
     </div>
-    <p class="specs"><span>Swift package</span><span>iOS 26</span><span>iPadOS 26</span><span>macOS 26</span><span>LiveView 1.1</span></p>
+    <p class="specs"><span>Swift package</span><span>iOS 26</span><span>iPadOS 26</span><span>macOS 26</span><span>Any server</span><span>Phoenix LiveView 1.1+</span></p>
   </div>
 
   <div class="hero-code">
@@ -52,9 +52,11 @@
     <ol class="legend">
       <li>
         <h3>The title is the page's own</h3>
-        <p>A meta tag names it, and the picture beside it is an element of the page. The bar draws both natively.</p>
+        <p>A meta tag names it, and the picture beside it is an element of the page's header. The bar draws both natively.</p>
 <pre><code><span class="t">&lt;meta</span> <span class="a">name</span>=<span class="s">"shell:title"</span> <span class="a">content</span>=<span class="s">"pg-upgrade"</span><span class="t">&gt;</span>
-<span class="t">&lt;span</span> <span class="a">data-shell-mark</span><span class="t">&gt;</span>…<span class="t">&lt;/span&gt;</span></code></pre>
+<span class="t">&lt;header</span> <span class="a">data-shell-chrome</span>=<span class="s">"header"</span><span class="t">&gt;</span>
+  <span class="t">&lt;span</span> <span class="a">data-shell-mark</span><span class="t">&gt;</span>…<span class="t">&lt;/span&gt;</span>
+<span class="t">&lt;/header&gt;</span></code></pre>
       </li>
       <li>
         <h3>Its links become toolbar buttons</h3>
@@ -71,241 +73,63 @@
   </div>
 </section>
 
-<!-- §2. The two roads a declaration travels, drawn. -->
-<section class="section" aria-labelledby="tr-title">
+<!-- §2. Why it exists: the argument, short, with the long forms one click away. -->
+<section class="section" id="why" aria-labelledby="why-title">
   <header class="section-head">
     <p class="num">§2</p>
-    <h2 id="tr-title">One vocabulary, two transports</h2>
-    <p>A LiveView patch never touches HTTP, and a 403 raised in a plug never reaches a template, so neither channel covers the whole app alone. Headers answer how a response is presented, before it renders. The DOM answers what chrome a screen has, after every patch.</p>
+    <h2 id="why-title">The right idea, finished</h2>
+    <p>Turbo showed that a server-rendered app could feel native on a phone. Then it stopped short: a second router in the app, native code for every button, and a set of parts whose names kept changing. Hyperkit takes the same idea all the way, with the tools we have now.</p>
   </header>
-  <figure class="diagram">
-{{> transports}}
-    <figcaption>Both roads end in one resolver, so the app has exactly one place that decides. <a href="{{base}}docs/interfaces/">How the two transports work</a></figcaption>
-  </figure>
+  <ul class="facts">
+    <li><strong>No second router.</strong> There is no path configuration. The link, or the response before the page renders, says how a screen is shown, and the app keeps no list of URLs.</li>
+    <li><strong>No native code per button.</strong> Tabs, toolbar buttons, menus, sidebars, inspectors and Mac windows are attributes on HTML you already render.</li>
+    <li><strong>One contract, written down.</strong> <a href="{{base}}docs/protocol/">The protocol</a> says what every name does in the app, in a browser and in an older app. No name on the wire is ever renamed or removed.</li>
+    <li><strong>Made to be adopted by an agent.</strong> <a href="{{base}}start/">A prompt</a> and a set of skills take an existing web app to a running app, and the same pages can still be checked in a browser.</li>
+  </ul>
+  <p class="contribute"><a href="{{base}}about/">Why we built it</a> · <a href="{{base}}articles/hyperkit-and-hotwire-native/">Hyperkit and Hotwire Native, side by side</a></p>
 </section>
 
-<!-- §2. The two decisions the whole thing rests on, and how they differ
-     from the projects a reader will already know. Stated plainly; no
-     claims about anyone else's project beyond what each one is. -->
-<section class="section" aria-labelledby="bets-title">
+<!-- §3. What the page can declare, each one a click from its full account. -->
+<section class="section" aria-labelledby="draws-title">
   <header class="section-head">
     <p class="num">§3</p>
-    <h2 id="bets-title">Two decisions</h2>
+    <h2 id="draws-title">What a page can declare</h2>
   </header>
   <div class="bets">
     <article class="bet">
-      <p class="bet-label">The web view stays</p>
-      <h3>Only the chrome goes native</h3>
-      <p>Reimplementing a view layer means chasing every control and every platform release. The frame around a page is small and bounded: a tab bar, a stack, sheets, a toolbar. That is the part a person feels as "native", and it maps onto a handful of SwiftUI containers.</p>
-      <p class="aside">LiveView Native renders SwiftUI from LiveView templates instead of HTML. Hyperkit keeps the HTML.</p>
+      <p class="bet-label">Tabs</p>
+      <h3>Each tab keeps its place</h3>
+      <p>A tab is its own navigation stack, kept while you are in another. The tabs are a <code>&lt;nav&gt;</code> the server renders, so they can differ per person.</p>
+      <p class="aside"><a href="{{base}}how-it-works/#lanes">Tabs and stacks</a></p>
     </article>
     <article class="bet">
-      <p class="bet-label">The server declares</p>
-      <h3>The client never routes</h3>
-      <p>The declaration travels with the response it describes: an attribute, a meta tag or a header. There is no route table in the app to keep in step with the server, so a new screen, or a new way to present one, is a deploy.</p>
-      <p class="aside">Hotwire Native also keeps HTML, and maps URL patterns to presentations in a path configuration shipped with the app. Hyperkit has no second router.</p>
+      <p class="bet-label">Presentations</p>
+      <h3>Push, sheet, popover, window</h3>
+      <p>A link says how its page opens. A response header can say it before the page renders. On a Mac, a page can open in a window of its own.</p>
+      <p class="aside"><a href="{{base}}how-it-works/#vocabulary">The whole vocabulary</a></p>
+    </article>
+    <article class="bet">
+      <p class="bet-label">Warm screens</p>
+      <h3>Your web UI, opened at once</h3>
+      <p>A switcher or a menu can be your own page, kept loaded and connected before anyone asks for it, so it shows with no load.</p>
+      <p class="aside"><a href="{{base}}how-it-works/#warm">Warm screens</a></p>
+    </article>
+    <article class="bet">
+      <p class="bet-label">Panes</p>
+      <h3>The platform's own split</h3>
+      <p>On a Mac or a wide iPad, the page's sidebar and inspector become the system's, each one a page at its own address.</p>
+      <p class="aside"><a href="{{base}}how-it-works/#panes">Panes</a></p>
     </article>
   </div>
-</section>
-
-<!-- §3. The whole contract, in one table, because it is that small. -->
-<section class="section" id="vocabulary" aria-labelledby="vocab-title">
-  <header class="section-head">
-    <p class="num">§4</p>
-    <h2 id="vocab-title">The whole vocabulary</h2>
-    <p>Every declaration is something a browser ignores, so the same page works in Safari with nothing native around it.</p>
-  </header>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th scope="col">Declaration</th><th scope="col">Where</th><th scope="col">Says</th></tr></thead>
-      <tbody>
-        <tr><td><code>data-shell-tabs</code>, <code>data-shell-tab</code>, <code>data-shell-icon</code></td><td>a <code>&lt;nav&gt;</code> and its links</td><td>the tab bar</td></tr>
-        <tr><td><code>data-shell-icon="&lt;name&gt;"</code></td><td>a tab link</td><td>a name from the app's map (<code>bubble</code>, <code>gear</code>), or else an SF Symbol's own name (<code>folder</code>); anything else is a circle</td></tr>
-        <tr><td><code>data-shell-root</code>, <code>data-shell-section</code>, <code>data-shell-place</code>, <code>data-shell-section-icon</code></td><td>a tab link</td><td>the tab's root page, and how a wide window and a phone word it</td></tr>
-        <tr><td><code>data-shell-account</code></td><td>a tab link</td><td>the tab is the person, drawn apart from the sections</td></tr>
-        <tr><td><code>&lt;meta name="shell:account"&gt;</code></td><td>the page</td><td>whose pages these are, so an account switch keeps each account's tabs</td></tr>
-        <tr><td><code>data-shell="push | sheet | popover | dismiss | external | root | inline"</code></td><td>a link</td><td>how the navigation is presented</td></tr>
-        <tr><td><code>data-shell-warm</code></td><td>a <code>popover</code> or <code>sheet</code> link</td><td>keep its page loaded and connected, so it shows at once (<a href="#warm">warm screens</a>)</td></tr>
-        <tr><td><code>data-shell-under</code></td><td>a <code>push</code> link</td><td>the screen that belongs beneath a deep link</td></tr>
-        <tr><td><code>X-Shell-Present</code></td><td>response header</td><td>presentation, decided before the page renders</td></tr>
-        <tr><td><code>data-shell-present</code>, <code>&lt;meta name="shell:present"&gt;</code></td><td>the page</td><td>presentation, for navigation with no HTTP response</td></tr>
-        <tr><td><code>&lt;meta name="shell:title"&gt;</code></td><td>the page</td><td>the bar's title (falls back to <code>&lt;title&gt;</code>)</td></tr>
-        <tr><td><code>data-shell-chrome="header"</code>, <code>data-shell-title</code>, <code>data-shell-subtitle</code>, <code>data-shell-item</code>, <code>data-shell-label</code></td><td>the page's own header</td><td>toolbar items the app draws in its place</td></tr>
-        <tr><td><code>data-shell-menu</code></td><td>a <code>&lt;nav&gt;</code> of links (optionally <code>role="group"</code> sections)</td><td>a native menu under the bar's title; a title that is a link is a button that clicks it</td></tr>
-        <tr><td><code>data-shell-heading</code>, <code>data-shell-mark</code></td><td>the page</td><td>the large title, and the picture beside the bar's title</td></tr>
-        <tr><td><code>data-shell-sidebar</code></td><td>the page's own sidebar</td><td>on a wide window its links switch the detail in place instead of pushing (the id <code>facet-rail</code> is read the same way, as legacy)</td></tr>
-        <tr><td><code>data-shell-pane</code></td><td>the page's sidebar or trailing column</td><td>on a Mac or a wide iPad, that column is a page of its own at that address, drawn in the platform's split (<a href="#panes">panes</a>)</td></tr>
-        <tr><td><code>shellBus.post(to, name, detail)</code>, <code>shell:message</code></td><td>script, in the app</td><td>a message to another pane of the window, files and all, on the device</td></tr>
-        <tr><td><code>X-Shell-Minimum-Build</code></td><td>response header</td><td>the oldest app build the server still serves</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <figure class="diagram">
-{{> precedence}}
-    <figcaption>Link beats header beats meta, so a presentation is never corrected after it has begun animating.</figcaption>
-  </figure>
-</section>
-
-<!-- §5. What a tab is, drawn. -->
-<section class="section" aria-labelledby="lanes-title">
-  <header class="section-head">
-    <p class="num">§5</p>
-    <h2 id="lanes-title">Each tab keeps its place</h2>
-    <p>A tab is a lane: its own navigation stack, kept while you are in another. Switch away from three pages deep in Workspaces and back, and you are still three pages deep. A lane out of sight disconnects its LiveView until it shows again, so a hidden tab costs the server nothing.</p>
-  </header>
-  <figure class="diagram">
-{{> lanes}}
-    <figcaption>The sheet is not a lane: it sits over whichever lane is showing, with a stack of its own.</figcaption>
-  </figure>
-</section>
-
-<!-- §6. Warm screens: the app's own page as a popover, opened at once. -->
-<section class="section" id="warm" aria-labelledby="warm-title">
-  <header class="section-head">
-    <p class="num">§6</p>
-    <h2 id="warm-title">Warm screens</h2>
-    <p>A popover, menu or sheet can be your own web page and still open at once. The app keeps that page loaded and connected before anyone asks for it, so it looks and behaves exactly like your web UI, with no second implementation in Swift to keep in step, and it shows with no load.</p>
-  </header>
-  <ol class="legend">
-    <li>
-      <h3>The title opens the switcher</h3>
-      <p>The bar's title is a link to the switcher's page, presented as a popover and kept warm. A tap shows it under the title at once, a popover on a phone too.</p>
-<pre><code><span class="t">&lt;header</span> <span class="a">data-shell-chrome</span>=<span class="s">"header"</span><span class="t">&gt;</span>
-  <span class="t">&lt;a</span> <span class="a">href</span>=<span class="s">"/agents"</span> <span class="a">data-shell</span>=<span class="s">"popover"</span>
-     <span class="a">data-shell-warm</span> <span class="a">data-shell-title</span><span class="t">&gt;</span>Ada<span class="t">&lt;/a&gt;</span>
-<span class="t">&lt;/header&gt;</span></code></pre>
-    </li>
-    <li>
-      <h3>The switcher is an ordinary page</h3>
-      <p>It says it is a popover. Choosing an agent closes it, and the screen beneath shows that agent in place, so the stack does not grow.</p>
-<pre><code><span class="t">&lt;meta</span> <span class="a">name</span>=<span class="s">"shell:present"</span> <span class="a">content</span>=<span class="s">"popover"</span><span class="t">&gt;</span>
-<span class="t">&lt;a</span> <span class="a">href</span>=<span class="s">"/agents/2"</span><span class="t">&gt;</span>Grace<span class="t">&lt;/a&gt;</span></code></pre>
-    </li>
-    <li>
-      <h3>The rules are few</h3>
-      <p>One warm screen per address, shared by every page that asks for it. At most two, same origin only. Dropped when no page on the stack asks for it, kept ready after it closes. Not a screen of the stack until it shows: it is never the top screen, and nothing in it can open a browser or a presentation.</p>
-    </li>
-    <li>
-      <h3>What it costs</h3>
-      <p>A web view and a live connection kept open for each one. A browser ignores the attribute, and an app on 0.2.0 or earlier loads the popover when it is tapped. For a column beside the page on a wide window, see <a href="#panes">panes</a>.</p>
-    </li>
-  </ol>
-</section>
-
-<!-- §7. Panes: a wide window's columns as pages of their own. -->
-<section class="section" id="panes" aria-labelledby="panes-title">
-  <header class="section-head">
-    <p class="num">§7</p>
-    <h2 id="panes-title">Panes</h2>
-    <p>On a Mac or a wide iPad, the page's sidebar and its trailing column can be the platform's own: a sidebar a person drags wider and folds away, an inspector with its own show and hide, the window's toolbar over all three. Each column is your page at an address of its own, in a web view of its own. A phone and a browser are unchanged.</p>
-  </header>
-  <ol class="legend">
-    <li>
-      <h3>The columns say where they live</h3>
-      <p>Mark the columns you already render, and hide the page's copies where the app draws them.</p>
-<pre><code><span class="t">&lt;aside</span> <span class="a">data-shell-sidebar</span> <span class="a">data-shell-pane</span>=<span class="s">"/threads"</span><span class="t">&gt;</span>…<span class="t">&lt;/aside&gt;</span>
-<span class="t">&lt;main&gt;</span>…<span class="t">&lt;/main&gt;</span>
-<span class="t">&lt;aside</span> <span class="a">data-shell-inspector</span> <span class="a">data-shell-pane</span>=<span class="s">"/threads/7/details"</span><span class="t">&gt;</span>…<span class="t">&lt;/aside&gt;</span>
-
-html.shell-panes [data-shell-pane] { display: none; }</code></pre>
-    </li>
-    <li>
-      <h3>The panes talk on the device</h3>
-      <p>A file dropped on a sidebar row, handed to the main pane's form, with no server between them. The app tells each pane where the main one is.</p>
-<pre><code>shellBus.post(<span class="s">"main"</span>, <span class="s">"files"</span>, {row: <span class="s">"r7"</span>, files})
-addEventListener(<span class="s">"shell:message"</span>, e =&gt; …)</code></pre>
-    </li>
-    <li>
-      <h3>The window decides the rest</h3>
-      <p>A sidebar row takes the main pane there in place; the inspector follows the main page. As the window narrows the inspector gives way, then the sidebar, and they come back as it widens.</p>
-    </li>
-    <li>
-      <h3>What it costs</h3>
-      <p>It is a leaky abstraction, paid in your templates: each column has to render at its own address, apart from the page beside it. The shortcut, a pane with no address, loads the whole page again and shows one column. The price is real and paid once, and a window that is the platform's own is worth it.</p>
-    </li>
-  </ol>
-</section>
-
-<!-- The prompt: the quickest way in is to hand the work to a coding agent. -->
-<section class="section" id="prompt" aria-labelledby="prompt-title">
-  <header class="section-head">
-    <p class="num">§8</p>
-    <h2 id="prompt-title">Start with a prompt</h2>
-    <p class="lede">Paste this into the coding agent you use, in your web app's repository. It reads the guide and the protocol, marks up the navigation you already render, makes the Xcode project and checks the result.</p>
-  </header>
-  <div class="prompt copyable">
-    <pre><code>{{prompt}}</code></pre>
-    <button class="copy" type="button" data-copy="{{prompt}}">Copy</button>
-  </div>
-  <p class="prompt-source">The same text is <a href="https://github.com/hyperkitapp/hyperkit/blob/main/PROMPT.md"><code>PROMPT.md</code></a> in the repository. Not on Phoenix? Read <a href="{{base}}docs/protocol/">the protocol</a> first.</p>
-</section>
-
-<!-- §4. From nothing to a running app. -->
-<section class="section" id="start" aria-labelledby="start-title">
-  <header class="section-head">
-    <p class="num">§9</p>
-    <h2 id="start-title">Quick start</h2>
-  </header>
-  <div class="steps">
-    <div class="step">
-      <p class="step-n">1 · Package.swift</p>
-      <div class="copyable">
-<pre><code>.package(url: <span class="s">"https://github.com/hyperkitapp/hyperkit"</span>, from: <span class="s">"0.2.0"</span>)</code></pre>
-        <button class="copy" type="button" data-copy='.package(url: "https://github.com/hyperkitapp/hyperkit", from: "0.2.0")'>Copy</button>
-      </div>
-    </div>
-    <div class="step">
-      <p class="step-n">2 · The app</p>
-<pre><code><span class="k">import</span> SwiftUI
-<span class="k">import</span> Hyperkit
-
-<span class="k">@main</span> <span class="k">struct</span> MyApp: App {
-  <span class="k">@StateObject</span> <span class="k">private var</span> app = AppModel()
-  <span class="k">var</span> body: <span class="k">some</span> Scene { WindowGroup { ShellStack(model: app.stack) } }
-}
-
-<span class="k">@MainActor final class</span> AppModel: ObservableObject {
-  <span class="k">let</span> stack: ShellStackModel
-  <span class="k">init</span>() {
-    <span class="k">var</span> config = ShellConfiguration()
-    config.userAgentProduct = <span class="s">"MyAppShell"</span>   <span class="c">// what your server looks for</span>
-    stack = ShellStackModel(origin: URL(string: <span class="s">"https://example.com"</span>)!,
-                            configuration: config)
-    stack.start()
-  }
-}</code></pre>
-    </div>
-    <div class="step">
-      <p class="step-n">3 · Your server</p>
-      <p>Mark up what you already render, then hide your web chrome under <code>.shell-native</code>, which the app puts on <code>&lt;html&gt;</code> in a phone-width window. A wide window keeps the page's own masthead and rails.</p>
-<pre><code><span class="k">.shell-native</span> [data-web-tabs] { display: none; }
-<span class="k">main</span> { padding-bottom: var(--shell-inset-bottom, 0); }</code></pre>
-    </div>
-  </div>
-</section>
-
-<!-- §5. What happens when it goes wrong: the part a careful reader will
-     look for first. -->
-<section class="section" aria-labelledby="fail-title">
-  <header class="section-head">
-    <p class="num">§10</p>
-    <h2 id="fail-title">When it goes wrong, it is a browser</h2>
-  </header>
-  <ul class="facts">
-    <li><strong>Unknown values degrade</strong> to an ordinary page load. The vocabulary only grows by adding.</li>
-    <li><strong>An old app against a new server</strong> is a working browser. A server that needs a newer app says so with <code>X-Shell-Minimum-Build</code>, and the app shows an update card.</li>
-    <li><strong>One origin is trusted.</strong> The bridge answers the main frame of your origin only, other schemes are refused unless the app claims them, and a link that leaves it opens in Safari's in-app browser.</li>
-    <li><strong>Chrome follows the document.</strong> Nothing is sticky: a screen that declares no tabs gets no tab bar, which is what a browser would show.</li>
-  </ul>
 </section>
 
 <!-- §6. Honest status. A reader trusts the project that says what it
      doesn't do yet. -->
 <section class="section" id="status" aria-labelledby="status-title">
   <header class="section-head">
-    <p class="num">§11</p>
+    <p class="num">§4</p>
     <h2 id="status-title">Status</h2>
-    <p>Hyperkit runs apps in production on iPhone, iPad and the Mac today. It is early as a library: the API will move, and a few examples in its comments still read like the app it grew up in.</p>
+    <p>Hyperkit runs apps in production on iPhone, iPad and the Mac today. It is Apple only: there is no Android app. It is early as a library: the API will move, though the names on the wire will not.</p>
   </header>
   <div class="status">
     <div>
@@ -317,13 +141,13 @@ addEventListener(<span class="s">"shell:message"</span>, e =&gt; …)</code></pr
         <li>A native split on the Mac and a wide iPad: a sidebar to resize and fold, an inspector, and a bus between the panes</li>
         <li>Dark mode, read from the page's own background</li>
         <li>Offline, timed-out and update screens</li>
+        <li>Downloads, the file picker, the camera, and pictures in the system's viewer</li>
       </ul>
     </div>
     <div>
       <p class="status-label todo">Not yet</p>
       <ul>
         <li>JavaScript dialogs: <code>alert</code>, <code>confirm</code>, <code>prompt</code></li>
-        <li>File downloads, and the file picker on the Mac</li>
         <li>Reloading a hidden screen only when it is shown again</li>
         <li>A published design document and runnable examples</li>
         <li>CI on iOS (it builds and tests on macOS)</li>

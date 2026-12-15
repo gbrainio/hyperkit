@@ -413,3 +413,18 @@ html[data-ogplus] .og-card {
 /* A phone gets the page list, not the table of contents: it would push the
  * page itself a screen down. */
 @media (max-width: 900px) { .doc-side .toc { display: none; } }
+
+/* ------------------------------------------------------------------ pages, about and articles */
+/* A page's own head: its h1 at the size of a section's, not the hero's. */
+.page-head { padding-bottom: calc(var(--u) * 8); }
+.page-head .section-head { margin-bottom: 0; }
+.page-head h1 { font-size: clamp(36px, 5vw, 60px); }
+/* About and an article: one column, at reading width, with no docs beside it. */
+.doc.article { grid-template-columns: minmax(0, 46rem); justify-content: center; }
+/* The articles' index. */
+.articles { list-style: none; margin: calc(var(--u) * 12) 0 0; padding: 0; display: grid; gap: calc(var(--u) * 6); max-width: var(--measure); }
+.article-item { padding: 22px 24px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); }
+.article-item h2 { margin: 8px 0 0; font-size: clamp(22px, 2.4vw, 28px); }
+.article-item h2 a { color: var(--ink); text-decoration: none; }
+.article-item h2 a:hover { text-decoration: underline; }
+.article-item p:not(.num) { margin: 10px 0 0; color: var(--ink-2); }

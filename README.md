@@ -31,7 +31,7 @@ and in a browser.
 ## Install
 
 ```swift
-.package(url: "https://github.com/hyperkitapp/hyperkit", from: "0.2.0")
+.package(url: "https://github.com/hyperkitapp/hyperkit", from: "0.36.0")
 ```
 
 ## The app
@@ -58,7 +58,9 @@ final class AppModel: ObservableObject {
         // What your server looks for in the user agent to know it is the app.
         configuration.userAgentProduct = "MyAppShell"
         configuration.build = 14
-        // How a link leaves the app. Nothing opens until this is set.
+        // Where a link that leaves your origin goes on a Mac, and on iOS when
+        // externalLinks is .systemBrowser (iOS opens Safari's in-app browser
+        // by default). Without it, such a link does nothing there.
         #if os(macOS)
         configuration.openExternally = { NSWorkspace.shared.open($0) }
         #else
@@ -214,7 +216,7 @@ it instead. A popover whose pages declare `popover` lands the same way.
 | `data-shell-root`, `data-shell-section`, `data-shell-place`, `data-shell-section-icon` | a tab link | the tab's root page, and how a wide window and a phone word it |
 | `data-shell-account` | a tab link | the tab is the person, drawn apart from the sections |
 | `<meta name="shell:account">` | the page | whose pages these are, so an account switch keeps each account's tabs |
-| `data-shell="push \| sheet \| popover \| dismiss \| external \| root \| inline"` | a link | how the navigation is presented |
+| `data-shell="push \| sheet \| popover \| window \| dismiss \| external \| inline"` | a link | how the navigation is presented (`root` is reserved and loads in place) |
 | an `<img>` not in a link or button (nothing to declare; `alt=""` keeps one out) | the page | tapped, the system's viewer shows it, its largest `srcset` candidate behind it and the page's other pictures in the row ([pictures and files](docs/protocol.md)) |
 | `data-shell-under` | a `push` link | the screen that belongs beneath a deep link |
 | `data-shell-share="<url>"` | a `push`, `sheet` or `popover` link | a file the link stands for: held, the link's menu offers it to the share sheet |
@@ -223,9 +225,9 @@ it instead. A popover whose pages declare `popover` lands the same way.
 | `data-shell-present`, `<meta name="shell:present">` | the page | presentation, for navigation with no HTTP response |
 | `<meta name="shell:sheet" content="fit">`, `data-shell-sheet="fit"` | a page shown in a sheet | a sheet only as tall as the page, rather than the full one |
 | `<meta name="shell:title">` | the page | the bar's title (falls back to `<title>`) |
-| `data-shell-chrome="header"`, `data-shell-title`, `data-shell-subtitle`, `data-shell-item`, `data-shell-label` | the page's own header | toolbar items the app draws in its place |
+| `data-shell-chrome="header"`, `data-shell-title`, `data-shell-subtitle`, `data-shell-item`, `data-shell-label`, `data-shell-mark` | the page's own header | the bar's title, the picture beside it, and the toolbar items the app draws in its place |
 | `data-shell-menu` | a `<nav>` of links (optionally `role="group"` sections) | a native menu under the bar's title; a title that is a link is a button that clicks it |
-| `data-shell-heading`, `data-shell-mark` | the page | the large title, and the picture beside the bar's title |
+| `data-shell-heading` | the page | the large title (with none, the first visible `<h1>`) |
 | `data-shell-sidebar` | the page's own sidebar | on a wide window its links switch the detail in place instead of pushing (the id `facet-rail` is read the same way, as legacy) |
 | `data-shell-inspector` | the page's own trailing column | with `data-shell-pane`, a wide window draws it as the split's trailing column (below, "Panes") |
 | `X-Shell-Minimum-Build` | response header | the oldest app build the server still serves |
@@ -240,7 +242,9 @@ those classes: the app draws the bar on every window, at every width, and the
 page draws none of its own (`.shell-toolbar [data-shell-chrome] { display: none; }`).
 
 A screen that is covered or in a hidden tab is disconnected from LiveView and
-reconnected when it shows again. That reads `window.liveSocket`, so keep the
+reconnected when it shows again, except the few the app keeps connected on
+purpose: warm screens, the drawer, and the last few tab roots (the protocol's
+section 5 lists them). That reads `window.liveSocket`, so keep the
 LiveView socket there, as a generated Phoenix app does.
 
 Unknown values degrade to an ordinary page load. An old app against a new server is
@@ -395,7 +399,7 @@ keeps the performance probe's reports, the probe's meta tags as a component,
 and pictures served at the size the screen needs. The markup needs none of it.
 
 ```elixir
-{:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.14.0"}
+{:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.36.5"}
 ```
 
 ## Agent skills
