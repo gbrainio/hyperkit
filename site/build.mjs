@@ -50,7 +50,7 @@ const DOCS = [
     heading: "Extensions", label: "Reference",
     lede: "What the app adds to HTML that a browser cannot do on the device, starting with speech to text: its four parts and where each lives." },
   { src: "LICENSE", path: "license/", nav: "License", kicker: "License", heading: "MIT License",
-    label: "License", lede: "Hyperkit's code is free to use, change and ship, with the copyright notice kept. The GBrain name, marks and robot pictures on this site are not covered by it.", plain: true },
+    label: "License", lede: "Hyperkit's code is free to use, change and ship, with the copyright notice kept.", plain: true },
 ];
 
 const HOME = {

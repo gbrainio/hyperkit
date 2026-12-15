@@ -176,7 +176,7 @@ A web popover can have a page of its own. The button that opens it says how
 the app shows that page and where it is:
 
 ```html
-<button popovertarget="accounts" data-shell="popover" data-shell-href="/agents/9/account">GBrain</button>
+<button popovertarget="accounts" data-shell="popover" data-shell-href="/agents/9/account">Accounts</button>
 <div id="accounts" popover>…the same choices, for a browser…</div>
 ```
 
@@ -568,7 +568,7 @@ measured against the page's columns. (0.30 to 0.35 let a Mac's page draw its
 own title under the bar, `data-shell-title-drawn`; 0.36.0 reads it no more.)
 
 The element with id `facet-rail` is read the same way and always will be; it
-is the name GBrain's pages used before the attribute existed. A build of
+is the name the first app's pages used before the attribute existed. A build of
 0.1.2 or earlier reads only that id, so on an old app a sidebar marked only with
 the attribute pushes its links on a wide window. A browser ignores the
 attribute.
@@ -1288,7 +1288,7 @@ With Inertia, dispatch the same events from `router.on("start")`,
 Send the markup and the headers. If the URL changes without a page load,
 dispatch `phx:navigate` after the new content is in the document.
 
-## 8. Parts that still assume GBrain or LiveView
+## 8. Parts that still assume one app or LiveView
 
 These are in the code today and are honest limits, not design:
 
@@ -1296,16 +1296,16 @@ These are in the code today and are honest limits, not design:
   never pushed. Those are LiveView's attributes; other frameworks have no way
   to say the same thing yet except `data-shell="inline"`.
 - The header's title and line are still read from elements marked
-  `data-scope-name` and `data-scope-sub`, GBrain's names. They are legacy:
+  `data-scope-name` and `data-scope-sub`, the first app's names. They are legacy:
   mark them with `data-shell-title` and `data-shell-subtitle` instead.
 - A tab with the id `account` is still taken as the person, as
   `data-shell-account` says; `data-shell-account="false"` opts out. A build
   of 0.1.2 or earlier reads only the id.
 - With no `<meta name="shell:account">`, the account a page belongs to is
   read from a `/users/<number>` segment in the first tab's href or the page's
-  URL. That is GBrain's URL shape, and legacy.
-- The id `facet-rail` is still read as the page's sidebar. It is GBrain's,
-  and legacy: declare a sidebar with `data-shell-sidebar` instead.
+  URL. That is the first app's URL shape, and legacy.
+- The id `facet-rail` is still read as the page's sidebar. It is the first
+  app's, and legacy: declare a sidebar with `data-shell-sidebar` instead.
 - The short icon names (`bubble`, `gear`) are a map in the app
   (`ShellIconMap`). A server that wants another glyph names the SF Symbol
   itself, which is Apple's vocabulary, not a portable one.
