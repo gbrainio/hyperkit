@@ -80,9 +80,9 @@ Two traps:
 
 `phx:page-loading-start` with `kind: "error"` is how LiveView says the socket
 dropped and is on its way back. The script added at the document's start relays it as a `loading` message with
-`reason: "error"`, and the screen sets `reconnecting`. That is all: the page's own
-UI words the reconnect, and the shell's bar says nothing of it. It does not mark
-the screen failed.
+`reason: "error"`, and the screen counts it as loading, as any round trip, until
+the stop. That is all: the page's own UI words the reconnect, and the shell's
+bar says nothing of it. It does not mark the screen failed.
 
 The `phx:<event>` dispatch is what makes the imperative channel real. The server
 calls `push_event(socket, "shell-action", %{name: "..."})`, and the bridge hears
@@ -208,9 +208,10 @@ Every message is posted to `window.webkit.messageHandlers.shell` with a `kind`.
 ```
 state    {url, values: {title, themeColor, present, <app keys>...},
           tabs, tabsHidden, header, menu, warm, themeColors,
-          height, panes, nav}
-         A full snapshot of the page's declarations. `nav` is the raw
-         phx:navigate detail, or null; native does not read it.
+          height, panes}
+         A full snapshot of the page's declarations. A build of 0.38.3
+         or earlier also sent `nav`, the raw phx:navigate detail, which
+         native never read.
 
 navigate {href, present, under, anchor}
          A link the bridge took (§4). present is push, sheet, popover,
@@ -219,23 +220,28 @@ navigate {href, present, under, anchor}
          bar's title clicked the link, else null.
 
 prewarm  {href}
-         Finger-down on an a[data-shell="push"]: the stack may load it
-         off screen before the click completes.
+         Finger-down on a link the click would push (§4): one that says
+         push, or a deeper link with no word. Not in a sidebar pane, whose
+         push takes the main pane in place. The stack may load it off
+         screen before the click completes. A build of 0.38.3 or earlier
+         sent it for a[data-shell="push"] only.
 
 press    {href, present, under, share}
-         Finger-down on a push, sheet, popover or window link: the link
-         to preview if it is held. Native keeps it for push, sheet and
-         popover only.
+         Finger-down on a push, sheet or popover link: the link to
+         preview if it is held. Only these get the system's callout. A
+         build of 0.38.3 or earlier gave a window link the callout too
+         and sent press for it, which native dropped.
 
 action   {name}
-         phx:shell-action from the server. Native passes the name to
-         ShellStackModel.handleAction, which today does nothing for any
-         name.
+         phx:shell-action from the server. Native passes the name, with
+         no parameters, to ShellStackModel.handleAction, which today does
+         nothing for any name.
 
 loading  {on, reason}
          phx:page-loading-start (on: true, reason: LiveView's kind) and
-         -stop (on: false). "error" sets reconnecting; "redirect" marks
-         the screen as navigating. Posted by the script added at the
+         -stop (on: false). The screen is loading while one is on;
+         nothing is drawn from it, and ShellScreen.drawn waits it out.
+         "redirect" marks the screen as navigating. Posted by the script added at the
          document's start, not the bridge: a page's deferred scripts
          begin its first connection before the document's end. After a
          stop the bridge posts state again, and the screen is not drawn
@@ -271,9 +277,6 @@ bus      {to, name, detail}
 An extension's messages carry the extension's own kind (`dictation`,
 `purchases`). `receive` hands them to the extension before anything else. See
 `docs/extensions.md`.
-
-`receive` also reads `href`, `status` and `then` on an `action` message as
-parameters. The bridge never sends them.
 
 **Values cross the waist platform-neutral.** A query marked `kind: "color"` is
 drawn into a 1×1 canvas and read back as sRGB bytes, then posted as

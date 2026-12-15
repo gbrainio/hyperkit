@@ -380,7 +380,7 @@ public enum ShellBridge {
         return out;
       }
 
-      function state(nav) {
+      function state() {
         watchHeading();
         readMark();
         post({
@@ -397,8 +397,7 @@ public enum ShellBridge {
           warm: readWarm(),
           themeColors: readThemeColors(),
           height: (reportedHeight = pageHeight()),
-          panes: readPanes(),
-          nav: nav || null
+          panes: readPanes()
         });
       }
 
@@ -430,21 +429,12 @@ public enum ShellBridge {
         if (down !== scrollDown) { scrollDown = down; post({ kind: "scroll", down: down }); }
       }, { passive: true, capture: true });
 
-      // Finger-down head start: a push destination begins loading before
-      // the click completes (~100-300ms of free overlap with the tap).
-      // Scroll-touches over links fire this too — harmless: one pending
-      // prewarm at a time, replaced on the next.
-      window.addEventListener("pointerdown", function(e) {
-        var a = e.target && e.target.closest && e.target.closest('a[data-shell="push"]');
-        if (!a || !a.href) { return; }
-        post({ kind: "prewarm", href: a.href });
-      }, true);
-
       // Press and hold: a link that says how it opens (push, sheet,
       // popover) may be held for the platform's preview of where it goes.
       // The shell is told which link is under the finger and how it would
       // open; every other link is not held at all (no callout), as before.
-      var held = 'a[data-shell="push"], a[data-shell="sheet"], a[data-shell="popover"], a[data-shell="window"]';
+      // A window link is not held: the app has no preview of a window.
+      var held = 'a[data-shell="push"], a[data-shell="sheet"], a[data-shell="popover"]';
       var callout = document.createElement("style");
       callout.textContent = "a { -webkit-touch-callout: none; } " + held + " { -webkit-touch-callout: default; }";
       (document.head || document.documentElement).appendChild(callout);
@@ -585,15 +575,35 @@ public enum ShellBridge {
         });
       }, true);
 
-      window.addEventListener("click", function(e) {
-        var a = e.target && e.target.closest && e.target.closest("a[href]");
-        if (!a) { return; }
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { return; }
+      // How a link opens, as a click on it is taken below.
+      function presentation(a) {
         var present = a.getAttribute("data-shell") || (deeper(a) ? "push" : null);
         if (present === "push" && inPlaceOnWide(a)) { present = null; }
         // A row of a sidebar pane's own sidebar, with no word (a patch
         // too): the main pane's, as the row in a page shown whole is.
         if (!present && !a.hasAttribute("data-shell") && inSidebarPane() && paneRow(a)) { present = "push"; }
+        return present;
+      }
+
+      // Finger-down head start: a link the click below would push, said
+      // or deeper, begins loading before the click completes (~100-300ms
+      // of free overlap with the tap). Scroll-touches over links fire this
+      // too — harmless: one pending prewarm at a time, replaced on the
+      // next. A sidebar pane's push takes the main pane in place, so it
+      // has no screen to warm.
+      window.addEventListener("pointerdown", function(e) {
+        var a = e.target && e.target.closest && e.target.closest("a[href]");
+        if (!a || !a.href || inSidebarPane()) { return; }
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { return; }
+        if (presentation(a) !== "push") { return; }
+        post({ kind: "prewarm", href: a.href });
+      }, true);
+
+      window.addEventListener("click", function(e) {
+        var a = e.target && e.target.closest && e.target.closest("a[href]");
+        if (!a) { return; }
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { return; }
+        var present = presentation(a);
         if (["push", "sheet", "popover", "window", "dismiss", "external"].indexOf(present) === -1) { return; }
         e.preventDefault();
         e.stopPropagation();
@@ -618,7 +628,7 @@ public enum ShellBridge {
       // not when the observer below next comes round. The shell holds a
       // screen it has not shown yet until this report.
       window.addEventListener("phx:page-loading-stop", function() {
-        requestAnimationFrame(function() { setTimeout(function() { state(null); }, 50); });
+        requestAnimationFrame(function() { setTimeout(function() { state(); }, 50); });
       });
 
       // Server-driven native acts (interfaces doc §5, `action`): LiveView's
@@ -733,7 +743,7 @@ public enum ShellBridge {
         }
         // phx:navigate can fire before the DOM patch lands (popstate) —
         // settle a beat before reading declarations (interfaces doc §2).
-        requestAnimationFrame(function() { setTimeout(function() { state(e.detail); }, 50); });
+        requestAnimationFrame(function() { setTimeout(function() { state(); }, 50); });
       });
 
       // Appearance changes re-derive media-qualified AND computed values —
@@ -742,14 +752,14 @@ public enum ShellBridge {
       try {
         window.matchMedia("(prefers-color-scheme: dark)")
           .addEventListener("change", function() {
-            requestAnimationFrame(function() { setTimeout(function() { state(null); }, 50); });
+            requestAnimationFrame(function() { setTimeout(function() { state(); }, 50); });
           });
       } catch (e) {}
 
       var moT = null;
       var mo = new MutationObserver(function() {
         clearTimeout(moT);
-        moT = setTimeout(function() { state(null); }, 150);
+        moT = setTimeout(function() { state(); }, 150);
       });
 
       function start() {
@@ -764,10 +774,10 @@ public enum ShellBridge {
           new ResizeObserver(function() {
             if (pageHeight() === reportedHeight) { return; }
             clearTimeout(moT);
-            moT = setTimeout(function() { state(null); }, 50);
+            moT = setTimeout(function() { state(); }, 50);
           }).observe(document.body);
         }
-        state(null);
+        state();
       }
 
       if (document.readyState === "loading") {

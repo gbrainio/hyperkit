@@ -41,15 +41,11 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
 
     /// Something is on its way: a document (the shell sees it start and
     /// finish) or a round trip the page is waiting on (LiveView's
-    /// page-loading events, through the bridge). The bar draws the
-    /// platform's indicator from this, after a beat, so a fast answer
-    /// shows nothing and a slow one shows the truth; the web's own bar
-    /// stays out of the app, because it could only ever see half.
+    /// page-loading events, from the script at the document's start). The
+    /// shell draws nothing from it: it is what `drawn` waits out before a
+    /// screen is shown. A dropped socket (page-loading reason "error") is
+    /// loading too, and the page's own UI words the reconnect.
     @Published public private(set) var loading = false
-    /// The page's socket dropped and is on its way back (LiveView's
-    /// page-loading reason "error"): the shell words this one, after a
-    /// grace period, where the web's own pill would have said it.
-    @Published public private(set) var reconnecting = false
     /// A new document is on its way and has not reported: from the main
     /// frame's provisional navigation until the bridge's first state. A
     /// sheet hides its web view meanwhile, so a flow's landing never paints
@@ -152,12 +148,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// window's title bar does, until content scrolls under it.
     @Published public private(set) var atTop = true
     private var documentLoading = false { didSet { loading = documentLoading || pageLoading } }
-    private var pageLoading = false {
-        didSet {
-            loading = documentLoading || pageLoading
-            if !pageLoading { reconnecting = false }
-        }
-    }
+    private var pageLoading = false { didSet { loading = documentLoading || pageLoading } }
 
     /// Retry the last intent (the offline screen's one button).
     public func retry() {
@@ -967,17 +958,13 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             pageLoading = on
             // The bridge reports the page again once a round trip stops.
             if !on, state != nil { stateOwed = true }
-            if on { reconnecting = (dict["reason"] as? String) == "error" }
             if on, (dict["reason"] as? String) == "redirect" { navigating = true }
             return
         }
         if dict["kind"] as? String == "action",
            let name = dict["name"] as? String {
-            var params: [String: String] = [:]
-            for key in ["href", "status", "then"] {
-                if let value = dict[key] as? String { params[key] = value }
-            }
-            onEvent?(self, .action(name, params))
+            // The bridge sends the name alone (`push_event`'s `{name}`).
+            onEvent?(self, .action(name, [:]))
             return
         }
         guard dict["kind"] as? String == "state",

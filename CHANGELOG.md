@@ -4,6 +4,14 @@ Each release is a git tag. Newest first. The commit a tag points at has the
 long version. A release sets the same version in `elixir/mix.exs` and
 `elixir/package.json`; CI fails when they differ.
 
+## Unreleased
+
+- A deeper link with no `data-shell` starts loading as the finger comes down,
+  as a link that says `push` does. A link that says `window` is no longer
+  given the system's press-and-hold callout, which had no preview in it.
+  `ShellScreen.reconnecting` is gone: nothing drew it, and the page's own UI
+  words a reconnect. An `action` message is read for its name alone (#76).
+
 ## 0.38
 
 - **0.38.4** A page on its way is never a blank. After 0.7 s a screen, sheet
