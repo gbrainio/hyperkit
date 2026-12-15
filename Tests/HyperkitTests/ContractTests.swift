@@ -1343,15 +1343,14 @@ final class LoadingAndWakeTests: XCTestCase {
         XCTAssertFalse(bare.headingVisible)
     }
 
-    func testADroppedSocketIsReconnectingUntilThePageIsBack() {
+    /// A dropped socket is a round trip like any other: loading until the
+    /// page is back. The page's own UI words the reconnect (#76).
+    func testADroppedSocketIsLoadingUntilThePageIsBack() {
         let screen = ShellScreen(origin: URL(string: "https://x.test")!)
         screen.receive(["kind": "loading", "on": true, "reason": "error"])
         XCTAssertTrue(screen.loading)
-        XCTAssertTrue(screen.reconnecting)
         screen.receive(["kind": "loading", "on": false])
-        XCTAssertFalse(screen.reconnecting)
-        screen.receive(["kind": "loading", "on": true, "reason": "patch"])
-        XCTAssertFalse(screen.reconnecting, "a plain round trip is loading, not reconnecting")
+        XCTAssertFalse(screen.loading)
     }
 
     func testEveryScreenAliveIsReachedOnWake() {
@@ -3840,3 +3839,74 @@ final class SlowLoadTests: XCTestCase {
     }
 }
 
+/// The bridge's messages say what the app reads, and the app reads what
+/// they say (#76).
+@MainActor
+final class BridgeMessageTests: XCTestCase {
+    private func load(_ body: String, at url: String) async throws -> (ShellScreen, () -> [ShellScreenEvent]) {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        var events: [ShellScreenEvent] = []
+        screen.onEvent = { _, e in events.append(e) }
+        screen.webView.loadHTMLString("<!doctype html><html><body>\(body)</body></html>", baseURL: URL(string: url)!)
+        for _ in 0..<200 where screen.state == nil { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertNotNil(screen.state)
+        return (screen, { events })
+    }
+
+    private func fingerDown(on id: String, in screen: ShellScreen) async throws {
+        _ = try await screen.webView.evaluateJavaScript("""
+        document.getElementById('\(id)').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0})); 1
+        """)
+    }
+
+    /// A finger on a link a tap would push warms it: one that says `push`,
+    /// and a deeper one with no word. One that a tap loads in place does not.
+    func testAFingerOnALinkATapWouldPushWarmsItSaidOrNot() async throws {
+        let (screen, events) = try await load("""
+        <a id="up" href="/settings">Settings</a>
+        <a id="inline" href="/threads/8" data-shell="inline">Eight</a>
+        <a id="deep" href="/threads/7">Seven</a>
+        <a id="said" href="/agents" data-shell="push">Agents</a>
+        """, at: "https://x.test/threads")
+        for id in ["up", "inline", "deep", "said"] { try await fingerDown(on: id, in: screen) }
+        try await Task.sleep(for: .milliseconds(200))
+        let warmed = events().compactMap { e -> String? in
+            if case .prewarm(let url) = e { return url.path }
+            return nil
+        }
+        XCTAssertEqual(warmed, ["/threads/7", "/agents"])
+        screen.stop()
+    }
+
+    /// A window link has no preview, so it is not held: no callout, and no
+    /// press for the app to drop.
+    func testAWindowLinkIsNotHeld() async throws {
+        let (screen, _) = try await load("""
+        <a id="window" href="/agents/9" data-shell="window">Nine</a>
+        <a id="push" href="/agents/8" data-shell="push">Eight</a>
+        """, at: "https://x.test/agents")
+        let css = try await screen.webView.evaluateJavaScript(
+            "Array.prototype.map.call(document.querySelectorAll('style'), function(s) { return s.textContent; }).join(' ')") as? String
+        XCTAssertFalse(css?.contains("data-shell=\"window\"") ?? true, "no callout for a window link")
+        XCTAssertTrue(css?.contains("a[data-shell=\"push\"]") ?? false)
+        try await fingerDown(on: "window", in: screen)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(screen.pressed)
+        try await fingerDown(on: "push", in: screen)
+        let pressed = await eventually { screen.pressed != nil }
+        XCTAssertTrue(pressed)
+        XCTAssertEqual(screen.pressed?.url.path, "/agents/8")
+        screen.stop()
+    }
+
+    /// An action is its name: the bridge sends nothing else, and the app
+    /// reads nothing else from it.
+    func testAnActionIsItsNameAlone() {
+        let screen = ShellScreen(origin: URL(string: "https://x.test")!)
+        var heard: (String, [String: String])?
+        screen.onEvent = { _, e in if case .action(let name, let params) = e { heard = (name, params) } }
+        screen.receive(["kind": "action", "name": "refresh", "href": "/x", "status": "ok", "then": "close"])
+        XCTAssertEqual(heard?.0, "refresh")
+        XCTAssertEqual(heard?.1, [:])
+    }
+}

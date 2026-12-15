@@ -380,7 +380,9 @@ document). Share fetches it with the page's session, as a link that says
 `download` is fetched, and hands it to the system's share sheet. A file of
 another origin is not offered. There is nothing else to add to the link. A link that does
 not say how it opens is not held at all, and neither is one the app would
-send to a browser or hand to an interceptor. To keep one declared link from
+send to a browser or hand to an interceptor, nor one that says `window`: a
+build of 0.38.3 or earlier gave a `window` link the system's callout with no
+preview in it. To keep one declared link from
 being held, give it `-webkit-touch-callout: none` in your own CSS with
 `!important`. A build of 0.9.0 or earlier previews nothing, and one of
 0.10.0 previews with no menu; a browser shows its own menu for the link.
@@ -437,6 +439,11 @@ browser ignores these attributes unless a script of the page reads them. A
 build of 0.38.2 or earlier reads only `data-method`, and pushes a deeper link
 with any other method attribute; give such a link `data-shell="inline"` for
 those builds.
+
+As with a link that says `push`, the app starts loading a deeper link as the
+finger comes down, so the screen that slides in has something to show; a
+build of 0.38.3 or earlier gave that head start only to a link that says
+`push`. A browser does neither.
 
 **A file to keep.** A same-origin link that says `download` is fetched by
 the app with the page's own session and handed to the system: the share

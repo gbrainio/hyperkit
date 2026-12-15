@@ -289,13 +289,15 @@ public enum ShellScreenEvent {
     /// that deep-links past its context, the screen to synthesize beneath
     /// the destination. Nil for everything else.
     case navigate(URL?, ShellPresentation, URL?)
-    /// Finger-down on a push link — start loading early, if the resolver
+    /// Finger-down on a link a tap would push (one that says `push`, or a
+    /// deeper link with no word) — start loading early, if the resolver
     /// would simply load it.
     case prewarm(URL)
     /// The page scrolled: down (true) folds the bar, up unfolds it.
     case scroll(down: Bool)
-    /// The page asked native to act (interfaces §5 `action`), with string
-    /// params. No verbs exist on main; unknown names degrade to nothing (§9).
+    /// The page asked native to act (interfaces §5 `action`). The params
+    /// are always empty: the bridge sends the name alone. No verbs exist
+    /// on main; unknown names degrade to nothing (§9).
     case action(String, [String: String])
     /// The page posted a message to another pane of its window
     /// (`shellBus.post(to, name, detail)`): the bus between clients, which
