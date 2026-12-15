@@ -10,7 +10,9 @@ rather than markup:
   build of it.
 - `Hyperkit.Probe`: taking and keeping the reports the app's performance probe
   sends, and giving them back to whoever works on the page.
-- `Hyperkit.Components`: the probe's meta tags, as a function component.
+- `Hyperkit.Components`: the tabs, the page's header, the title's menu, the
+  sidebar and inspector panes, and the probe's meta tags, as function
+  components that write the protocol's attributes and nothing else.
 - `Hyperkit.Images`: a picture at the size the screen needs, made once and kept
   beside the original, and the `srcset` that asks for it.
 
@@ -116,6 +118,88 @@ the request):
 socket "/live", Phoenix.LiveView.Socket,
   websocket: [connect_info: [:user_agent, session: @session_options]]
 ```
+
+## The markup, as components
+
+Every declaration is an attribute you can write by hand; the components write
+the same attributes, so a typo is a compile warning rather than a tab that
+never appears. Each takes `class` and any other attribute, and its words are
+your own markup. `import Hyperkit.Components` in your `html_helpers`.
+
+A grocery delivery app, with four tabs:
+
+```heex
+<%!-- layouts/app.html.heex --%>
+<.shell_tabs hidden={@checkout?} class="tabbar">
+  <.shell_tab id="shop" icon="basket" navigate={~p"/shop"} current={@tab == :shop}>Shop</.shell_tab>
+  <.shell_tab id="orders" icon="shippingbox" navigate={~p"/orders"} current={@tab == :orders}>Orders</.shell_tab>
+  <.shell_tab id="basket" icon="cart" navigate={~p"/basket"} current={@tab == :basket}>Basket</.shell_tab>
+  <.shell_tab id="account" icon="person" navigate={~p"/account"} current={@tab == :account}>Account</.shell_tab>
+</.shell_tabs>
+```
+
+A page's header, which the app draws as its bar, with a button that opens a
+sheet and a title that opens a menu of the person's shopping lists:
+
+```heex
+<.shell_header class="page-header">
+  <.shell_title>{@list.name}</.shell_title>
+  <.shell_subtitle>Delivered by {@slot}</.shell_subtitle>
+  <.shell_item item="add" icon="plus" label="Add an item" present="sheet" navigate={~p"/lists/#{@list}/add"}>
+    Add
+  </.shell_item>
+</.shell_header>
+
+<.shell_menu>
+  <.shell_menu_group label="Lists">
+    <.shell_menu_item :for={list <- @lists} navigate={~p"/lists/#{list}"} present="inline" current={list.id == @list.id}>
+      <.shell_title>{list.name}</.shell_title>
+      <.shell_subtitle>{length(list.items)} items</.shell_subtitle>
+    </.shell_menu_item>
+  </.shell_menu_group>
+</.shell_menu>
+```
+
+The aisles as a sidebar a wide window draws natively, at an address of its
+own, and the basket's total as an inspector:
+
+```heex
+<.shell_sidebar pane={~p"/aisles"} class="aisles">
+  <.link :for={aisle <- @aisles} navigate={~p"/shop/#{aisle}"}>{aisle.name}</.link>
+</.shell_sidebar>
+<.shell_inspector pane={~p"/basket/summary"}>…</.shell_inspector>
+```
+
+| Component | Writes |
+|---|---|
+| `shell_tabs` | `<nav data-shell-tabs>`, `="hidden"` with `hidden` |
+| `shell_tab` | `<a data-shell-tab>`: `icon`, `current` (`aria-current="page"`), `root`, `section`, `section_icon`, `place`, `label`, `account` |
+| `shell_header` | `<header data-shell-chrome="header">`, `title` as its `data-shell-title` |
+| `shell_title`, `shell_subtitle`, `shell_mark` | `<span data-shell-title>`, `data-shell-subtitle`, `data-shell-mark` |
+| `shell_item` | `data-shell-item`: `icon`, `label`, `toolbar_only`, `present`; a link given `href`/`navigate`/`patch`, else a button |
+| `shell_menu`, `shell_menu_group`, `shell_menu_item` | `<nav data-shell-menu>`, `<div role="group" aria-label>`, a link with `icon`, `label`, `current`, `present` |
+| `shell_sidebar`, `shell_inspector` | `<aside data-shell-sidebar>`, `<aside data-shell-inspector>`, with `pane` (an address, or `true` for the page's own) as `data-shell-pane` |
+
+`present` is a link's `data-shell`. What each attribute does, and what a
+browser and an older app do with it, is in [the protocol](../docs/protocol.md),
+section 3.
+
+### Headers
+
+A controller (or a plug) says two things in headers:
+
+```elixir
+# The promo page opens as a sheet when a link that said nothing led to it.
+conn |> Hyperkit.Shell.put_present(:sheet) |> render(:promo)
+
+# Builds older than 40 show an update card instead of the page.
+plug :minimum_build
+defp minimum_build(conn, _), do: Hyperkit.Shell.put_minimum_build(conn, 40)
+```
+
+`put_present/2` takes `:sheet`, `:popover` or `:external`, the values the app
+reads from `X-Shell-Present`, and raises on any other. `put_minimum_build/2`
+takes a whole number of 0 or more (`X-Shell-Minimum-Build`).
 
 ## How a screen performs
 

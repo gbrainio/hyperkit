@@ -1,6 +1,8 @@
 defmodule Hyperkit.Shell do
   @moduledoc """
-  Whether a request is from the app, and which build of it.
+  Whether a request is from the app, and which build of it; and the
+  response headers a server sends the app (`put_present/2`,
+  `put_minimum_build/2`).
 
   The app appends `<Product>/<build>` to its web views' user agent (the
   protocol's section 2, "Knowing a request is from the app"):
@@ -83,6 +85,61 @@ defmodule Hyperkit.Shell do
   if Code.ensure_loaded?(Phoenix.LiveView) do
     def user_agent(%Phoenix.LiveView.Socket{} = socket),
       do: Phoenix.LiveView.get_connect_info(socket, :user_agent)
+  end
+
+  # The values the app reads from `X-Shell-Present` (the protocol's "How a
+  # navigation is presented"). It reads no other.
+  @presents ~w(sheet popover external)
+
+  @doc """
+  Asks the app to present this page as a sheet, a popover, or outside the
+  app (`X-Shell-Present`), when the page was reached by a link that said
+  nothing. Set it before the response is sent: a controller's action, or a
+  plug.
+
+      conn |> Hyperkit.Shell.put_present(:sheet) |> render(:new)
+
+  The app reads it only for `sheet`, `popover` and `external`, and only on a
+  screen that already shows a page with no sheet or popover up; anywhere else
+  the page loads where it was going. Any other value raises, since the app
+  would ignore it. A link's own `data-shell` wins over it, and a browser
+  ignores the header.
+
+      iex> conn = Hyperkit.Shell.put_present(Plug.Test.conn(:get, "/basket/promo"), :popover)
+      iex> Plug.Conn.get_resp_header(conn, "x-shell-present")
+      ["popover"]
+  """
+  @spec put_present(Plug.Conn.t(), :sheet | :popover | :external | String.t()) :: Plug.Conn.t()
+  def put_present(%Plug.Conn{} = conn, value) when is_atom(value) and not is_nil(value),
+    do: put_present(conn, Atom.to_string(value))
+
+  def put_present(%Plug.Conn{} = conn, value) when value in @presents,
+    do: Plug.Conn.put_resp_header(conn, "x-shell-present", value)
+
+  def put_present(%Plug.Conn{}, value) do
+    raise ArgumentError,
+          "X-Shell-Present is read only as one of #{Enum.join(@presents, ", ")}, got: #{inspect(value)}"
+  end
+
+  @doc """
+  The oldest build of the app this server still serves
+  (`X-Shell-Minimum-Build`). An app whose build is below it shows an update
+  card instead of the page; 0 serves every build. Leave it off until you need
+  it.
+
+      iex> conn = Hyperkit.Shell.put_minimum_build(Plug.Test.conn(:get, "/"), 12)
+      iex> Plug.Conn.get_resp_header(conn, "x-shell-minimum-build")
+      ["12"]
+
+  A build is a whole number of 0 or more; anything else raises. A browser
+  ignores the header.
+  """
+  @spec put_minimum_build(Plug.Conn.t(), non_neg_integer()) :: Plug.Conn.t()
+  def put_minimum_build(%Plug.Conn{} = conn, build) when is_integer(build) and build >= 0,
+    do: Plug.Conn.put_resp_header(conn, "x-shell-minimum-build", Integer.to_string(build))
+
+  def put_minimum_build(%Plug.Conn{}, build) do
+    raise ArgumentError, "a minimum build is a whole number of 0 or more, got: #{inspect(build)}"
   end
 
   @doc "The product named in config (`config :hyperkit, product: ...`), else `\"Hyperkit\"`."

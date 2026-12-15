@@ -68,4 +68,27 @@ defmodule Hyperkit.ShellTest do
     socket = %Phoenix.LiveView.Socket{private: %{connect_info: conn(@agent)}}
     assert Shell.build(socket, "MyAppShell") == 14
   end
+
+  test "a presentation is sent as the header the app reads, and only one it reads" do
+    assert get_resp_header(Shell.put_present(conn(:get, "/"), :sheet), "x-shell-present") == [
+             "sheet"
+           ]
+
+    assert get_resp_header(Shell.put_present(conn(:get, "/"), "external"), "x-shell-present") == [
+             "external"
+           ]
+
+    for value <- [:push, "window", :dismiss, "inline", nil, "Sheet"] do
+      assert_raise ArgumentError, fn -> Shell.put_present(conn(:get, "/"), value) end
+    end
+  end
+
+  test "the oldest build served is a whole number of 0 or more" do
+    assert get_resp_header(Shell.put_minimum_build(conn(:get, "/"), 0), "x-shell-minimum-build") ==
+             ["0"]
+
+    for build <- [-1, 1.5, "12", nil] do
+      assert_raise ArgumentError, fn -> Shell.put_minimum_build(conn(:get, "/"), build) end
+    end
+  end
 end
