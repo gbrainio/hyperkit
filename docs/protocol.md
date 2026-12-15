@@ -47,6 +47,10 @@ sets both says:
 Mozilla/5.0 (iPhone; ...) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MyAppShell/14
 ```
 
+On an iPad the word `iPad` follows the build (`MyAppShell/14 iPad`): its web
+view asks for pages as a Mac would and says `Macintosh`, so that word is the
+only way a server can tell the tablet from a computer.
+
 Use it to leave something out of the app's pages or to read the build. Do not
 use it to decide whether to send declarations: send them always.
 

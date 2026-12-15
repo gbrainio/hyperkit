@@ -140,8 +140,29 @@ public struct ShellConfiguration {
     public var userAgentProduct: String = "Hyperkit"
 
 
-    /// The user agent's suffix: the product token and the build.
-    public var userAgentSuffix: String { "\(userAgentProduct)/\(build)" }
+    /// The user agent's suffix: the product token and the build, then
+    /// `iPad` on an iPad. A web view on an iPad asks for pages as a Mac
+    /// would (it says `Macintosh`), so without the word a server cannot
+    /// tell the tablet in someone's hands from a computer.
+    public var userAgentSuffix: String { Self.userAgentSuffix(product: userAgentProduct, build: build, pad: Self.pad) }
+
+    static func userAgentSuffix(product: String, build: Int, pad: Bool) -> String {
+        "\(product)/\(build)" + (pad ? " iPad" : "")
+    }
+
+    /// Whether this is an iPad. Read off the model, which any thread may ask.
+    static let pad: Bool = {
+        #if os(iOS)
+        var info = utsname()
+        uname(&info)
+        let model = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        // A simulator says the Mac's chip; its own model is in the environment.
+        let named = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? model
+        return named.hasPrefix("iPad")
+        #else
+        return false
+        #endif
+    }()
 
     /// Whether a build is below the line the server drew. A server that
     /// draws none (no header, an older server) serves everyone.

@@ -415,7 +415,7 @@ keeps the performance probe's reports, the probe's meta tags as a component,
 and pictures served at the size the screen needs. The markup needs none of it.
 
 ```elixir
-{:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.38.0"}
+{:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.38.1"}
 ```
 
 ## Agent skills

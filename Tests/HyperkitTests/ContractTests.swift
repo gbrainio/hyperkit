@@ -1212,6 +1212,13 @@ final class CompatibilityTests: XCTestCase {
         XCTAssertEqual(c.userAgentSuffix, "MyAppShell/14")
     }
 
+    /// An iPad's web view says `Macintosh`: the word after the build is
+    /// how a server knows the tablet (and still reads the build).
+    func testAnIPadSaysItIsOne() {
+        XCTAssertEqual(ShellConfiguration.userAgentSuffix(product: "MyAppShell", build: 14, pad: true), "MyAppShell/14 iPad")
+        XCTAssertEqual(ShellConfiguration.userAgentSuffix(product: "MyAppShell", build: 14, pad: false), "MyAppShell/14")
+    }
+
     func testBelowTheLineIsOutdatedAndNoLineServesEveryone() {
         XCTAssertTrue(ShellConfiguration.outdated(build: 11, minimum: 12))
         XCTAssertFalse(ShellConfiguration.outdated(build: 12, minimum: 12))
