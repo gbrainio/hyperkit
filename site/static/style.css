@@ -386,26 +386,29 @@ pre.plain { color: var(--code-ink); font: 13.5px/1.7 var(--mono); white-space: p
 /* ------------------------------------------------------------------ the share card
  * Hidden on every page. OpenGraph+ sets data-ogplus on <html> while it
  * captures the page (never set by hand: a hard-coded attribute would show
- * the card to every reader), and the card then fills its 800 x 418 view
- * alone. Its words are the page's own title and opening. */
+ * the card to every reader), and the card then fills its view alone.
+ * It is measured in vw from an 800-wide design (1vw is 8px there), so it
+ * is the same card whatever width the capture is taken at. Its words are
+ * the page's own title and opening. */
 .og-card { display: none; }
 html[data-ogplus] body > :not(.og-card) { display: none !important; }
 html[data-ogplus] .og-card {
   display: grid; position: fixed; inset: 0; z-index: 100; overflow: hidden;
-  grid-template-columns: minmax(0, 1fr) 236px; grid-template-rows: auto 1fr auto auto; column-gap: 24px;
-  padding: 40px 44px 34px;
+  grid-template-columns: minmax(0, 1fr) 29.5vw; grid-template-rows: auto 1fr auto auto; column-gap: 3vw;
+  padding: 5vw 5.5vw 4.25vw;
   background: var(--ground);
-  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 32px 32px;
+  background-image: linear-gradient(var(--grid) 0.125vw, transparent 0.125vw), linear-gradient(90deg, var(--grid) 0.125vw, transparent 0.125vw);
+  background-size: 4vw 4vw;
 }
-.og-top { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; font: 600 24px/1 var(--mono); color: var(--ink); }
-.og-label { margin-left: auto; font: 600 14px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.1em; color: var(--hue-on-fill); background: var(--hue-fill); padding: 8px 12px; border-radius: 8px; }
-.og-title { grid-column: 1; align-self: end; margin: 0; font: 800 46px/1.02 var(--display); letter-spacing: -0.04em; color: var(--ink); text-wrap: balance; }
-.og-sub { grid-column: 1; margin: 16px 0 0; font: 400 19px/1.4 var(--display); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.og-foot { grid-column: 1; margin: 18px 0 0; font: 500 14px/1 var(--mono); color: var(--hue); }
+.og-top img { width: 5.5vw; height: 5.5vw; }
+.og-top { grid-column: 1 / -1; display: flex; align-items: center; gap: 1.5vw; font: 600 3vw/1 var(--mono); color: var(--ink); }
+.og-label { margin-left: auto; font: 600 1.75vw/1 var(--mono); text-transform: uppercase; letter-spacing: 0.1em; color: var(--hue-on-fill); background: var(--hue-fill); padding: 1vw 1.5vw; border-radius: 1vw; }
+.og-title { grid-column: 1; align-self: end; margin: 0; font: 800 5.75vw/1.02 var(--display); letter-spacing: -0.04em; color: var(--ink); text-wrap: balance; }
+.og-sub { grid-column: 1; margin: 2vw 0 0; font: 400 2.375vw/1.4 var(--display); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.og-foot { grid-column: 1; margin: 2.25vw 0 0; font: 500 1.75vw/1 var(--mono); color: var(--hue); }
 /* The app, in its phone, running off the card's foot. */
-.og-phone { position: absolute; right: 44px; top: 100px; width: 236px; padding: 7px; border-radius: 36px; background: var(--paper-900); box-shadow: 0 30px 60px -20px rgb(20 10 5 / .45); }
-.og-phone img { display: block; width: 100%; height: auto; border-radius: 29px; }
+.og-phone { position: absolute; right: 5.5vw; top: 12.5vw; width: 29.5vw; padding: 0.875vw; border-radius: 4.5vw; background: var(--paper-900); box-shadow: 0 3.75vw 7.5vw -2.5vw rgb(20 10 5 / .45); }
+.og-phone img { display: block; width: 100%; height: auto; border-radius: 3.625vw; }
 
 /* A phone gets the page list, not the table of contents: it would push the
  * page itself a screen down. */
