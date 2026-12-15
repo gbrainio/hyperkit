@@ -1,7 +1,7 @@
 // Builds the Hyperkit site into _site/.
 //
 //   npm run build            # write _site/
-//   npm run serve            # build, then serve it at http://localhost:4400/hyperkit/
+//   npm run serve            # build, then serve it at http://localhost:4400/
 //
 // The home page is templates/index.html. Every other page is a markdown file
 // from the repository (the README, docs/*.md, the LICENSE), rendered into
@@ -29,10 +29,10 @@ const SITE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(SITE, "..");
 const OUT = join(SITE, "_site");
 
-const ORIGIN = process.env.SITE_ORIGIN || "https://gbrainio.github.io";
-const BASE = process.env.SITE_BASE || "/hyperkit/";
+const ORIGIN = process.env.SITE_ORIGIN || "https://hyperkit.app";
+const BASE = process.env.SITE_BASE || "/";
 const OGPLUS = process.env.OGPLUS_ID || ""; // e.g. "abc123de", from `ogplus site create`
-const GITHUB = "https://github.com/gbrainio/hyperkit";
+const GITHUB = "https://github.com/hyperkitapp/hyperkit";
 
 // The pages, in reading order. A markdown page's heading and lede come from
 // its own `# Title` and first paragraph unless the page names its own (a

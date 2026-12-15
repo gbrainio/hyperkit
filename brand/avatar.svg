@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Hyperkit">
+  <title>Hyperkit</title>
+  <!-- The org avatar: the site's mark, full bleed. A page (the wash) inside
+       native chrome (clay), with the tab bar floating at its foot. -->
+  <rect width="512" height="512" fill="#c13f29"/>
+  <rect x="96" y="80" width="320" height="352" rx="56" fill="#ffd5cb"/>
+  <rect x="140" y="132" width="148" height="30" rx="15" fill="#c13f29"/>
+  <rect x="140" y="190" width="204" height="22" rx="11" fill="#e27e6b"/>
+  <rect x="140" y="232" width="172" height="22" rx="11" fill="#e27e6b"/>
+  <rect x="132" y="320" width="248" height="72" rx="36" fill="#c13f29"/>
+  <circle cx="196" cy="356" r="14" fill="#ffd5cb"/>
+  <circle cx="256" cy="356" r="14" fill="#e27e6b"/>
+  <circle cx="316" cy="356" r="14" fill="#e27e6b"/>
+</svg>

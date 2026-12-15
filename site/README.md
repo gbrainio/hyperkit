@@ -2,7 +2,7 @@
 
     npm ci
     npm run build     # writes _site/
-    npm run serve     # and serves it at http://localhost:4400/hyperkit/
+    npm run serve     # and serves it at http://localhost:4400/
 
 `build.mjs` writes four pages:
 
@@ -31,8 +31,8 @@ cover the page for every reader.
 
 - With `OGPLUS_ID` set (a repository variable in CI), every page's
   `og:image` is OpenGraph+'s capture of that page:
-  `https://<id>.ogplus.net/hyperkit/<path>`. Get the id with
-  `ogplus site create gbrainio.github.io` once signed in.
+  `https://<id>.ogplus.net/<path>`. Get the id with
+  `ogplus site create hyperkit.app` once signed in.
 - Without it, the build draws each card itself with Chrome, at OpenGraph+'s
   800 x 418 at 1.5x, into `_site/og/`, so a page never shares as a bare link.
 
