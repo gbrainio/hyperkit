@@ -726,11 +726,14 @@ material: make its page's background transparent
 (`html.shell-pane-sidebar body { background: transparent }`) and the material
 shows through.
 
-**Columns give way to the page between them.** The page between the columns
-is never narrower than 400 points on a Mac, or 768 on an iPad (the width under
-which a page lays itself out as a phone's). A window narrowed past its columns
+**Columns give way to the page between them.** On a Mac the page between the
+columns is never narrower than 400 points: a window narrowed past its columns
 and that puts the inspector away first, then folds the sidebar, as the
-platform's own apps do, and brings them back in turn as it widens. What a
+platform's own apps do, and brings them back in turn as it widens. On an iPad
+the sidebar stays beside the page at every width the system splits the window
+at (a portrait iPad included), and the page is as wide as the split leaves it,
+laid out at that width (under 768 points, as a phone's); only an inspector
+opened beside them is put away, or folds the sidebar while it is open. What a
 person folded or closed stays so; a column a person opens where it does not
 fit is kept, and the other gives way.
 

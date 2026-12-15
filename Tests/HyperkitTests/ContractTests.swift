@@ -693,6 +693,34 @@ final class SheetCompletionTests: XCTestCase {
         XCTAssertEqual(model.sidebarColumns, .detailOnly)
     }
 
+    /// An iPad's window is one of a few widths the system gives it, and the
+    /// system splits it in each: the sidebar stays beside the page in a
+    /// portrait iPad and through every turn of it, never folded for width
+    /// (folded, the split put it back and the page ran out of its column).
+    /// Only an inspector a person opens folds it, and closed, it is back.
+    func testAnIPadKeepsItsSidebarAtEveryWidth() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        model.wideLayout = true
+        model.widthFoldsSidebar = false
+        model.root.receive(["kind": "state", "url": "https://x.test/threads/7", "values": [:], "tabs": [], "header": NSNull(),
+                            "panes": ["sidebar": "/threads", "inspector": "/threads/7/details"]])
+        for width: CGFloat in [1376, 820, 1180, 744, 820] {
+            model.fit(width: width)
+            XCTAssertEqual(model.sidebarColumns, .all, "the sidebar stays at \(width)")
+        }
+        // An inspector a person opens where both will not fit: the sidebar
+        // gives way while it is open, and comes back when it closes.
+        model.showInspector(true)
+        XCTAssertTrue(model.inspectorPresented)
+        XCTAssertEqual(model.sidebarColumns, .detailOnly)
+        model.showInspector(false)
+        XCTAssertEqual(model.sidebarColumns, .all)
+        // Turned again: still there.
+        model.fit(width: 1180)
+        model.fit(width: 820)
+        XCTAssertEqual(model.sidebarColumns, .all)
+    }
+
     /// A phone keeps the page's columns to the page: no split, whatever it declares.
     func testAPhoneIgnoresPanes() {
         let model = ShellStackModel(origin: URL(string: "https://x.test")!)

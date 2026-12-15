@@ -866,16 +866,34 @@ public final class ShellStackModel: ObservableObject {
 
     // MARK: Columns that give way
 
-    /// The narrowest the page between the columns is drawn. A window
-    /// narrower than its columns and this puts columns away, the inspector
-    /// first, as a Mac's own apps do, and brings them back as it widens.
+    /// The narrowest the page between the columns is left by a column
+    /// that can give way. A window narrower than its columns and this puts
+    /// columns away, the inspector first, as a Mac's own apps do, and
+    /// brings them back as it widens.
     /// On an iPad that is the pages' own phone breakpoint: narrower, the
-    /// page between the columns would lay itself out as a phone's.
+    /// page between the columns would lay itself out as a phone's, and the
+    /// inspector is not worth that. It is not a width the page is held
+    /// to: the page is as wide as the split leaves it.
     #if os(macOS)
     public static let mainMinWidth: CGFloat = 400
     #else
     public static let mainMinWidth: CGFloat = 768
     #endif
+    /// Whether the window's width alone folds the sidebar. A Mac's window
+    /// is any width a person drags it to, and its own apps fold theirs. An
+    /// iPad's is one of a few the system gives it, and the system shows
+    /// the sidebar beside the page in each (and takes the split away
+    /// itself where it will not): folded for width there, it went and
+    /// came back with every turn of the tablet, and the split put it back
+    /// regardless. There only an inspector a person opens folds it.
+    /// Read off the platform; a test sets it to try the other's rule.
+    var widthFoldsSidebar: Bool = {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }()
     /// The window's width and the columns', as last measured.
     var windowWidth: CGFloat = 0
     var sidebarWidth: CGFloat = 280
@@ -895,7 +913,8 @@ public final class ShellStackModel: ObservableObject {
     public func showInspector(_ shown: Bool) {
         inspectorShown = shown
         inspectorCrowded = false
-        if shown { fit(keeping: .inspector) }
+        // Closed, the sidebar it folded has its room again.
+        fit(keeping: shown ? .inspector : nil)
     }
 
     /// The window is this wide now.
@@ -920,10 +939,15 @@ public final class ShellStackModel: ObservableObject {
         let order: [Column] = kept == .inspector ? [.sidebar, .inspector] : [.inspector, .sidebar]
         for column in order where room() < Self.mainMinWidth && column != kept {
             if column == .inspector, inspectorOpen { inspectorOpen = false; inspectorCrowded = true }
-            if column == .sidebar, sidebarOpen { sidebarOpen = false; sidebarCrowded = true }
+            // Where width alone does not fold it, only the inspector
+            // standing beside it does.
+            if column == .sidebar, sidebarOpen, widthFoldsSidebar || inspectorOpen {
+                sidebarOpen = false; sidebarCrowded = true
+            }
         }
         // Back in the order they went, the sidebar first.
-        if sidebarCrowded, !sidebarOpen, room() - sidebarWidth >= Self.mainMinWidth {
+        if sidebarCrowded, !sidebarOpen,
+           room() - sidebarWidth >= Self.mainMinWidth || (!widthFoldsSidebar && !inspectorOpen) {
             sidebarOpen = true; sidebarCrowded = false
         }
         if inspectorCrowded, inspector, room() - inspectorWidth >= Self.mainMinWidth {
@@ -2440,8 +2464,11 @@ struct LaneView: View {
                 // the popped page stayed, over a root no longer in the
                 // window, until the app was quit (macOS 26).
                 stack.id(lane.path.map(ObjectIdentifier.init))
-                    .frame(minWidth: ShellStackModel.mainMinWidth).modifier(InspectorPane(lane: lane, model: model))
+                    .modifier(MainColumnFloor()).modifier(InspectorPane(lane: lane, model: model))
             }
+            // Side by side at every width the split stands at: the page
+            // beside the sidebar, never under it.
+            .navigationSplitViewStyle(.balanced)
             .onChange(of: width, initial: true) { _, width in model.fit(width: width) }
             .onChange(of: model.inspectorURL(for: lane)) { model.fit(keeping: nil) }
         } else {
@@ -2558,6 +2585,24 @@ struct PaneItems: ViewModifier {
                 }
             }
         }
+    }
+}
+
+/// The room the page between the columns keeps. On a Mac a floor: the
+/// window cannot be dragged narrower than its columns and this. On an iPad
+/// none: the column is the width the split gives it and its page is laid
+/// out at that. Held to a floor wider than its column there (768 beside a
+/// sidebar in an 820 point window), the page ran out of both sides of the
+/// column: its trailing edge past the window's, its leading edge under the
+/// sidebar, where the web view counted it as covered and laid the page out
+/// narrower still until its viewport was known.
+private struct MainColumnFloor: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.frame(minWidth: ShellStackModel.mainMinWidth)
+        #else
+        content
+        #endif
     }
 }
 
