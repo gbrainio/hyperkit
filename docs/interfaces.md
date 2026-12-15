@@ -136,7 +136,8 @@ click on <a href> (or a native tab, item, title or menu tap,
 │  or the link has no data-shell and goes deeper (below)?
 │  │
 │  │  (on a wide window, a push to a sidebar row or a patch link
-│  │   stays in place instead)
+│  │   stays in place instead; in a split's sidebar pane, a row with
+│  │   no data-shell, a patch too, is a push, for the main pane)
 │  │
 │  └─► preventDefault + stopPropagation; post `navigate`.
 │      Native: dismiss closes the top (a sheet, popover, pushed screen
