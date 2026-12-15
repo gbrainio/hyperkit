@@ -80,6 +80,32 @@ takes an existing web app to a running app. Skills teach an agent to adopt
 it, verify it and debug it, and a server can check itself against the
 protocol.
 
+## Your own browser, for your own site
+
+Another way to see it: a Hyperkit app is a web browser you build for one
+website, yours. A browser's chrome is the same for every site it shows, so it
+can never know that your nav is a tab bar or your header is a toolbar. Yours
+can, because your site tells it. Everything else a browser gives you stays:
+links, forms, the back button, a deploy that every customer has at once.
+
+## When it fits, and when it does not
+
+It fits networked apps: the kind whose data lives on a server and changes
+all the time, that people use on the web, on their phone and at their desk.
+Ordering groceries, booking a table, running a team's work, a shop's back
+office. Most of what such an app does is show what is on the server and
+change it, and hypermedia is very good at exactly that.
+
+It does not fit an app that lives only on the device. A calculator, a camera,
+a photo editor that works offline: there is no server to render anything, and
+wrapping one in a web view only adds a network where none was needed. Nor a
+3D game. A multiplayer game's lobby, store and leaderboards might be
+hypermedia; the game itself is not.
+
+If you are building for one platform only, and the app is mostly drawing
+rather than data, write it natively. Hyperkit is for the many apps that are
+mostly data, and that have to be everywhere.
+
 ## What it is not yet
 
 It is Apple only: iPhone, iPad and the Mac, on iOS 26 and macOS 26. There

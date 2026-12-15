@@ -75,6 +75,16 @@ const PAGES = [
 // content/articles, newest first. An article's file name is its date and
 // its address: 2026-12-14-some-title.md is /articles/some-title/.
 const ABOUT = { src: "site/content/about.md", path: "about/", kicker: "About", label: "About", nav: "about" };
+// The features, in the order of their files: 01-the-bar.md is
+// /features/the-bar/. A file may name its card's label in its first line:
+// <!-- label: The bar -->.
+const FEATURES = readdirSync(join(SITE, "content", "features"))
+  .filter((f) => /^\d{2}-.+\.md$/.test(f)).sort()
+  .map((f) => {
+    const src = `site/content/features/${f}`;
+    const label = (readFileSync(join(REPO, src), "utf8").match(/^<!-- label: (.+?) -->/) || [])[1] || f.slice(3, -3);
+    return { src, label, path: `features/${f.slice(3, -3)}/`, nav: "features" };
+  });
 const ARTICLES = readdirSync(join(SITE, "content", "articles"))
   .filter((f) => /^\d{4}-\d{2}-\d{2}-.+\.md$/.test(f)).sort().reverse()
   .map((f) => ({ src: `site/content/articles/${f}`, date: f.slice(0, 10), path: `articles/${f.slice(11, -3)}/`,
@@ -107,7 +117,7 @@ function linkFor(href, fromSrc) {
   if (/^([a-z]+:|#|\/\/)/i.test(href)) return href;
   const [path, hash] = href.split("#");
   const resolved = posix.normalize(posix.join(posix.dirname(fromSrc), path));
-  const page = [...DOCS, ABOUT, ...ARTICLES].find((d) => d.src === resolved);
+  const page = [...DOCS, ABOUT, ...ARTICLES, ...FEATURES].find((d) => d.src === resolved);
   if (page) return BASE + page.path + (hash ? `#${hash}` : "");
   return `${GITHUB}/blob/main/${resolved}${hash ? `#${hash}` : ""}`;
 }
@@ -157,8 +167,11 @@ function markdown(src) {
 const pageUrl = (path) => ORIGIN + BASE + path;
 const ogImage = (path) => OGPLUS ? `https://${OGPLUS}.ogplus.net${BASE}${path}` : `${ORIGIN}${BASE}og/${path ? slug(path) : "home"}.png`;
 const firstSentences = (html, max = 180) => {
-  const plain = html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").replace(/&amp;/g, "&").trim();
-  const parts = plain.match(/[^.!?]+[.!?]+(\s|$)/g) || [plain];
+  // Entities are decoded here, once: the result is escaped again where it is used.
+  const plain = html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ")
+    .replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
+  // A sentence ends at . ! or ? followed by a space or the end, so "Info.plist" is one word.
+  const parts = plain.split(/(?<=[.!?])\s+/).map((p) => p + " ");
   let out = "";
   for (const p of parts) { if ((out + p).trim().length > max) break; out += p; }
   return (out || plain.slice(0, max)).trim();
@@ -169,7 +182,7 @@ function layout(page, content) {
     title: page.title, description: page.description, url: pageUrl(page.path),
     og_title: page.og_title, og_label: page.label, og_sub: page.og_sub, og_image: ogImage(page.path),
     base: BASE, body_class: page.body_class || "",
-    ...Object.fromEntries(["how", "docs", "start", "articles", "about"].map((n) => [`nav_${n}`,
+    ...Object.fromEntries(["features", "how", "docs", "start", "articles", "about"].map((n) => [`nav_${n}`,
       (page.nav || (page.path.startsWith("docs/") || page.path.startsWith("license/") ? "docs" : "")) === n ? ' aria-current="page"' : ""])),
     content,
   });
@@ -187,11 +200,56 @@ cpSync(join(SITE, "static"), OUT, { recursive: true });
 
 const built = [];
 
+// The features: each a page that stands alone (a link to send), in a set
+// with a previous and a next; the home page and /features/ show them all.
+const featureCards = FEATURES.map((f) => {
+  const md = markdown(f.src);
+  f.heading = md.h1; f.md = md;
+  f.lede = md.first ? firstSentences(md.first, 240) : "";
+  return `    <article class="bet">
+      <p class="bet-label">${esc(f.label)}</p>
+      <h3><a href="${BASE}${f.path}">${esc(f.heading)}</a></h3>
+      <p>${esc(f.lede)}</p>
+    </article>`;
+}).join("\n");
+const diagrams = (html) => html.replace(/<p>\{\{&gt; ([\w-]+)\}\}<\/p>/g, (_, name) => `<figure class="diagram">${tpl(`diagrams/${name}.svg`).trim()}</figure>`);
+FEATURES.forEach((f, n) => {
+  const prev = FEATURES[n - 1], next = FEATURES[n + 1];
+  const content = render(tpl("feature.html"), {
+    kicker: `Feature ${n + 1} of ${FEATURES.length} · ${f.label}`, heading: f.heading,
+    lede: f.lede ? `      <p class="doc-lede">${esc(firstSentences(f.md.first, 400))}</p>` : "",
+    body: diagrams(f.md.body), base: BASE,
+    prev: prev ? `      <a class="prev" href="${BASE}${prev.path}"><span>Previous</span>← ${esc(prev.heading)}</a>` : `      <a class="prev" href="${BASE}features/"><span>All</span>← Features</a>`,
+    next: next ? `      <a class="next" href="${BASE}${next.path}"><span>Next</span>${esc(next.heading)} →</a>` : `      <a class="next" href="${BASE}start/"><span>Try it</span>Quick start →</a>`,
+  });
+  write(f.path, layout({
+    path: f.path, label: f.label, nav: "features", title: `${f.heading} · Hyperkit`, og_title: f.heading,
+    description: firstSentences(esc(f.lede || HOME.description), 300), og_sub: firstSentences(esc(f.lede), 180), body_class: "docs",
+  }, content));
+  built.push(f.path);
+});
+{
+  const content = `<section class="section page-head">
+  <header class="section-head">
+    <p class="num">Features</p>
+    <h1 id="page-title">What a page can declare</h1>
+    <p>Each one is told through the same app, a grocery delivery service, and each one is something a browser ignores.</p>
+  </header>
+  <div class="bets features">
+${featureCards}
+  </div>
+</section>`;
+  const page = { path: "features/", label: "Features", nav: "features", title: "Features · Hyperkit", og_title: "What a page can declare",
+    description: "Tabs, the bar, sheets and windows, previews, warm screens, panes, pictures and files, dictation and purchases, each declared by the page." };
+  write(page.path, layout({ ...page, og_sub: page.description, body_class: "page" }, content));
+  built.push(page.path);
+}
+
 // The template pages. The starter prompt is one file in the repository;
 // the quick start shows it and copies it.
 const prompt = readFileSync(join(REPO, "PROMPT.md"), "utf8").trim();
 for (const page of PAGES) {
-  const content = render(tpl(page.template), { base: BASE, prompt });
+  const content = render(tpl(page.template), { base: BASE, prompt, features: featureCards });
   write(page.path, layout({ ...page, og_sub: page.description, body_class: page === HOME ? "home" : "page" }, content));
   built.push(page.path);
 }

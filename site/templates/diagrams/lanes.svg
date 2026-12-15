@@ -1,6 +1,6 @@
 <svg class="dg" viewBox="0 0 960 360" role="img" aria-labelledby="dg-ln-t dg-ln-d">
   <title id="dg-ln-t">Each tab is its own stack</title>
-  <desc id="dg-ln-d">Three tabs, each with its own navigation stack: Workspaces holds three pushed pages and is on screen; Tools holds two and Account one, kept where they were with their LiveView disconnected. A sheet sits over whichever tab is showing, with a stack of its own. The tab bar at the foot switches between them.</desc>
+  <desc id="dg-ln-d">Three tabs, each with its own navigation stack: Shop holds three pushed pages (Fruit, Citrus, Blood oranges) and is on screen; Orders holds two and Account one, kept where they were with their LiveView disconnected. A sheet sits over whichever tab is showing, with a stack of its own. The tab bar at the foot switches between them.</desc>
 
   <!-- A lane: its pages, root at the back. -->
   <g class="dg-lane">
@@ -8,18 +8,18 @@
     <rect class="dg-box" x="40" y="44" width="200" height="200" rx="14"/>
     <rect class="dg-box" x="52" y="56" width="200" height="200" rx="14"/>
     <rect class="dg-accent" x="64" y="68" width="200" height="200" rx="14"/>
-    <text class="dg-t dg-on-accent" x="84" y="100">Memory</text>
+    <text class="dg-t dg-on-accent" x="84" y="100">Blood oranges</text>
     <text class="dg-s dg-on-accent" x="84" y="124">pushed over</text>
-    <text class="dg-s dg-on-accent" x="84" y="144">Harbor &amp; Pine,</text>
-    <text class="dg-s dg-on-accent" x="84" y="164">over Workspaces</text>
+    <text class="dg-s dg-on-accent" x="84" y="144">Citrus, over Fruit,</text>
+    <text class="dg-s dg-on-accent" x="84" y="164">over Shop</text>
     <text class="dg-m dg-on-accent" x="84" y="244">3 deep · ‹ goes back</text>
   </g>
   <g class="dg-lane dg-dim">
     <text class="dg-k" x="400" y="26" text-anchor="middle">kept, LiveView paused</text>
     <rect class="dg-box" x="312" y="56" width="200" height="200" rx="14"/>
     <rect class="dg-box" x="324" y="68" width="200" height="200" rx="14"/>
-    <text class="dg-t" x="344" y="100">Connectors</text>
-    <text class="dg-s" x="344" y="124">over Tools</text>
+    <text class="dg-t" x="344" y="100">Order 1042</text>
+    <text class="dg-s" x="344" y="124">over Orders</text>
     <text class="dg-m" x="344" y="244">2 deep</text>
   </g>
   <g class="dg-lane dg-dim">
@@ -42,7 +42,7 @@
   <!-- The glass tab bar, under the lanes it switches. -->
   <rect class="dg-bar" x="60" y="298" width="720" height="48" rx="24"/>
   <rect class="dg-accent" x="70" y="304" width="220" height="36" rx="18"/>
-  <text class="dg-m dg-on-accent" x="180" y="327" text-anchor="middle">Workspaces</text>
-  <text class="dg-m dg-ink" x="420" y="327" text-anchor="middle">Tools</text>
+  <text class="dg-m dg-on-accent" x="180" y="327" text-anchor="middle">Shop</text>
+  <text class="dg-m dg-ink" x="420" y="327" text-anchor="middle">Orders</text>
   <text class="dg-m dg-ink" x="660" y="327" text-anchor="middle">Account</text>
 </svg>

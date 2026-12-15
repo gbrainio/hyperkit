@@ -88,79 +88,27 @@
     <li><strong>One contract, written down.</strong> <a href="{{base}}docs/protocol/">The protocol</a> says what every name does in the app, in a browser and in an older app. No name on the wire is ever renamed or removed.</li>
     <li><strong>Made to be adopted by an agent.</strong> <a href="{{base}}start/">A prompt</a> and a set of skills take an existing web app to a running app, and the same pages can still be checked in a browser.</li>
   </ul>
-  <p class="contribute"><a href="{{base}}about/">Why we built it</a> · <a href="{{base}}articles/hyperkit-and-hotwire-native/">Hyperkit and Hotwire Native, side by side</a></p>
+  <p class="fit">It is for networked apps, the kind whose data lives on a server and that have to run on the web, a phone and a desktop. A Hyperkit app is your own web browser, built for one website: yours. An app that lives only on the device, or a 3D game, is the wrong job for it.</p>
+  <p class="contribute"><a href="{{base}}about/">Why we built it</a> · <a href="{{base}}about/#when-it-fits-and-when-it-does-not">When it fits</a> · <a href="{{base}}articles/hyperkit-and-hotwire-native/">Hyperkit and Hotwire Native, side by side</a></p>
 </section>
 
-<!-- §3. What the page can declare, each one a click from its full account. -->
-<section class="section" aria-labelledby="draws-title">
+<!-- §3. Every feature, each a page of its own. -->
+<section class="section" id="features" aria-labelledby="features-title">
   <header class="section-head">
     <p class="num">§3</p>
-    <h2 id="draws-title">What a page can declare</h2>
+    <h2 id="features-title">What a page can declare</h2>
+    <p>Each one is told through the same app, a grocery delivery service, and each one is something a browser ignores.</p>
   </header>
-  <div class="bets">
-    <article class="bet">
-      <p class="bet-label">Tabs</p>
-      <h3>Each tab keeps its place</h3>
-      <p>A tab is its own navigation stack, kept while you are in another. The tabs are a <code>&lt;nav&gt;</code> the server renders, so they can differ per person.</p>
-      <p class="aside"><a href="{{base}}how-it-works/#lanes">Tabs and stacks</a></p>
-    </article>
-    <article class="bet">
-      <p class="bet-label">Presentations</p>
-      <h3>Push, sheet, popover, window</h3>
-      <p>A link says how its page opens. A response header can say it before the page renders. On a Mac, a page can open in a window of its own.</p>
-      <p class="aside"><a href="{{base}}how-it-works/#vocabulary">The whole vocabulary</a></p>
-    </article>
-    <article class="bet">
-      <p class="bet-label">Warm screens</p>
-      <h3>Your web UI, opened at once</h3>
-      <p>A switcher or a menu can be your own page, kept loaded and connected before anyone asks for it, so it shows with no load.</p>
-      <p class="aside"><a href="{{base}}how-it-works/#warm">Warm screens</a></p>
-    </article>
-    <article class="bet">
-      <p class="bet-label">Panes</p>
-      <h3>The platform's own split</h3>
-      <p>On a Mac or a wide iPad, the page's sidebar and inspector become the system's, each one a page at its own address.</p>
-      <p class="aside"><a href="{{base}}how-it-works/#panes">Panes</a></p>
-    </article>
+  <div class="bets features">
+{{{features}}}
   </div>
-</section>
-
-<!-- §4. Dictation: the first thing the app adds that a browser cannot do. -->
-<section class="section" id="dictation" aria-labelledby="dictation-title">
-  <header class="section-head">
-    <p class="num">§4</p>
-    <h2 id="dictation-title">Dictation, on the device</h2>
-    <p>Any text box can take speech. The app turns it into text with the device's own speech models, so the words are heard on the iPhone, iPad or Mac and never leave it. One line in the app's Info.plist turns it on, and nothing is declared in the page.</p>
-  </header>
-  <ol class="legend dictation-steps">
-      <li>
-        <h3>A page looks for it, like any browser feature</h3>
-        <p>The app puts <code>window.shellDictation</code> on every page before its scripts run, and <code>shell-dictation</code> on <code>&lt;html&gt;</code>. A browser has neither, so the microphone simply isn't there.</p>
-<pre><code><span class="k">if</span> (window.shellDictation) { <span class="c">/* show a microphone */</span> }</code></pre>
-      </li>
-      <li>
-        <h3>A message box in a line</h3>
-        <p>The Phoenix package has the page's half: the words drawn as they are heard, the model's guess lighter until it settles, a microphone that moves with the voice, and a choice of microphone.</p>
-<pre><code><span class="k">import</span> {dictate}
-  <span class="k">from</span> <span class="s">"hyperkit/elixir/priv/static/dictation.js"</span>
-
-dictate({box: textarea, mic: button})</code></pre>
-      </li>
-  </ol>
-  <ul class="facts dictation-facts">
-      <li><strong>It follows the person.</strong> One session for the whole app. Open another screen and the words can go with it.</li>
-      <li><strong>It knows your words.</strong> Pass the names and terms a model might not know, and they are given to it as context.</li>
-      <li><strong>Any microphone.</strong> Headphones, a USB microphone, or an iPhone held up to a Mac, picked from a menu with a level beside each.</li>
-      <li><strong>It respects the room.</strong> It goes on while the person switches apps, and stops when the device sleeps or after a silence.</li>
-  </ul>
-  <p class="contribute"><a href="{{base}}docs/protocol/#dictation">Dictation in the protocol</a> · <a href="{{base}}docs/extensions/">How extensions work</a></p>
 </section>
 
 <!-- §6. Honest status. A reader trusts the project that says what it
      doesn't do yet. -->
 <section class="section" id="status" aria-labelledby="status-title">
   <header class="section-head">
-    <p class="num">§5</p>
+    <p class="num">§4</p>
     <h2 id="status-title">Status</h2>
     <p>Hyperkit runs apps in production on iPhone, iPad and the Mac today. It is Apple only: there is no Android app. It is early as a library: the API will move, though the names on the wire will not.</p>
   </header>
