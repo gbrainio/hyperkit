@@ -65,8 +65,8 @@
         <tr><td><code>data-shell-share="&lt;url&gt;"</code></td><td>a <code>push</code>, <code>sheet</code> or <code>popover</code> link</td><td>a file the link stands for, offered to the share sheet when the link is held</td></tr>
         <tr><td><code>data-shell-warm</code></td><td>a <code>popover</code> or <code>sheet</code> link</td><td>keep its page loaded and connected, so it shows at once (<a href="{{base}}features/warm-screens/">warm screens</a>)</td></tr>
         <tr><td><code>data-shell-under</code></td><td>a <code>push</code> link</td><td>the screen that belongs beneath a deep link</td></tr>
-        <tr><td><code>X-Shell-Present</code></td><td>response header</td><td>presentation, decided before the page renders</td></tr>
-        <tr><td><code>data-shell-present</code>, <code>&lt;meta name="shell:present"&gt;</code></td><td>the page</td><td>presentation, for navigation with no HTTP response</td></tr>
+        <tr><td><code>X-Shell-Present</code></td><td>response header</td><td>a sheet, a popover or external, decided before the page renders</td></tr>
+        <tr><td><code>data-shell-present</code>, <code>&lt;meta name="shell:present"&gt;</code></td><td>the page</td><td>keeps a sheet or popover flow going and marks a landing; never opens a presentation</td></tr>
         <tr><td><code>&lt;meta name="shell:sheet" content="fit"&gt;</code>, <code>data-shell-sheet="fit"</code></td><td>a page shown in a sheet</td><td>a sheet only as tall as the page</td></tr>
         <tr><td><code>&lt;meta name="shell:title"&gt;</code></td><td>the page</td><td>the bar's title (falls back to <code>&lt;title&gt;</code>)</td></tr>
         <tr><td><code>data-shell-chrome="header"</code>, <code>data-shell-title</code>, <code>data-shell-subtitle</code>, <code>data-shell-mark</code>, <code>data-shell-item</code>, <code>data-shell-label</code></td><td>the page's own header</td><td>the bar's title, the picture beside it, and the toolbar items the app draws in its place</td></tr>
@@ -84,7 +84,7 @@
   </div>
   <figure class="diagram">
 {{> precedence}}
-    <figcaption>Link beats header beats meta, so a presentation is never corrected after it has begun animating.</figcaption>
+    <figcaption>The link decides as it is tapped. If it says nothing, the response header can still choose a sheet, a popover or external before the page renders, so a presentation is never corrected after it has begun animating. A page's own <code>shell:present</code> never opens a presentation: it keeps a sheet or popover flow going and marks a landing.</figcaption>
   </figure>
 </section>
 
