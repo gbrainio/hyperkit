@@ -43,6 +43,20 @@ public struct ShellLane: Identifiable {
 /// Screens are born from exactly three events (interfaces §4); this model
 /// owns two of them — `navigate` messages and self-presenting documents —
 /// and exposes hooks so the app can add the third (native intents).
+/// What a window runs on, for the one measure of a wide window
+/// (`ShellStackModel.isWide`).
+public enum ShellDevice: Sendable {
+    case mac, phone, pad
+
+    @MainActor public static var current: ShellDevice {
+        #if os(macOS)
+        .mac
+        #else
+        UIDevice.current.userInterfaceIdiom == .phone ? .phone : .pad
+        #endif
+    }
+}
+
 @MainActor
 public final class ShellStackModel: ObservableObject {
     public let origin: URL
@@ -581,12 +595,13 @@ public final class ShellStackModel: ObservableObject {
     /// Mac toolbar's identity, on every screen.
     @Published public private(set) var accountLabel = ""
 
-    /// A wide window (a Mac, an iPad at regular width): no bar, and no
+    /// A wide window (a Mac, an iPad 768 points and up): no bar, and no
     /// page items in the toolbar either. The page keeps its own masthead
     /// and rails, as in a browser; the toolbar carries the title, ‹ and ✕.
     /// A phone-shaped
-    /// window (an iPhone, an iPad's compact split) keeps the bar. Set by
-    /// the view from the size class.
+    /// window (an iPhone, an iPad narrower than 768) keeps the bar. Set by
+    /// the view from the window's width (`isWide`), the measure the page's
+    /// own classes follow.
     @Published public var wideLayout: Bool = {
         #if os(macOS)
         true
@@ -861,6 +876,26 @@ public final class ShellStackModel: ObservableObject {
                 sidebarCrowded = false
                 if sidebarColumns != .detailOnly { fit(keeping: .sidebar) }
             }
+        }
+    }
+
+    /// The narrowest an iPad window is wide: the page's own breakpoint,
+    /// the one that marks `shell-native` (`max-width: 767px`).
+    public static let wideMinWidth: CGFloat = 768
+
+    /// Whether a window is wide, by the one measure the app's layout and
+    /// the page's classes share (`ShellScreen.markScript`): a Mac's window
+    /// always; an iPhone's never, at any width; an iPad's from 768 points.
+    /// It was the size class, so an iPad window of regular width under 768
+    /// (a mini held upright, half of a large one's split) drew a wide
+    /// window's chrome around a page marked for a phone.
+    public static func isWide(width: CGFloat, device: ShellDevice) -> Bool {
+        switch device {
+        case .mac: return true
+        case .phone: return false
+        // Exactly where the page's query stops matching: a window 767.5
+        // points wide is wide to both.
+        case .pad: return width > wideMinWidth - 1
         }
     }
 
@@ -2188,7 +2223,11 @@ public struct ShellStack: View {
     public init(model: ShellStackModel) { self.model = model }
 
     #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    private func wide(_ container: GeometryProxy) -> Bool {
+        ShellStackModel.isWide(
+            width: container.size.width + container.safeAreaInsets.leading + container.safeAreaInsets.trailing,
+            device: .current)
+    }
     #endif
 
     /// How far the bar stands off the bottom: a phone's sits just above
@@ -2257,8 +2296,10 @@ public struct ShellStack: View {
         }
         .coordinateSpace(name: "shell")
         #if os(iOS)
-        .onAppear { model.wideLayout = sizeClass == .regular }
-        .onChange(of: sizeClass) { _, now in model.wideLayout = now == .regular }
+        // The window's width, the page's measure (ShellStackModel.isWide);
+        // the web views run under the side insets, so those count.
+        .onAppear { model.wideLayout = wide(container) }
+        .onChange(of: wide(container)) { _, now in model.wideLayout = now }
         #endif
         #if os(macOS)
         // The faint line under the window's bar, the one that separates

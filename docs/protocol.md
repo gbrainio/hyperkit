@@ -59,8 +59,8 @@ The app marks the document so CSS can tell where it is:
 | On `<html>` | When | Use it to |
 |---|---|---|
 | `shell-toolbar` class | every window the app opens: the app always draws the bar, its title and its buttons, on every platform and at every width. A page never draws its own top in the app (0.36.0; earlier an app could leave an iPad's wide window to the page, `widePageChrome`) | hide every part of your chrome the app draws: `.shell-toolbar [data-shell-chrome] { display: none; }` |
-| `shell-native` class | a phone-width window (under 768px), set as the document starts and kept in step with the width. Never on a Mac: its windows have a toolbar at any width, and so does a narrow pane of its split (0.31; earlier builds marked a Mac window under 768px too) | lay the page out for a phone's bar and tab bar |
-| `shell-panes` class | a wide window, which draws the page's panes natively (below, "Panes"); on a Mac every page at any width | hide the page's own copy of each pane |
+| `shell-native` class | a phone-shaped window: on an iPhone always, at any width, and on an iPad a page under 768px, set as the document starts and kept in step with the width. Never on a Mac: its windows have a toolbar at any width, and so does a narrow pane of its split (0.31; earlier builds marked a Mac window under 768px too). A build of 0.38.2 or earlier did not mark an iPhone on its side, 768px or wider | lay the page out for a phone's bar and tab bar |
+| `shell-panes` class | a wide window, which draws the page's panes natively (below, "Panes"): on a Mac every page at any width, on an iPad a page 768px and up, on an iPhone never | hide the page's own copy of each pane |
 | `shell-drawer` class | a phone screen whose list is shown as a drawer | lay the list out for the drawer |
 | `--shell-inset-top` | in a pane of a split (below, "Panes"), which runs to the top of its column as the platform's own columns do: the height of the toolbar over it. `0px` or unset for the main page, which ends under the bar (0.36.0; earlier a Mac's main page could run under it, `pageUnderBar`) | keep a pane's content clear of the bar: `padding-top: var(--shell-inset-top, 0px)` |
 | `--shell-inset-bottom` | set to the height the tab bar covers, and to `0px` when no bar covers the screen (a page that declares no tabs, a sheet or popover, a wide window, the keyboard up) | pad the bottom of the page |
@@ -75,12 +75,25 @@ A build of 0.1.2 or earlier kept the last bar's height after the bar went
 away, on a page with no tabs and in a sheet. A browser never sets the
 variable, so the fallback in `var()` applies there.
 
-The classes follow the page's own width, 768px. The app's own wide layout
-(no tab bar, the toolbar's section switch, native panes) follows the
-platform instead: every window on a Mac, and on an iPad a window of regular
-width. The two can disagree: an iPad window of regular width under 768
-points is laid out wide by the app while its page is marked `shell-native`
-and not `shell-panes`.
+**When a window is wide.** One measure decides it, for the app's own wide
+layout (no tab bar, the toolbar's section switch, native panes) and for the
+classes alike:
+
+- On a Mac, every window, at any width.
+- On an iPhone, never, at any width. Turned on its side it is wider than
+  767 points and keeps its bar.
+- On an iPad, a window 768 points and up: where the page's own
+  `(max-width: 767px)` stops matching. Narrower, the app draws the phone's
+  bar and the page is marked `shell-native`.
+
+So a page that uses that same query for its own layout agrees with the app.
+In a browser no class is set and the page's own queries decide alone. A
+build of 0.38.2 or earlier laid an iPad window out wide by its size class
+instead, so a window of regular width under 768 points (an iPad mini held
+upright, half of a large iPad's split) had the app's wide chrome around a
+page marked `shell-native` and not `shell-panes`. On an iPhone on its side
+those builds marked the page by its width, so a phone wider than 767 points
+was not marked `shell-native` while the app drew its bar.
 
 ## 3. Declarations
 
@@ -619,8 +632,8 @@ header too if old builds matter. A browser ignores all of these.
 ```
 
 `data-shell-sidebar` on an element says it is the page's own sidebar, the list
-a wide window shows beside the detail. On a wide window (a page 768px and up,
-and on a Mac at any width) a link
+a wide window shows beside the detail. On a wide window (section 2: an iPad
+page 768px and up, and on a Mac at any width) a link
 to the same path as one of the sidebar's links loads in place, even when it is
 declared `push` or is deeper than the current page: picking a row switches the
 detail beside the list rather than pushing a screen. A phone is unchanged:

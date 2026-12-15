@@ -347,7 +347,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         // header under the native bar for that round trip. The ack
         // still hands the page the chrome's geometry (§7).
         controller.addUserScript(WKUserScript(
-            source: Self.alwaysWide + Self.markScript,
+            source: Self.widthRule(for: .current) + Self.markScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         ))
@@ -636,19 +636,18 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// under `.shell-native` hides the page's own chrome and listens for
     /// the chrome inset.
     /// The mark that says native chrome stands in for the page's: a
-    /// phone-shaped window only. A wide window (a Mac, an iPad at full
-    /// width) keeps the web's own masthead and rails, as a browser does.
-    /// The page's own
-    /// breakpoint decides, live, so an iPad split that narrows the window
-    /// gets the bar and the mark together.
-    /// A Mac's windows are all wide, at any width: never phone-shaped
-    /// (`shell-native`), always hiding their pane copies (`shell-panes`).
-    static var alwaysWide: String {
-        #if os(macOS)
-        "window.__lvShellAlwaysWide = true;\n"
-        #else
-        ""
-        #endif
+    /// phone-shaped window only. A wide window keeps the web's own masthead
+    /// and rails, as a browser does. Wide is one measure, the app's and the
+    /// page's alike (`ShellStackModel.isWide`): a Mac's window always, an
+    /// iPhone's never, and an iPad's from 768 points, the page's own
+    /// breakpoint, read live, so an iPad split that narrows the window gets
+    /// the bar and the mark together.
+    static func widthRule(for device: ShellDevice) -> String {
+        switch device {
+        case .mac: return "window.__lvShellAlwaysWide = true;\n"
+        case .phone: return "window.__lvShellNeverWide = true;\n"
+        case .pad: return ""
+        }
     }
 
     public static let markScript = #"""
@@ -657,10 +656,16 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
       // sidebar fold (shell-toolbar); only a phone-shaped one has the
       // bar and the native header (shell-native).
       // A Mac's window is never phone-shaped, however narrow it or a pane of
-      // its split is: it has a toolbar, never a phone's bar.
-      var compact = window.__lvShellAlwaysWide === true
-        ? { matches: false, addEventListener: function () {} }
+      // its split is: it has a toolbar, never a phone's bar. An iPhone's
+      // always is, even turned on its side, wider than 767: the app keeps
+      // its bar there. An iPad's follows the page's own width, the measure
+      // the app's wide layout follows too (ShellStackModel.isWide). The
+      // bridge reads the same answer (window.__lvShellCompact).
+      var fixed = function (matches) { return { matches: matches, addEventListener: function () {} }; };
+      var compact = window.__lvShellAlwaysWide === true ? fixed(false)
+        : window.__lvShellNeverWide === true ? fixed(true)
         : window.matchMedia("(max-width: 767px)");
+      window.__lvShellCompact = compact;
       function mark() {
         document.documentElement.classList.toggle("shell-native", compact.matches);
         document.documentElement.classList.add("shell-toolbar");
