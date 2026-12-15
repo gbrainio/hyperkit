@@ -39,7 +39,9 @@ covers pages that change without a page load.
 ## 2. Knowing a request is from the app
 
 The app appends `<Product>/<build>` to the web view's user agent. The product
-is yours to name (`configuration.userAgentProduct`), the build is an integer:
+is yours to name (`configuration.userAgentProduct`), the build is an integer
+(`configuration.build`). Unset, they are `Hyperkit` and `0`. An app that
+sets both says:
 
 ```
 Mozilla/5.0 (iPhone; ...) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MyAppShell/14
@@ -68,6 +70,13 @@ body { padding-bottom: var(--shell-inset-bottom, 0px); }
 A build of 0.1.2 or earlier kept the last bar's height after the bar went
 away, on a page with no tabs and in a sheet. A browser never sets the
 variable, so the fallback in `var()` applies there.
+
+The classes follow the page's own width, 768px. The app's own wide layout
+(no tab bar, the toolbar's section switch, native panes) follows the
+platform instead: every window on a Mac, and on an iPad a window of regular
+width. The two can disagree: an iPad window of regular width under 768
+points is laid out wide by the app while its page is marked `shell-native`
+and not `shell-panes`.
 
 ## 3. Declarations
 
@@ -113,7 +122,7 @@ and going back to a page without it brings the bar back. A push still
 loading keeps the bar of the page beneath until it speaks. Prefer it to
 leaving the tabs out: a page with no tabs also loses a wide window's section
 switch and, as a tab's root, ends the other tabs' stacks. Any other value is
-the bar as usual. A browser ignores the value; a build of 0.12.5 or earlier
+the bar as usual. A browser ignores the value; a build of 0.15.0 or earlier
 shows the bar.
 
 A tab with `data-shell-root` has two pages: its `href` is the list you
@@ -121,8 +130,10 @@ switch among, and its root is what the tab opens. On a phone the list is the
 screen to the left of the tab's root: a swipe in from the leading edge, or
 the button the bar wears where a back arrow would stand (named by
 `data-shell-section`, drawn as `data-shell-section-icon`), pulls it in. A
-link followed in it opens in the main screen and the list slides away; a
-`sheet` link in it rises over the main screen. Only the root has it: a
+link in it that says `push`, or goes deeper than the list's own page
+(below, "Links with no word"), opens in the main screen and the list slides
+away; a `sheet` link in it rises over the main screen. Any other link loads
+in the list itself, as in a browser. Only the root has it: a
 pushed screen's edge swipe goes back. A wide window has no such screen; its
 sidebar is the page's own.
 
@@ -154,10 +165,15 @@ of 0.5.0 or earlier follows the document only.
 Three places can say it. The first that speaks wins.
 
 1. The link, as it is tapped: `<a href="/billing" data-shell="sheet">`
-2. The response, before it renders: `X-Shell-Present: sheet`
+2. The response, before it renders: `X-Shell-Present: sheet`. It is read
+   only for `sheet`, `popover` and `external`, and only on a screen of a
+   tab's stack (or a pane) that already shows a page, with no sheet or
+   popover up. Anywhere else (a screen's first page, a page in a sheet or
+   popover) and for any other value, the page loads where it was going.
 3. The page: `<meta name="shell:present" content="sheet">`, or
    `data-shell-present="sheet"` on an element, for a page that arrived without
-   an HTTP response
+   an HTTP response. It never opens a presentation: it keeps a sheet's or a
+   popover's flow going, and marks a landing `push` (below).
 
 | Value | The app |
 |---|---|
@@ -170,7 +186,9 @@ Three places can say it. The first that speaks wins.
 | `root` | reserved. Today it loads in place. |
 | `inline` or nothing | loads in place, as a browser would |
 
-An unknown value is the same as nothing said.
+An unknown value on a page is the same as nothing said. On a link it loads in
+place, as `inline` does: a link with any `data-shell` value is never pushed
+for going deeper (below, "Links with no word").
 
 A web popover can have a page of its own. The button that opens it says how
 the app shows that page and where it is:
@@ -313,8 +331,11 @@ session, so the answer is usually in before the finger lifts. Such a link
 opens the viewer at once and the file comes in behind it; a PDF goes to Quick
 Look once it is in. Any other link goes on as a link. A link whose answer has
 not come waits for it, never more than 300 ms, and then goes on as a link. A
-link the app already opens a way of its own (`data-shell` saying how, a
-LiveView link, `download`, `target`) is not asked. A file of another origin
+link with `data-shell` saying `push`, `sheet`, `popover`, `window`,
+`dismiss` or `external`, a LiveView link (`data-phx-link`), one with
+`download` or `target`, and a `#hash` on this page are not asked. Every
+other same-origin link is: one with no word (a deeper one too), `inline`,
+`root` or an unknown value. A file of another origin
 is not fetched, and a picture of another origin does not open.
 
 On an iPhone or iPad the viewer opens out of the picture and a flick down
@@ -380,11 +401,15 @@ link is tapped. A browser ignores it too. A page that also wants a browser to
 fetch ahead can add the web's own `<link rel="prefetch" href="/agents">`, which
 the app does not read: a prefetch hint is a fetch, and this is a live screen.
 
-**Links with no word.** On a phone, a same-origin link that goes deeper than
-the current path (`/threads` to `/threads/7`) pushes without being told. A link
-to a file (`download`), another window (`target`), another origin or a `#hash`
-never does. Say `data-shell="inline"` on a deeper link that should load in
-place.
+**Links with no word.** At every width, a same-origin link that goes deeper
+than the current path pushes without being told: its path has more segments
+than this page's and lies under this page's parent (`/threads` to
+`/threads/7`). On a wide window, one to the same path as a sidebar row, or a
+LiveView patch, loads in place instead (below, "The page's sidebar"). A link
+with any `data-shell` value or a `data-method`, one to a file (`download`),
+another window (`target`), another origin or a `#hash`, and one inside
+`[data-shell-chrome]`, `[data-shell-tabs]` or a `[data-shell-item]` never
+does. Say `data-shell="inline"` on a deeper link that should load in place.
 
 **A file to keep.** A same-origin link that says `download` is fetched by
 the app with the page's own session and handed to the system: the share
@@ -441,7 +466,9 @@ A same-origin link clicked with Command held (or the middle button) opens in a
 new window of the app, when the app opens windows
 (`configuration.openWindow`). That is the web's own convention, so there is
 no attribute for it. With no such hook, and in a build of 0.1.2 or earlier,
-it opens as a plain click would. A browser opens a new tab or window.
+it opens as a plain click would. A browser opens a new tab or window. A click
+with Shift, Option or Control held is not read for a declaration either: the
+web view takes it as it is.
 
 ### The page's header
 
@@ -449,19 +476,30 @@ The app draws the bar. The page says what goes in it.
 
 | Declaration | Says |
 |---|---|
-| `<meta name="shell:title" content="...">` | the bar's title. Falls back to `<title>`. |
-| `data-shell-heading` | the page's large heading. The bar's title stays blank while it is on screen and fills in as it scrolls away. |
-| `data-shell-mark` | a picture beside the bar's title |
-| `data-shell-chrome="header"` | your own header, which the app hides once its bar is drawn |
-| `data-shell-title` | inside that header: the title element. Its text is the bar's title. A value on the header element itself (`<header data-shell-chrome="header" data-shell-title="Harbor">`) wins over it. |
+| `<meta name="shell:title" content="...">` | the document's title. Falls back to `<title>`. A wide window's bar says it (below); a phone's says it when the page's header has no title. |
+| `data-shell-heading` | the page's large heading; with none, the first `<h1>` drawn larger than 8 by 8 pixels. While it is on screen and its words are the bar's title (case aside), the bar's title stays blank, and it fills in as the heading scrolls away. A heading with other words leaves the title alone. |
+| `data-shell-mark` | inside that header (below): a picture beside the bar's title |
+| `data-shell-chrome="header"` | your own header. The app hides nothing: hide it in your CSS under `.shell-toolbar` (section 2). |
+| `data-shell-title` | inside that header: the title element. Its text is the bar's title on a phone, and in an iPad's sheet or popover. A value on the header element itself (`<header data-shell-chrome="header" data-shell-title="Harbor">`) wins over it. |
 | `data-shell-subtitle` | inside that header: the line under the title, drawn under it on a phone |
-| `data-shell-item="<role>"`, `data-shell-label` | inside that header: a control the app draws as a toolbar button. A tap clicks your control. |
+| `data-shell-item="<role>"`, `data-shell-label` | inside that header: a control the app draws as a toolbar button. A tap clicks your control. Its words are its `data-shell-label`, else its `aria-label`, else its text. |
+| `data-shell-item="back"` | the way back. A phone's screen that is not pushed draws it at the bar's leading edge, unless the screen has a list to its left. A pushed screen has the platform's own ‹ instead, and a wide window draws neither. |
+| `data-shell-item="close"` | the page's own way out of a sheet or popover. It, or any item with `data-shell-icon="close"`, takes the place of the app's ✕. |
+| `data-shell-item="action"` | with a `data-shell-icon`: drawn as the icon alone; its words are its accessible name, and a Mac's tooltip |
+| `data-shell-item="account"` | you. Not drawn on a wide window, nor on a phone whose tabs have an account tab; elsewhere drawn as its words. Its words also name you at a wide window's trailing edge when the account tab has no `data-shell-label`. |
 | `data-shell-toolbar="only"` | on such a control: draw it in a wide window's toolbar alone, never a phone's bar. Every window draws every other item the page declares: the app's bar is the page's header, on every platform and at every width (0.36.0; a build of 0.35 or earlier drew on a wide window only the items marked `data-shell-toolbar`, and left the page to keep its own header there). |
 | `data-shell-item="inspector"` | anywhere in the page: the show/hide of the page's trailing column (an inspector, a detail column). A wide window draws it at the toolbar's trailing edge and a tap clicks the element, as `data-shell-item="sidebar"` does for the sidebar at the leading edge. A phone's bar does not draw it. |
 | `data-shell-chrome="<part>"` | any other web chrome the app replaces (`masthead`, `sidebar-toggle`) |
 
 A tap on a native toolbar button clicks the real element in the page. The
 server decides what a button does by what that element is.
+
+Which title the bar says depends on where it stands. A phone's bar, and an
+iPad's sheet or popover, say the header's title, else the document's. A wide
+window's bar says the document's (`shell:title`, else `<title>`), trimmed
+against the header's title: `Memory: Harbor` under a header titled `Harbor`
+says `Memory`, and `Harbor: Memory` says `Harbor`. A document with no title
+says the header's.
 
 A sheet on a phone always has a ✕ unless its page declares its own close. Alone
 it stands at the bar's trailing edge. When the page puts an item of its own in
@@ -505,8 +543,8 @@ it follows the page as LiveView patches the nav.
 
 | In the nav | Says |
 |---|---|
-| `a[href]` | an item. Its words are its text, or its `data-shell-title` element's, or `data-shell-label`. |
-| `role="group"` with `aria-label` | a section of the menu, headed by the label. Links outside any group come first. |
+| `a[href]` | an item. Its words are its `data-shell-label`, else its `data-shell-title` element's text, else its own text (its `data-shell-subtitle` left out). |
+| `role="group"` with `aria-label` | a section of the menu, headed by the label. Sections stand in the order of their first link; links outside any group are one section with no heading, in the same order. |
 | `data-shell-subtitle` inside a link | the item's second line |
 | `data-shell-icon` on a link | the item's icon, by the same rule as a tab's |
 | `aria-current` on a link (any value but `false`) | the page in view, drawn with a checkmark |
@@ -527,7 +565,8 @@ Any other popover keeps its form: a sheet on a phone, a popover over the
 window elsewhere. A build of 0.2.0 or earlier draws a title popover the same
 way as any other.
 
-Choosing an item clicks your link. `data-shell="inline"` replaces the
+Choosing an item clicks your link; choosing the one marked current does
+nothing. `data-shell="inline"` replaces the
 current screen's page in place, so the stack does not grow: back from it
 still goes to the screen beneath, not through every item visited. With the
 menu and a title link both present, the menu wins.
@@ -554,7 +593,8 @@ header too if old builds matter. A browser ignores all of these.
 ```
 
 `data-shell-sidebar` on an element says it is the page's own sidebar, the list
-a wide window shows beside the detail. On a wide window (768px and up) a link
+a wide window shows beside the detail. On a wide window (a page 768px and up,
+and on a Mac at any width) a link
 to the same path as one of the sidebar's links loads in place, even when it is
 declared `push` or is deeper than the current page: picking a row switches the
 detail beside the list rather than pushing a screen. A phone is unchanged:
@@ -620,20 +660,27 @@ There are two ways to pay it:
   the main pane goes somewhere else. It suits a trailing column that follows
   the page anyway; it is a poor sidebar.
 
-**Where a pane's links go.** A link in the sidebar opens in the main pane, in
-place (a live navigation where the page is LiveView, a load where it is not),
-however it is declared, unless it is a `sheet`, `popover`, `window` or
-`external` link, which open as they say. A link in the inspector opens as it
-would from the main pane: a `push` or a link deeper than the main page pushes
-onto it. The inspector follows the main pane: when the main pane's page names a
+**Where a pane's links go.** A link in the sidebar that says `push`, or goes
+deeper than the sidebar's own page (above, "Links with no word"), opens in the
+main pane, in place (a live navigation where the page is LiveView, a load
+where it is not). A `sheet`, `popover`, `window` or `external` link opens as
+it says. Any other link (one with no word that is not deeper, `inline`,
+`root`) loads in the sidebar's own pane, as does, on a Mac, a link to the same
+path as a row of the pane page's own `[data-shell-sidebar]` (above, "The
+page's sidebar"). A link in the inspector opens as it would from the main
+pane: a `push` or a link deeper than the inspector's own page pushes onto the
+main pane; any other link loads in the inspector. The inspector follows the main pane: when the main pane's page names a
 different `data-shell-pane` for its trailing column, the inspector goes there,
 and when it names none, the inspector closes.
 
 **What a pane's page is told.** The document in a pane is marked
 `shell-pane` and `shell-pane-sidebar` or `shell-pane-inspector` on its
 `<html>`, not `shell-native` or `shell-toolbar`: the window's toolbar is over
-the pane and the split draws its edges. `--shell-inset-top` is the toolbar's
-height, as for the main page.
+the pane and the split draws its edges. Those marks come with the app's
+answer to the page's first report; until then the page is marked as any
+page is from its first byte (section 2), so `shell-toolbar`, and on an iPad,
+whose panes are narrower than 768px, `shell-native`. `--shell-inset-top` is
+the height of the toolbar over the pane, where the main page's is 0.
 
 **The sidebar's material.** A sidebar pane stands on the platform's sidebar
 material: make its page's background transparent
@@ -764,7 +811,10 @@ its `media` variants included, so a dark page launches dark:
 <meta name="theme-color" content="#1c1b19" media="(prefers-color-scheme: dark)">
 ```
 
-With none seen yet, it is the system background. A build of 0.2.0 or earlier
+With none seen yet, it is the system background. Once a page has reported,
+the window behind it takes the page's own background: the body's computed
+`background-color`, else the root element's, else the page's `theme-color`
+meta, for a page whose background is transparent. A build of 0.2.0 or earlier
 used the system background (black in dark mode) until the first page
 painted. A browser reads the same tags for its own chrome. The app's launch
 screen, before Hyperkit runs at all, is the app's own.
@@ -776,7 +826,9 @@ X-Shell-Minimum-Build: 12
 ```
 
 An app whose build is below this shows an update card and does not render the
-page. A build of 0 is never outdated. Leave the header off until you need it.
+page. A minimum of 0, or none, serves every build. An app that says build 0
+(the default, when it sets none) is below any minimum above 0. Leave the
+header off until you need it.
 
 ## 4. Sessions
 
@@ -826,8 +878,8 @@ framework dispatches them from a few lines of JavaScript.
 
 | Window event | `detail` | Tells the app |
 |---|---|---|
-| `phx:navigate` | `{ href, patch, pop }` | the URL changed in place. `patch: true` means the same page updated; `false` means a new page replaced it. `pop: true` for back and forward. |
-| `phx:page-loading-start` | `{ kind }` | a round trip started; the bar shows the platform's progress |
+| `phx:navigate` | `{ href, patch, pop }` | the URL changed in place, and the script reads the page again. `patch: true` means the same page updated; `false` means a new page replaced it, and the `shell:present` and `shell:sheet` metas are dropped (below). `pop: true` for back and forward. Of `detail`, only `patch` is read today: the URL is read from the document. |
+| `phx:page-loading-start` | `{ kind }` | a round trip started. Nothing is drawn for it: a root loading off screen is not shown until the round trip stops (up to its limit, below), and `kind: "redirect"` hides a popover whose flow lands until the next page reports. |
 | `phx:page-loading-stop` | none | it finished |
 | `phx:shell-action` | `{ name }` | run a native action the app registered under `name` |
 
@@ -840,8 +892,8 @@ also re-reads when the DOM changes (child nodes, `aria-current`,
 updates its markup is followed even with no event.
 
 When a non-patch `phx:navigate` arrives, the script removes
-`<meta name="shell:present">`, because that meta spoke for the page as first
-served. The new page says its presentation with `data-shell-present` in its
+`<meta name="shell:present">` and `<meta name="shell:sheet">`, because those
+metas spoke for the page as first served. The new page says its presentation with `data-shell-present` in its
 body.
 
 ### Screens that are not showing
@@ -857,8 +909,11 @@ window.liveSocket && window.liveSocket.connect()
 Any object at `window.liveSocket` with those two methods will be called. If
 there is none, nothing happens and the page keeps whatever it has open.
 
-Two kinds of screen are kept connected though they do not show, so that they
-are drawn and current the moment they do:
+These screens are kept connected though they do not show, so that they are
+drawn and current the moment they do:
+
+- A destination kept ready (`data-shell-warm`, above).
+- The panes of a wide window's split, a column folded away included.
 
 - The screen to the left of a tab's root (the list, on a phone). The app
   loads it as soon as a page declares it and keeps it up after it slides
@@ -875,7 +930,7 @@ are drawn and current the moment they do:
   loading lifecycle means its first connection is up. After
   `ShellStackModel.arrivalLimit` (0.9s) it is shown as it stands.
 
-A page needs to do nothing for either. It should expect to stay connected
+A page needs to do nothing for any of them. It should expect to stay connected
 while off screen, and not treat a connection as someone looking.
 
 On an iPad a sheet is titled as a phone's is: by its own header, centred,
@@ -936,14 +991,14 @@ another origin is not sent to. The report:
 | `v` | 1 |
 | `url`, `at`, `viewport`, `dpr` | the page, the time, the window in CSS pixels, the device pixel ratio |
 | `native.frames` | the app's frames while the screen was on show: `frames`, `fps`, `expectedMs` (the display's frame), `p95Ms`, `maxMs`, `hitches` (frames twice the display's or longer), `hitchMsPerSecond` (time late per second: under 5 is good, over 10 is felt) |
-| `native.scrolling` | the same, for frames while the screen's own scroll view moved |
+| `native.scrolling` | the same, for frames while the screen's own scroll view moved. An iPhone or iPad only: left out when it did not move, and always on a Mac |
 | `native.thermal`, `native.memoryWarnings`, `native.platform` | `nominal` to `critical` (a hot phone slows itself down), memory warnings since the last report, `ios` or `macos` |
 | `page.scrolling` | the same frame numbers measured in the page, while anything in it scrolled. A page that scrolls an inner element (a chat's list) moves no native scroll view, so this is where its scrolling shows |
 | `dom.nodes`, `dom.images`, `dom.megapixels` | elements on the page; pictures and the pixels they decode to |
-| `dom.layers` | elements that make a layer of their own (`backdrop-filter`, `filter`, `position: fixed` or `sticky`, `will-change`): each costs memory and is drawn again when what is under it moves |
+| `dom.layers` | elements that make a layer of their own (`backdrop-filter`, `filter`, `position: fixed` or `sticky`, `will-change`): each costs memory and is drawn again when what is under it moves. Up to 20, each labelled by its nearest element with an `id` and its own tag (`div#feed div`), from the page's first 3000 elements |
 | `dom.changesPerSecond` | DOM changes a second (added and removed nodes, text, attributes) |
 | `hotspots` | the ten costliest parts of the page, each the nearest element with an `id`: its `nodes`, `megapixels`, `changesPerSecond`, `layers`, a `score`, whether it is `onScreen` and its `rect` |
-| `oversizedImages` | pictures decoded at more than twice the pixels they are shown at, worst first |
+| `oversizedImages` | pictures of more than a megapixel decoded at more than twice the pixels they are shown at, worst first, at most five |
 
 With `shell:probe-heat` set to `on` the page also draws its hotspots over itself,
 red as they cost, each labelled with its numbers; take it out when done.
@@ -1191,7 +1246,12 @@ and needs none. On a Mac, `manage()` opens
 - An unknown attribute, value or header is ignored. The page loads as a page.
 - A server that declares nothing gives a working browser in a native window.
 - A new server works with an old app: the old app ignores what it does not know.
-- The app has one screen of its own, shown when the network is gone.
+- The app has one screen of its own, shown in a page's place when the page
+  cannot be: the network is gone or too slow (or the load failed some other
+  way), the network has put its own
+  sign-in page there (a captive portal), the server's
+  `X-Shell-Minimum-Build` is above the app's build (an update card), or the
+  page's web process has ended four times in a minute.
 
 ## 7. By framework
 
@@ -1244,6 +1304,11 @@ class BillingController < ApplicationController
 end
 ```
 
+Turbo's `data-turbo-method` is not read. A link that carries it to a path
+deeper than the page's would be pushed as a new screen, which loads it with a
+`GET`; give such a link `data-shell="inline"`. rails-ujs's `data-method` is
+read, and a link with it is never pushed for going deeper.
+
 Open questions for Rails: Turbo Frames change part of a page without
 `turbo:load`, which the DOM observer should cover; Turbo's own link handling
 runs alongside the script's click handler and the two have not been tried
@@ -1293,8 +1358,19 @@ dispatch `phx:navigate` after the new content is in the document.
 These are in the code today and are honest limits, not design:
 
 - A link with `data-phx-link="patch"` or `data-phx-link-state="replace"` is
-  never pushed. Those are LiveView's attributes; other frameworks have no way
-  to say the same thing yet except `data-shell="inline"`.
+  never pushed for going deeper, and on a wide window a `patch` link loads in
+  place even when it says `push`. A link with any `data-phx-link` is never
+  taken for a file to look at. Those are LiveView's attributes; other
+  frameworks have no way to say the same thing yet except `data-shell="inline"`.
+- A link with `data-method` (Phoenix.HTML's and rails-ujs's word for a link
+  that is not a `GET`) is never pushed for going deeper. No other framework's
+  method attribute is read (section 7, Rails).
+- A screen not showing is told to let go of its connection through
+  `window.liveSocket` (section 5), LiveView's name for its socket. The kinds
+  of `phx:page-loading-start` the app reads, `redirect` and `error`, are
+  LiveView's too.
+- `data-shell-item="account"` is the person, as the first app's header drew
+  them (section 3, "The page's header").
 - The header's title and line are still read from elements marked
   `data-scope-name` and `data-scope-sub`, the first app's names. They are legacy:
   mark them with `data-shell-title` and `data-shell-subtitle` instead.
@@ -1302,12 +1378,14 @@ These are in the code today and are honest limits, not design:
   `data-shell-account` says; `data-shell-account="false"` opts out. A build
   of 0.1.2 or earlier reads only the id.
 - With no `<meta name="shell:account">`, the account a page belongs to is
-  read from a `/users/<number>` segment in the first tab's href or the page's
-  URL. That is the first app's URL shape, and legacy.
+  read from a `/users/<number>` segment: in the first tab whose href has one,
+  in the page's order, else in the page's URL. That is the first app's URL
+  shape, and legacy.
 - The id `facet-rail` is still read as the page's sidebar. It is the first
   app's, and legacy: declare a sidebar with `data-shell-sidebar` instead.
 - The short icon names (`bubble`, `gear`) are a map in the app
-  (`ShellIconMap`). A server that wants another glyph names the SF Symbol
+  (`ShellIconMap`), and it holds the first app's words for a switcher's
+  button too: `workspaces` and `accounts` draw the swap glyph. A server that wants another glyph names the SF Symbol
   itself, which is Apple's vocabulary, not a portable one.
 - A sidebar pane's row takes the main pane there by clicking a hidden link
   marked `data-phx-link="redirect"`, in `[data-phx-main]` when there is one:

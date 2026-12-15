@@ -14,13 +14,13 @@ Do the work in this order and stop after each step to show me what changed.
 2. Server: mark up what we already render. Do not build new pages.
    - Put data-shell-tabs on the main nav and data-shell-tab plus data-shell-icon on its links, with aria-current="page" on the selected one. Three to five tabs.
    - Mark the page header with data-shell-chrome="header" and its title with data-shell-title.
-   - Add CSS that hides the web nav and header under .shell-native, and pads the page bottom by var(--shell-inset-bottom, 0px).
+   - Add CSS that hides the page header under .shell-toolbar (every window the app opens) and the web nav under .shell-native (a phone-width window), and pads the page bottom by var(--shell-inset-bottom, 0px).
    - Pick one flow that should be a sheet (settings, a new-item form) and declare it with data-shell="sheet" on its link and the sheet presentation on every page of the flow.
    - Rows and summaries that open a page of their own should be real links that say how they open (data-shell="push" or "sheet"): the app then previews them when pressed and held, with nothing more to write.
    - Pictures need nothing: an <img> that is not inside a link opens in the app's own viewer when tapped. Give it srcset with the full-size file as its largest candidate, give decorative ones alt="", and do not wrap a picture in a link just to show it larger. A link to a PDF or a picture opens in the viewer too.
    - If pages change without a page load and the framework is not LiveView, add the small adapter from docs/protocol.md that dispatches phx:navigate, phx:page-loading-start and phx:page-loading-stop.
 
-3. App: create an Xcode project (iOS 26 and macOS 26, SwiftUI) that depends on https://github.com/hyperkitapp/hyperkit from 0.2.0. Use the app code in the README. Set the origin to our dev server, userAgentProduct to "<OurApp>Shell", and openExternally for each platform. Set CADisableMinimumFrameDurationOnPhone to true in the iOS Info.plist so the app runs at 120 Hz on ProMotion iPhones. If any page has a file input, put NSCameraUsageDescription and NSMicrophoneUsageDescription in the iOS Info.plist, or iOS ends the app when the camera is chosen. No routes, paths or URLs in Swift beyond the origin.
+3. App: create an Xcode project (iOS 26 and macOS 26, SwiftUI) that depends on https://github.com/hyperkitapp/hyperkit from 0.36.0. Use the app code in the README. Set the origin to our dev server, userAgentProduct to "<OurApp>Shell", and openExternally for each platform. Set CADisableMinimumFrameDurationOnPhone to true in the iOS Info.plist so the app runs at 120 Hz on ProMotion iPhones. If any page has a file input, put NSCameraUsageDescription and NSMicrophoneUsageDescription in the iOS Info.plist, or iOS ends the app when the camera is chosen. No routes, paths or URLs in Swift beyond the origin.
 
 4. Check it. Run the app in the simulator against the dev server and walk the list in docs/protocol.md section 9. Then open the same pages in a browser and confirm nothing changed there. Show me a screenshot of the app and of the browser.
 

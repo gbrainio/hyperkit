@@ -4,17 +4,23 @@
     npm run build     # writes _site/
     npm run serve     # and serves it at http://localhost:4400/
 
-`build.mjs` writes four pages:
+`build.mjs` writes:
 
-- `/`, from `templates/index.html`, with the three diagrams in
-  `templates/diagrams/` drawn inline (`{{> transports}}`), in the page's own
-  colours, so they follow light and dark.
-- `/docs/`, `/docs/interfaces/` and `/license/`, from the repository's
-  `README.md`, `docs/interfaces.md` and `LICENSE`, rendered into
-  `templates/doc.html`. The markdown stays the source: edit the file, not
-  the page. A link between rendered files becomes a link between pages;
-  any other relative link goes to the file on GitHub. Add a page by adding
-  its file to `DOCS` in `build.mjs`.
+- `/`, `/how-it-works/` and `/start/`, from `templates/index.html`,
+  `how.html` and `start.html` (`PAGES` in `build.mjs`). The diagrams in
+  `templates/diagrams/` are drawn inline (`{{> transports}}`), in the page's
+  own colours, so they follow light and dark.
+- The docs, from the repository's `README.md`, `docs/*.md` and `LICENSE`,
+  rendered into `templates/doc.html`. The markdown stays the source: edit
+  the file, not the page. A link between rendered files becomes a link
+  between pages; any other relative link goes to the file on GitHub. Add a
+  page by adding its file to `DOCS` in `build.mjs`.
+- `/about/`, from `content/about.md`, and an article for every file in
+  `content/articles/`, rendered into `templates/article.html`, with
+  `/articles/` listing them newest first. To publish an article, add
+  `content/articles/YYYY-MM-DD-its-address.md`: its first heading is its
+  title, its first paragraph its lede, and the date and address come from
+  the file name.
 
 Every page is framed by `templates/layout.html`, which carries the bar,
 the foot and the page's share card. The site names no company and no app:
