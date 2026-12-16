@@ -3581,9 +3581,8 @@ public struct ShellScreenView: View {
                 barInset = inset
             }
             #if os(macOS)
-            // What scrolls up under the window's toolbar fades out there, as
-            // a native list's rows do, rather than sitting over the window's
-            // buttons and the bar's items. The page already starts below the
+            // What scrolls up under the window's toolbar is hidden there,
+            // rather than sitting over the window's buttons and the bar's items. The page already starts below the
             // bar (`--shell-inset-top`), so at rest nothing is hidden.
             // Why not the platform's own edge: WebKit (macOS 26/27) does set
             // `obscuredContentInsets` to the bar here by itself and adds
@@ -3608,18 +3607,16 @@ public struct ShellScreenView: View {
     }
 }
 
-/// The mask of a page that runs under a Mac's toolbar: nothing over the
-/// bar, a short fade at its lower edge, the page in full below. No bar, no
-/// mask.
+/// The mask of a page that runs under a Mac's toolbar: nothing at all
+/// over the bar, the page in full below it. A fade inside the bar left
+/// rows half-seen under the window's buttons (build 152); the bar's own
+/// lower edge is the line they pass under, as a native sidebar's do.
 struct UnderBarFade: View {
     var inset: CGFloat
-    static let fade: CGFloat = 12
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: max(inset - Self.fade, 0))
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: inset > 0 ? min(Self.fade, inset) : 0)
+            Color.clear.frame(height: max(inset, 0))
             Color.black
         }
     }
