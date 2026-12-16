@@ -3585,6 +3585,14 @@ public struct ShellScreenView: View {
             // a native list's rows do, rather than sitting over the window's
             // buttons and the bar's items. The page already starts below the
             // bar (`--shell-inset-top`), so at rest nothing is hidden.
+            // Why not the platform's own edge: WebKit (macOS 26/27) does set
+            // `obscuredContentInsets` to the bar here by itself and adds
+            // AppKit's scroll pocket, but the pocket stays inert for a web
+            // view (its blur and hard edge hidden, at rest and scrolled), and
+            // the only public way to style one is on titlebar and split
+            // accessory controllers; WebKit's switches are private. Measured
+            // 2026-12-16 in a bare window, a SwiftUI split, and this view.
+            // When WebKit draws it, this mask goes.
             // The mask is laid out over the whole page, the bar's band too:
             // inside the safe area it began a bar lower and hid twice the
             // bar (0.38.7).
