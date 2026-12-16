@@ -14,6 +14,9 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.7** On a Mac, a page that runs under the toolbar (a split's sidebar
+  or inspector) fades out under it as it scrolls, as a native list does,
+  instead of sitting over the window's buttons.
 - **0.38.6** `ShellScreen.reconnecting` is back: an app reads it to look for
   another way to its server when a page's socket drops (0.38.5 had taken it
   out as unread).

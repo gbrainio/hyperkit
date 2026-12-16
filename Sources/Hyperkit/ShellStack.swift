@@ -3540,6 +3540,9 @@ public struct ShellScreenView: View {
     /// package stays app-agnostic.
     public static var offlineOriginHint: String?
 
+    /// The height of the bar this page runs under, as measured.
+    @State private var barInset: CGFloat = 0
+
     public var body: some View {
         ShellWebView(screen: screen)
             .overlay {
@@ -3575,7 +3578,15 @@ public struct ShellScreenView: View {
                 underBar ? proxy.safeAreaInsets.top : 0
             } action: { inset in
                 screen.setTopInset(inset)
+                barInset = inset
             }
+            #if os(macOS)
+            // What scrolls up under the window's toolbar fades out there, as
+            // a native list's rows do, rather than sitting over the window's
+            // buttons and the bar's items. The page already starts below the
+            // bar (`--shell-inset-top`), so at rest nothing is hidden.
+            .mask { UnderBarFade(inset: barInset) }
+            #endif
         .background(
             (clear ? Color.clear : (screen.pageBackground
                 ?? screen.state?.themeColor.flatMap(Color.cssHex)
@@ -3583,6 +3594,23 @@ public struct ShellScreenView: View {
                 ?? Color.platformBackground))
                 .ignoresSafeArea()
         )
+    }
+}
+
+/// The mask of a page that runs under a Mac's toolbar: nothing over the
+/// bar, a short fade at its lower edge, the page in full below. No bar, no
+/// mask.
+struct UnderBarFade: View {
+    var inset: CGFloat
+    static let fade: CGFloat = 12
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: max(inset - Self.fade, 0))
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: inset > 0 ? min(Self.fade, inset) : 0)
+            Color.black
+        }
     }
 }
 
