@@ -14,6 +14,8 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.8** The fade under a Mac's toolbar starts at the window's top: 0.38.7
+  hid twice the bar's height, cutting off the top of the page.
 - **0.38.7** On a Mac, a page that runs under the toolbar (a split's sidebar
   or inspector) fades out under it as it scrolls, as a native list does,
   instead of sitting over the window's buttons.

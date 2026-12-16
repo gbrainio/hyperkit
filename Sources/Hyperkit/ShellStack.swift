@@ -3585,7 +3585,10 @@ public struct ShellScreenView: View {
             // a native list's rows do, rather than sitting over the window's
             // buttons and the bar's items. The page already starts below the
             // bar (`--shell-inset-top`), so at rest nothing is hidden.
-            .mask { UnderBarFade(inset: barInset) }
+            // The mask is laid out over the whole page, the bar's band too:
+            // inside the safe area it began a bar lower and hid twice the
+            // bar (0.38.7).
+            .mask { UnderBarFade(inset: barInset).ignoresSafeArea() }
             #endif
         .background(
             (clear ? Color.clear : (screen.pageBackground
