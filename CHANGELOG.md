@@ -14,6 +14,8 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.5** A tab gone to for the first time on a slow connection shows the
+  same indicator while it waits for its page, not the window's blank colour.
 - **0.38.4** A page on its way is never a blank. After 0.7 s a screen, sheet
   or popover still waiting for its page shows the platform's indicator, and
   after 6 s a line saying it is still loading.

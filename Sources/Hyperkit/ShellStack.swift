@@ -2480,6 +2480,11 @@ struct LaneView: View {
                 split
                     .opacity(veiled ? 0 : 1)
                     .allowsHitTesting(!veiled)
+                    // Held out of view on a slow connection is a blank
+                    // window (a tab gone to for the first time): after a
+                    // beat it says it is loading. A failure ends the veil
+                    // and shows itself.
+                    .overlay { SlowLoad(waiting: veiled) }
                     .onChange(of: veiled, initial: true) { _, veiled in if !veiled { seen = true } }
             }
         }
