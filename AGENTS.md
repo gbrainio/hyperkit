@@ -14,6 +14,12 @@ LiveView's runtime and WebKit each fire). The protocol page is the contract.
 - **A name on the wire is forever.** An attribute, a meta name, a header, a
   window event, a class the app puts on `<html>`, a presentation value: never
   rename or remove one. Add a new one and keep reading the old.
+- **Unread here is not unused.** Apps read the public Swift API from code this
+  repository never sees. "Nothing in Hyperkit reads it" is no reason to remove
+  a public property, event or parameter: 0.38.5 took out
+  `ShellScreen.reconnecting` as unread, and an app that read it to find another
+  way to its server stopped building. Removing or renaming one is a breaking
+  change: ask the owner first, and say it in the CHANGELOG.
 - **Unknown is inert.** A value the app does not know loads as an ordinary
   page. An attribute a browser does not know does nothing. Any change keeps
   both true.
