@@ -1344,13 +1344,18 @@ final class LoadingAndWakeTests: XCTestCase {
     }
 
     /// A dropped socket is a round trip like any other: loading until the
-    /// page is back. The page's own UI words the reconnect (#76).
+    /// page is back. The page's own UI words the reconnect (#76); an app
+    /// reads `reconnecting` to look for another way to its server.
     func testADroppedSocketIsLoadingUntilThePageIsBack() {
         let screen = ShellScreen(origin: URL(string: "https://x.test")!)
         screen.receive(["kind": "loading", "on": true, "reason": "error"])
         XCTAssertTrue(screen.loading)
+        XCTAssertTrue(screen.reconnecting)
         screen.receive(["kind": "loading", "on": false])
         XCTAssertFalse(screen.loading)
+        XCTAssertFalse(screen.reconnecting)
+        screen.receive(["kind": "loading", "on": true, "reason": "redirect"])
+        XCTAssertFalse(screen.reconnecting, "only a dropped socket is reconnecting")
     }
 
     func testEveryScreenAliveIsReachedOnWake() {

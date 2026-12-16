@@ -14,6 +14,9 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.6** `ShellScreen.reconnecting` is back: an app reads it to look for
+  another way to its server when a page's socket drops (0.38.5 had taken it
+  out as unread).
 - **0.38.5** A tab gone to for the first time on a slow connection shows the
   same indicator while it waits for its page, not the window's blank colour.
 - **0.38.4** A page on its way is never a blank. After 0.7 s a screen, sheet

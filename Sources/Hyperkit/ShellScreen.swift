@@ -46,6 +46,11 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// screen is shown. A dropped socket (page-loading reason "error") is
     /// loading too, and the page's own UI words the reconnect.
     @Published public private(set) var loading = false
+    /// The page's socket dropped and is on its way back (LiveView's
+    /// page-loading reason "error"). An app reads it to look for another
+    /// way to its server when one stops answering (Loopyard does); the
+    /// shell draws nothing from it.
+    @Published public private(set) var reconnecting = false
     /// A new document is on its way and has not reported: from the main
     /// frame's provisional navigation until the bridge's first state. A
     /// sheet hides its web view meanwhile, so a flow's landing never paints
@@ -148,7 +153,12 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// window's title bar does, until content scrolls under it.
     @Published public private(set) var atTop = true
     private var documentLoading = false { didSet { loading = documentLoading || pageLoading } }
-    private var pageLoading = false { didSet { loading = documentLoading || pageLoading } }
+    private var pageLoading = false {
+        didSet {
+            loading = documentLoading || pageLoading
+            if !pageLoading { reconnecting = false }
+        }
+    }
 
     /// Retry the last intent (the offline screen's one button).
     public func retry() {
@@ -958,6 +968,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             pageLoading = on
             // The bridge reports the page again once a round trip stops.
             if !on, state != nil { stateOwed = true }
+            if on { reconnecting = (dict["reason"] as? String) == "error" }
             if on, (dict["reason"] as? String) == "redirect" { navigating = true }
             return
         }
