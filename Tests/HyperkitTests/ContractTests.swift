@@ -3637,6 +3637,9 @@ final class ExtensionTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let stack = try String(contentsOf: root.appendingPathComponent("Sources/Hyperkit/ShellStack.swift"), encoding: .utf8)
         XCTAssertFalse(stack.contains("if shift > 0, let drawer = lane.drawer {"))
+        let travel = try XCTUnwrap(stack.components(separatedBy: ".offset(x: shift - drawerWidth)").dropFirst().first)
+        let drawer = try XCTUnwrap(travel.components(separatedBy: ".allowsHitTesting(shift > 0)").first)
+        XCTAssertTrue(drawer.contains(".clipped()"), "a closed drawer must not paint into the landscape safe area")
         XCTAssertTrue(stack.contains(".allowsHitTesting(shift > 0)"))
         XCTAssertTrue(stack.contains(".accessibilityHidden(shift == 0)"))
     }

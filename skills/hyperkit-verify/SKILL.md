@@ -21,6 +21,9 @@ Walk `docs/protocol.md` section 9, in order, and screenshot each:
 
 (Item 6, the same pages in a browser, is the next section.) Then the app's own parts:
 
+- On a large phone open and close the drawer, then rotate both ways.
+  Check the leading toolbar button, both safe edges and the width of the
+  main page. An inline sidebar must stay hidden even above 767 points.
 - The header: title and line in the bar, not over the back button when long;
   page buttons drawn as toolbar buttons.
 - The title's switcher, if any: opens at once; choosing an item does not add

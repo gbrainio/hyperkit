@@ -17,6 +17,7 @@ long version. A release sets the same version in `elixir/mix.exs` and
 - **0.38.10** A slow sidebar no longer hides a ready main page. Pages can
   appear while resources finish loading, and a missing first report or a
   failed sheet destination now offers a way to retry.
+  A closed drawer no longer covers toolbar buttons on a landscape iPhone.
 
 - **0.38.9** Nothing scrolls under a Mac's toolbar at all: 0.38.8's fade sat
   inside the bar and left rows half-seen beside the window's buttons.

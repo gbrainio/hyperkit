@@ -2563,6 +2563,11 @@ struct LaneView: View {
                 ShellScreenView(screen: drawer, fallbackColor: model.themeColor)
                     .frame(width: drawerWidth)
                     .offset(x: shift - drawerWidth)
+                    // The leading safe edge can sit inside the window in
+                    // landscape. Clip just the drawer to its travel area so
+                    // it cannot cover the toolbar or peek past that edge.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipped()
                     // A sideways drag on the drawer's own content pulls it
                     // back; the page keeps its vertical scroll.
                     .simultaneousGesture(closeDrag)
