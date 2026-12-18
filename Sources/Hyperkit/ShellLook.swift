@@ -21,7 +21,27 @@ enum ShellLook {
     /// How long a link's click waits for its type before it goes on.
     static let wait = 300
 
-    static let script = """
+    #if os(macOS)
+    static let local = """
+      window.shellPreview = function(file) {
+        if (!(file instanceof File)) { return false; }
+        var address = URL.createObjectURL(file);
+        try {
+          window.webkit.messageHandlers.shell.postMessage({
+            kind: "preview", local: address, name: file.name, size: file.size
+          });
+          return true;
+        } catch (_) {
+          URL.revokeObjectURL(address);
+          return false;
+        }
+      };
+    """
+    #else
+    static let local = ""
+    #endif
+
+    static let script = local + """
       // Looking at pictures and files (protocol: "Pictures and files").
       var lookWait = \(wait);
       var lookTypes = {};

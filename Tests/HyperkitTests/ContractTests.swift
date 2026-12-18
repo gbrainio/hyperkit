@@ -3616,6 +3616,28 @@ final class ExtensionTests: XCTestCase {
         #endif
     }
 
+    #if os(macOS)
+    @MainActor
+    func testLocalFilePreviewIsRestrictedToThePagesOwnBlobs() {
+        let origin = URL(string: "https://x.test")!
+        let id = UUID().uuidString
+        let address = "blob:https://x.test/" + id
+        XCTAssertEqual(ShellScreen.localPreview(["local": address], origin: origin)?.absoluteString, address)
+        for raw in ["file:///tmp/a", "https://x.test/" + id, "blob:https://other.test/" + id,
+                    "blob:https://x.test:8080/" + id, "blob:null/" + id] {
+            XCTAssertNil(ShellScreen.localPreview(["local": raw], origin: origin))
+        }
+    }
+    #endif
+
+    @MainActor
+    func testPreviewProgressUsesResponseBytesWhenWebKitHasNoTotal() {
+        XCTAssertEqual(ShellPreview.Fetch.fraction(completed: 32, total: -1, expected: 128), 0.25)
+        XCTAssertEqual(ShellPreview.Fetch.fraction(completed: 32, total: 64, expected: 128), 0.5)
+        XCTAssertNil(ShellPreview.Fetch.fraction(completed: 32, total: -1, expected: -1))
+        XCTAssertEqual(ShellPreview.Fetch.fraction(completed: 130, total: 0, expected: 128), 1)
+    }
+
     func testFilesToLookAtAreTheAppsOwnAndOpenAtTheOnePressed() {
         let origin = URL(string: "https://x.test")!
         let message: [String: Any] = [

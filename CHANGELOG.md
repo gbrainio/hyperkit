@@ -14,6 +14,10 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.14** On Mac, pages can open a local File in Quick Look before
+  uploading. File previews use the response length for progress when
+  WebKit has no total.
+
 - **0.38.13** Repeated page edits such as live transcripts no longer ask the
   window to lay out unchanged controls on each report.
 

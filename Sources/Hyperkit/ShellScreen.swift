@@ -928,6 +928,16 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
             return
         }
         if dict["kind"] as? String == "preview" {
+            #if os(macOS)
+            if let local = Self.localPreview(dict, origin: origin) {
+                if !ShellPreview.show([local], at: 0, shown: .init(picture: false,
+                    localName: Self.fileName(dict["name"] as? String ?? "", type: nil),
+                    localSize: dict["size"] as? Int64), from: webView) {
+                    ShellPreview.releaseBlob(local, from: webView)
+                }
+                return
+            }
+            #endif
             let (files, at) = Self.previewFiles(dict, origin: origin)
             if !files.isEmpty {
                 // One look at a time: a tap while one opens or is open
@@ -1196,6 +1206,16 @@ extension ShellScreen: WKNavigationDelegate {
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         #endif
     }
+
+    #if os(macOS)
+    // Only a blob created by our origin, never a file path or another network URL.
+    static func localPreview(_ message: [String: Any], origin: URL?) -> URL? {
+        guard let origin, let raw = message["local"] as? String, raw.hasPrefix("blob:"),
+              let source = URL(string: String(raw.dropFirst(5))), source.isSameOrigin(as: origin),
+              UUID(uuidString: source.lastPathComponent) != nil else { return nil }
+        return URL(string: raw)
+    }
+    #endif
 
     /// The files a `preview` message names that are the app's own (they are
     /// fetched with the page's session), and where the one pressed stands

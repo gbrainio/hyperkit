@@ -74,6 +74,8 @@ final class ShellPreview: NSObject {
         var url: URL?
         /// A picture the page shows (an `<img>`), rather than a link.
         var picture = true
+        var localName: String?
+        var localSize: Int64?
     }
 
     /// What the screen says to a challenge from its own origin
@@ -381,6 +383,8 @@ final class ShellPreview: NSObject {
         private var download: WKDownload?
         private var watching: NSKeyValueObservation?
         private var stopped = false
+        private var localName: String?
+        private var expected: Int64 = 0
 
         private init(folder: URL, answer: Answer?, progress: ((Double?) -> Void)?) {
             self.folder = folder
@@ -391,8 +395,11 @@ final class ShellPreview: NSObject {
         /// The file, or nil. `progress` hears how much of it is in, 0 to 1,
         /// or nil while its size is not known. A task cancelled stops it.
         static func file(_ url: URL, by webView: WKWebView, into folder: URL, answer: Answer?,
+                         localName: String? = nil, localSize: Int64? = nil,
                          progress: ((Double?) -> Void)? = nil) async -> URL? {
             let fetch = Fetch(folder: folder, answer: answer, progress: progress)
+            fetch.localName = localName
+            fetch.expected = localSize ?? 0
             return await withTaskCancellationHandler {
                 await withCheckedContinuation { done in
                     fetch.done = done
@@ -410,12 +417,23 @@ final class ShellPreview: NSObject {
         private func started(_ download: WKDownload) {
             self.download = download
             if stopped { return download.cancel(nil) }
-            guard let progress else { return }
-            watching = download.progress.observe(\.fractionCompleted) { seen, _ in
-                let known = seen.totalUnitCount > 0
-                let fraction = seen.fractionCompleted
-                Task { @MainActor in progress(known ? fraction : nil) }
+            guard progress != nil else { return }
+            // fractionCompleted can stay at zero for an unknown total. Observe
+            // the bytes themselves and use the response length in that case.
+            watching = download.progress.observe(\.completedUnitCount, options: [.initial, .new]) { [weak self] _, _ in
+                Task { @MainActor in self?.report() }
             }
+        }
+
+        static func fraction(completed: Int64, total: Int64, expected: Int64) -> Double? {
+            let size = total > 0 ? total : expected
+            guard size > 0 else { return nil }
+            return min(1, Double(max(0, completed)) / Double(size))
+        }
+
+        private func report() {
+            guard done != nil, let seen = download?.progress else { return }
+            progress?(Self.fraction(completed: seen.completedUnitCount, total: seen.totalUnitCount, expected: expected))
         }
 
         private func stop() {
@@ -435,7 +453,9 @@ final class ShellPreview: NSObject {
             }
             do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
             catch { finish(nil); return nil }
-            let file = folder.appendingPathComponent(ShellScreen.fileName(suggestedFilename, type: response.mimeType))
+            if response.expectedContentLength > 0 { expected = response.expectedContentLength }
+            report()
+            let file = folder.appendingPathComponent(ShellScreen.fileName(localName ?? suggestedFilename, type: response.mimeType))
             self.file = file
             return file
         }
@@ -711,13 +731,20 @@ extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanel
         }
     }
 
+    static func releaseBlob(_ url: URL, from webView: WKWebView) {
+        guard url.scheme == "blob" else { return }
+        webView.callAsyncJavaScript("URL.revokeObjectURL(address)", arguments: ["address": url.absoluteString],
+                                    in: nil, in: .page, completionHandler: nil)
+    }
+
     /// The panel opens at once, on the picture the page drew for the link
     /// (a snapshot, written to a file Quick Look can show), and the file
     /// takes its place when it is in. Nothing is drawn over the page.
     fileprivate func openAtOnce(_ wanted: [URL], at pressed: Int, frames: [URL: CGRect], shown: Shown,
                                 from webView: WKWebView, answer: Answer?) async {
         let url = wanted[pressed]
-        let name = url.lastPathComponent
+        defer { Self.releaseBlob(url, from: webView) }
+        let name = shown.localName ?? url.lastPathComponent
         // The page's bytes are the file: it is all there is.
         if let page = fileFromPage(shown, for: url, at: pressed) {
             let item = Item(url: page, name: name, standIn: false)
@@ -740,7 +767,8 @@ extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanel
         var told = -1
         let first = await Fetch.file(
             url, by: webView, into: folder.appendingPathComponent(String(pressed), isDirectory: true),
-            answer: answer, progress: { [weak self, weak item] fraction in
+            answer: answer, localName: shown.localName, localSize: shown.localSize,
+            progress: { [weak self, weak item] fraction in
                 guard let self, let item, item.coming else { return }
                 item.fraction = fraction
                 // The bar says it in tens: what moves it is the file.

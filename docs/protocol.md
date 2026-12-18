@@ -360,6 +360,14 @@ sends it back there; anything else, Quick Look; on a Mac, Quick Look's
 panel, from which Esc or its close button closes it. A browser has no viewer:
 its pictures stay pictures and its links links.
 
+From 0.38.14 a Mac page can call `window.shellPreview(file)` from a click
+to open a local JavaScript File in Quick Look, including before upload.
+It returns true when handed off. Keep the page fallback if the function
+is absent (older apps, iOS, browsers) or returns false. WebKit reads the
+page's own blob URL into the viewer's temporary folder. The file stays
+local. For downloads the viewer uses the response length when WebKit
+does not provide a total. Unknown lengths remain indeterminate.
+
 This replaced `data-shell="preview"` (0.36.4). A build of 0.36.3 or earlier
 opens a viewer only for a link that says `preview`; 0.36.4 reads that value
 as any other link, which is a file to look at if its response says so.

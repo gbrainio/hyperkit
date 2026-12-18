@@ -266,7 +266,9 @@ feedback {style}
 
 preview  {files, frames, at, picture, ...}
          From ShellLook: a picture or file link to open in the app's
-         viewer.
+         viewer. On a Mac, {kind: "preview", local, name, size} hands off a
+         blob URL created by the page for a local File. The viewer revokes
+         that URL after copying the file or ending the look.
 
 bus      {to, name, detail}
          shellBus.post from a page in a pane of a wide window's split.
