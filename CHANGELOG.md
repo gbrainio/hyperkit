@@ -14,6 +14,9 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.11** A phone drawer fills the screen vertically again. Its bottom
+  controls stay visible and the closed drawer stays hidden in landscape.
+
 - **0.38.10** A slow sidebar no longer hides a ready main page. Pages can
   appear while resources finish loading, and a missing first report or a
   failed sheet destination now offers a way to retry.

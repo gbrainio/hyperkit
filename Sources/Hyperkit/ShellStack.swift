@@ -2272,7 +2272,7 @@ public struct ShellStack: View {
                 // Mac every lane's NavigationStack fed the one window
                 // toolbar, so three titles stood in it at once, hidden
                 // lanes' "Reconnecting…" included. The lanes themselves all live.
-                LaneView(lane: $lane, model: model, width: container.size.width)
+                LaneView(lane: $lane, model: model, width: container.size.width, safeArea: container.safeAreaInsets)
                 .opacity(lane.id == model.visibleLaneID ? 1 : 0)
                 .allowsHitTesting(lane.id == model.visibleLaneID)
                 .onChange(of: lane.path) { _, _ in model.pathDidChange(lane.id); model.rememberPath() }
@@ -2444,6 +2444,18 @@ private struct Observing<Content: View>: View {
     var body: some View { content() }
 }
 
+/// Keep a sliding drawer inside the horizontal safe edges. Its page
+/// background and bottom controls already use the full window height.
+struct DrawerClip: Shape {
+    let top: CGFloat
+    let bottom: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY - top, width: rect.width,
+                    height: rect.height + top + bottom))
+    }
+}
+
 /// One lane: its NavigationStack, and the screen to the left of its root,
 /// pulled in from the
 /// leading edge or by the menu button, over a main screen that slides
@@ -2453,6 +2465,7 @@ struct LaneView: View {
     @Binding var lane: ShellLane
     @ObservedObject var model: ShellStackModel
     let width: CGFloat
+    let safeArea: EdgeInsets
     @State private var drag: CGFloat = 0
     /// How far the open drawer has been dragged back (negative), from its
     /// own content or the main screen beside it: the thumb pulls it in
@@ -2567,7 +2580,7 @@ struct LaneView: View {
                     // landscape. Clip just the drawer to its travel area so
                     // it cannot cover the toolbar or peek past that edge.
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .clipped()
+                    .clipShape(DrawerClip(top: safeArea.top, bottom: safeArea.bottom))
                     // A sideways drag on the drawer's own content pulls it
                     // back; the page keeps its vertical scroll.
                     .simultaneousGesture(closeDrag)

@@ -22,6 +22,9 @@ Walk `docs/protocol.md` section 9, in order, and screenshot each:
 (Item 6, the same pages in a browser, is the next section.) Then the app's own parts:
 
 - On a large phone open and close the drawer, then rotate both ways.
+  With the drawer open, check the background behind the status bar and
+  home indicator and the entire bottom action. A clip meant for the
+  leading edge can also cut off both ends of the page.
   Check the leading toolbar button, both safe edges and the width of the
   main page. An inline sidebar must stay hidden even above 767 points.
 - The header: title and line in the bar, not over the back button when long;

@@ -851,7 +851,10 @@ every pane that cares.
 sidebar and the inspector, `{url}`, whenever the main pane's page changes, and
 to a pane that has just loaded. On a phone the drawer (the screen to the
 left) is the sidebar and is told the same, so it can light the page open.
-From 0.38.10 the drawer stays inside the safe edge while sliding. Earlier
+From 0.38.11 the drawer background extends behind the status bar and home
+indicator again. Version 0.38.10 clipped both ends of the drawer. This is
+a native layout change with no effect in a browser.
+From 0.38.10 the drawer stays inside the horizontal safe edges while sliding. Earlier
 builds could show part of a shut drawer in landscape. An iPhone still sets
 `shell-native` above 767 points, so hide the inline sidebar there too.
 Browsers keep their own layout. `shellBus.last` keeps the last message of each

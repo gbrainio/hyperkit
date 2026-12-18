@@ -3639,9 +3639,20 @@ final class ExtensionTests: XCTestCase {
         XCTAssertFalse(stack.contains("if shift > 0, let drawer = lane.drawer {"))
         let travel = try XCTUnwrap(stack.components(separatedBy: ".offset(x: shift - drawerWidth)").dropFirst().first)
         let drawer = try XCTUnwrap(travel.components(separatedBy: ".allowsHitTesting(shift > 0)").first)
-        XCTAssertTrue(drawer.contains(".clipped()"), "a closed drawer must not paint into the landscape safe area")
+        XCTAssertTrue(drawer.contains(".clipShape(DrawerClip(top: safeArea.top, bottom: safeArea.bottom))"))
+        XCTAssertFalse(drawer.contains(".clipped()"), "a rectangular safe-area clip cuts off the page at both ends")
         XCTAssertTrue(stack.contains(".allowsHitTesting(shift > 0)"))
         XCTAssertTrue(stack.contains(".accessibilityHidden(shift == 0)"))
+    }
+
+    func testDrawerClipPreservesVerticalBleedAndHorizontalBounds() {
+        let portrait = CGRect(x: 0, y: 62, width: 440, height: 860)
+        XCTAssertEqual(DrawerClip(top: 62, bottom: 34).path(in: portrait).boundingRect,
+                       CGRect(x: 0, y: 0, width: 440, height: 956))
+        let landscape = CGRect(x: 62, y: 0, width: 832, height: 419)
+        XCTAssertEqual(DrawerClip(top: 0, bottom: 21).path(in: landscape).boundingRect,
+                       CGRect(x: 62, y: 0, width: 832, height: 440))
+        XCTAssertEqual(DrawerClip(top: 0, bottom: 0).path(in: portrait).boundingRect, portrait)
     }
 
     /// The bar is the platform's, never the page's: an app could once have
