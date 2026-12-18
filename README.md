@@ -417,7 +417,7 @@ header, the title's menu, the panes and the probe's meta tags, the
 the size the screen needs. The markup needs none of it.
 
 ```elixir
-{:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.38.11"}
+{:hyperkit, github: "hyperkitapp/hyperkit", sparse: "elixir", tag: "0.38.12"}
 ```
 
 ## Agent skills

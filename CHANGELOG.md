@@ -14,6 +14,9 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.12** An open drawer in landscape fills the strip beside the camera
+  with the page background. Its controls stay in the safe area.
+
 - **0.38.11** A phone drawer fills the screen vertically again. Its bottom
   controls stay visible and the closed drawer stays hidden in landscape.
 

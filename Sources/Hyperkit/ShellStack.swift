@@ -2581,6 +2581,20 @@ struct LaneView: View {
                     // it cannot cover the toolbar or peek past that edge.
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .clipShape(DrawerClip(top: safeArea.top, bottom: safeArea.bottom))
+                    // The clip keeps rows and controls clear of the camera.
+                    // Only the page colour reaches the physical leading edge.
+                    .background(alignment: .leading) {
+                        if safeArea.leading > 0 {
+                            Observing(drawer) {
+                                drawer.canvasColor(fallback: model.themeColor)
+                                    .frame(width: safeArea.leading)
+                                    .offset(x: -safeArea.leading)
+                                    .ignoresSafeArea(.container, edges: .vertical)
+                                    .opacity(min(1, shift / safeArea.leading))
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                    }
                     // A sideways drag on the drawer's own content pulls it
                     // back; the page keeps its vertical scroll.
                     .simultaneousGesture(closeDrag)
@@ -3625,12 +3639,15 @@ public struct ShellScreenView: View {
             .mask { UnderBarFade(inset: barInset).ignoresSafeArea() }
             #endif
         .background(
-            (clear ? Color.clear : (screen.pageBackground
-                ?? screen.state?.themeColor.flatMap(Color.cssHex)
-                ?? fallbackColor
-                ?? Color.platformBackground))
+            (clear ? Color.clear : screen.canvasColor(fallback: fallbackColor))
                 .ignoresSafeArea()
         )
+    }
+}
+
+private extension ShellScreen {
+    func canvasColor(fallback: Color?) -> Color {
+        pageBackground ?? state?.themeColor.flatMap(Color.cssHex) ?? fallback ?? Color.platformBackground
     }
 }
 

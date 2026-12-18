@@ -1,6 +1,6 @@
 {
   "name": "hyperkit",
-  "version": "0.38.11",
+  "version": "0.38.12",
   "description": "The page's half of Hyperkit: import \"hyperkit/dictation\", \"hyperkit/purchases\", \"hyperkit/shell\".",
   "license": "MIT",
   "type": "module",
