@@ -1250,9 +1250,32 @@ final class LoadingAndWakeTests: XCTestCase {
         model.stop()
     }
 
-    /// A wide window whose root is the first to name a sidebar: the lane
-    /// waits for that page's first drawing as well.
-    func testASplitWaitsForItsSidebarsFirstPage() async {
+    func testReadyRootDoesNotWaitForASidebarThatHasNotCommitted() async {
+        let origin = URL(string: "https://x.test")!
+        let model = ShellStackModel(origin: origin)
+        defer { model.stop() }
+        model.wideLayout = true
+        let root = model.root
+        root.load(origin)
+        root.webView(root.webView, didStartProvisionalNavigation: nil)
+        root.webView(root.webView, didCommit: nil)
+        root.receive(["kind": "state", "url": origin.absoluteString, "values": [:], "tabs": [], "header": NSNull()])
+        root.webView(root.webView, didFinish: nil)
+        let ready = await eventually { root.arrived }
+        XCTAssertTrue(ready)
+        // Declare the split now so the assertions run before WebKit
+        // can report a response or failure for the new sidebar.
+        root.receive(["kind": "state", "url": origin.absoluteString, "values": [:], "tabs": [],
+                      "header": NSNull(), "panes": ["sidebar": "/list"]])
+        let lane = model.lanes[0]
+        XCTAssertTrue(model.splits(lane))
+        XCTAssertEqual(lane.drawer?.arrived, false)
+        XCTAssertFalse(model.veils(lane))
+        XCTAssertFalse(model.awaitsPane(lane))
+    }
+
+    /// A split prepared before a root load still tracks its sidebar.
+    func testPreparedSplitTracksSidebarUntilItArrives() async {
         let limit = ShellStackModel.arrivalLimit
         ShellStackModel.arrivalLimit = .seconds(30)
         defer { ShellStackModel.arrivalLimit = limit }

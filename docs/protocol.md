@@ -1023,11 +1023,11 @@ drawn and current the moment they do:
   has drawn, by the same measure and with the same limit, counted from the
   moment the document arrives: the bar, the room it takes from the page and
   the split are made from what the page declares, and are shown settled
-  rather than one after another. In a wide window that splits, a lane not
-  yet shown waits for its sidebar's first page as well. The window's own
-  colour stands meanwhile. A page that fails is shown at once, with its
-  failure. In a browser, and in an app built before this, the page is seen
-  as it loads.
+  together. The window's own colour stands meanwhile. A page that fails
+  shows its failure. From 0.38.10 a split reserves the sidebar's width
+  and shows the root as soon as it arrives. A slow sidebar shows progress
+  in its own column. Earlier split builds could hold the whole window
+  until both pages arrived. A browser shows the page as it loads.
 
 A page needs to do nothing for any of them. It should expect to stay connected
 while off screen, and not treat a connection as someone looking.

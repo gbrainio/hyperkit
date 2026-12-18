@@ -31,7 +31,7 @@ struct SlowLoad: View {
                 VStack(spacing: 12) {
                     ProgressView()
                     if stage == .words {
-                        Text("Still loading. The connection may be slow.")
+                        Text("Still loading…")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)

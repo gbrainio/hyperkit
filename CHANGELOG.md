@@ -14,6 +14,9 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.10** A slow sidebar no longer hides a ready main page. The loading
+  indicator reports the wait without guessing at the connection speed.
+
 - **0.38.9** Nothing scrolls under a Mac's toolbar at all: 0.38.8's fade sat
   inside the bar and left rows half-seen beside the window's buttons.
 - **0.38.8** The fade under a Mac's toolbar starts at the window's top: 0.38.7

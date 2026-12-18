@@ -33,6 +33,7 @@ Walk `docs/protocol.md` section 9, in order, and screenshot each:
   sections and every item the page declares; no header of the page's shows.
 - Panes, if the page declares them (`data-shell-pane`), on a Mac or a
   full-width iPad:
+  - delay only the sidebar response for seven seconds on first launch. The main page should be usable while the sidebar shows progress, with no shift when it arrives.
   - three columns, and the page's own copies hidden from the first frame;
   - a sidebar row takes the main pane there in place, and the inspector
     follows the main page;

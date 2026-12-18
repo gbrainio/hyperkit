@@ -1227,13 +1227,11 @@ public final class ShellStackModel: ObservableObject {
         lane.root.requestedURL != nil && !lane.root.arrived
     }
 
-    /// Whether a lane that splits is still waiting for its sidebar's first
-    /// page. A lane not yet seen waits for it too: a root whose page is
-    /// the first to name a sidebar (nothing remembered for this server)
-    /// was shown beside a column still loading, its own page moved over a
-    /// moment later. One already in view never goes for this.
+    /// A split can be prepared before its root loads. Once the root
+    /// arrives the split already reserves the sidebar's width. The pane
+    /// can show its own progress without hiding a usable page.
     public func awaitsPane(_ lane: ShellLane) -> Bool {
-        guard splits(lane), let pane = lane.drawer else { return false }
+        guard !lane.root.arrived, splits(lane), let pane = lane.drawer else { return false }
         return pane.requestedURL != nil && !pane.arrived
     }
 
@@ -2474,25 +2472,16 @@ struct LaneView: View {
             // page under the status bar, then the bar, then an item the
             // connected page does not have). The window's own colour
             // stands meanwhile, as it did while nothing had come.
-            // A split's sidebar is waited for as well, the first time only.
-            Observing(lane.drawer ?? lane.root) {
-                let veiled = model.veils(lane) || (!seen && model.awaitsPane(lane))
-                split
-                    .opacity(veiled ? 0 : 1)
-                    .allowsHitTesting(!veiled)
-                    // Held out of view on a slow connection is a blank
-                    // window (a tab gone to for the first time): after a
-                    // beat it says it is loading. A failure ends the veil
-                    // and shows itself.
-                    .overlay { SlowLoad(waiting: veiled) }
-                    .onChange(of: veiled, initial: true) { _, veiled in if !veiled { seen = true } }
-            }
+            // Read the root's readiness in the view observing the root.
+            // A nested observation of the sidebar can leave the whole
+            // split hidden until the sidebar publishes its next change.
+            let veiled = model.veils(lane)
+            split
+                .opacity(veiled ? 0 : 1)
+                .allowsHitTesting(!veiled)
+                .overlay { SlowLoad(waiting: veiled) }
         }
     }
-
-    /// Whether this lane has been in view: after that only its root's own
-    /// first page hides it.
-    @State private var seen = false
 
     @ViewBuilder private var split: some View {
         // A wide window whose page declares its sidebar as a page of its

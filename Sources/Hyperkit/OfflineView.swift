@@ -95,7 +95,7 @@ struct OfflineView: View {
         case .outdated:
             "\(appName) has moved on since this build. Update it and everything carries on where you left it."
         case .timedOut:
-            "Your connection looks shaky. Hang on, or try again now."
+            "The page hasn’t arrived yet. You can wait or try again."
         default:
             "Check that you're online, then try again. We'll also retry by ourselves the moment your connection returns."
         }
