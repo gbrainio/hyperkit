@@ -745,12 +745,13 @@ extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanel
         let url = wanted[pressed]
         defer { Self.releaseBlob(url, from: webView) }
         let name = shown.localName ?? url.lastPathComponent
+        let picture = shown.picture || Self.isPicture(URL(fileURLWithPath: name))
         // The page's bytes are the file: it is all there is.
         if let page = fileFromPage(shown, for: url, at: pressed) {
             let item = Item(url: page, name: name, standIn: false)
             item.coming = false
             items = [item]
-            guard present(at: 0, from: webView) else { return }
+            guard present(at: 0, from: webView, picture: picture || Self.isPicture(page)) else { return }
             return await neighbours(of: item, wanted, at: pressed, from: webView, answer: answer)
         }
         var standIn: URL?
@@ -762,7 +763,7 @@ extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanel
         guard phase == .opening, !Task.isCancelled else { return }
         let item = Item(url: standIn, name: name, standIn: standIn != nil)
         items = [item]
-        guard present(at: 0, from: webView) else { return }
+        guard present(at: 0, from: webView, picture: picture) else { return }
 
         var told = -1
         let first = await Fetch.file(
@@ -871,11 +872,21 @@ extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanel
         }
     }
 
-    private func present(at index: Int, from webView: WKWebView) -> Bool {
+    /// The first image may only be the thumbnail drawn by the page.
+    /// Size the panel from the source display, independently of those pixels.
+    static func pictureFrame(in visible: CGRect) -> CGRect {
+        visible.insetBy(dx: (visible.width * 0.075).rounded(),
+                        dy: (visible.height * 0.075).rounded())
+    }
+
+    private func present(at index: Int, from webView: WKWebView, picture: Bool) -> Bool {
         guard let panel = QLPreviewPanel.shared(), webView.window != nil else {
             close()
             return false
         }
+        // A panel already in use keeps the size the person chose, including
+        // while the original replaces a thumbnail or adjacent files arrive.
+        let opening = !panel.isVisible
         // The look it takes the panel from goes, its file with it.
         if let replacing {
             self.replacing = nil
@@ -908,6 +919,9 @@ extension ShellPreview: @preconcurrency QLPreviewPanelDataSource, QLPreviewPanel
         }
         panel.reloadData()
         panel.currentPreviewItemIndex = index
+        if opening, picture, let screen = webView.window?.screen {
+            panel.setFrame(Self.pictureFrame(in: screen.visibleFrame), display: true)
+        }
         return true
     }
 

@@ -3630,6 +3630,22 @@ final class ExtensionTests: XCTestCase {
     }
     #endif
 
+    #if os(macOS)
+    @MainActor
+    func testPicturePanelUsesTheSourceDisplaysVisibleArea() {
+        for visible in [CGRect(x: 0, y: 42, width: 1280, height: 800),
+                        CGRect(x: -1920, y: -160, width: 1920, height: 1031),
+                        CGRect(x: 1440, y: 60, width: 980, height: 1700)] {
+            let frame = ShellPreview.pictureFrame(in: visible)
+            XCTAssertTrue(visible.contains(frame))
+            XCTAssertEqual(frame.midX, visible.midX)
+            XCTAssertEqual(frame.midY, visible.midY)
+            XCTAssertEqual(frame.width, visible.width * 0.85, accuracy: 1)
+            XCTAssertEqual(frame.height, visible.height * 0.85, accuracy: 1)
+        }
+    }
+    #endif
+
     @MainActor
     func testPreviewProgressUsesResponseBytesWhenWebKitHasNoTotal() {
         XCTAssertEqual(ShellPreview.Fetch.fraction(completed: 32, total: -1, expected: 128), 0.25)

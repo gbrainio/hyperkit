@@ -360,6 +360,12 @@ sends it back there; anything else, Quick Look; on a Mac, Quick Look's
 panel, from which Esc or its close button closes it. A browser has no viewer:
 its pictures stay pictures and its links links.
 
+From 0.38.15, opening a picture in a new Mac Quick Look panel centers it
+on the page’s display at 85% of the available width and height. The panel
+keeps its size as the original replaces a thumbnail and as you move between
+pictures. Older Mac apps leave the initial size to Quick Look. The browser
+and phone viewers are unchanged.
+
 From 0.38.14 a Mac page can call `window.shellPreview(file)` from a click
 to open a local JavaScript File in Quick Look, including before upload.
 It returns true when handed off. Keep the page fallback if the function

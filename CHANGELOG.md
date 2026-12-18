@@ -14,6 +14,9 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.15** Pictures open in a large, centered Quick Look panel on the Mac.
+  Resizing the panel still works while browsing a gallery.
+
 - **0.38.14** On Mac, pages can open a local File in Quick Look before
   uploading. File previews use the response length for progress when
   WebKit has no total.
