@@ -1016,8 +1016,8 @@ drawn and current the moment they do:
 - A root on its way. A page the tab has not shown loads off screen, in the
   frame of the root it will replace, while that root (and the list, on a
   phone) stays in view. It takes the root's place once it has drawn: its
-  document has reported and nothing is loading, which for a page with a
-  loading lifecycle means its first connection is up. After
+  document has reported and the first connection, if any, has settled.
+  From 0.38.10, subresources still loading do not hold the page back. After
   `ShellStackModel.arrivalLimit` (0.9s) it is shown as it stands.
 - A window's first page. A lane is not shown until its root's first page
   has drawn, by the same measure and with the same limit, counted from the
@@ -1027,7 +1027,11 @@ drawn and current the moment they do:
   shows its failure. From 0.38.10 a split reserves the sidebar's width
   and shows the root as soon as it arrives. A slow sidebar shows progress
   in its own column. Earlier split builds could hold the whole window
-  until both pages arrived. A browser shows the page as it loads.
+  until both pages arrived. From 0.38.10 a fresh screen that receives no
+  first report within eight seconds of commit signals a timeout. A late
+  report clears that timeout. If a sheet's destination fails, the sheet
+  closes to reveal the failure. Earlier builds could keep waiting in both
+  cases. A browser shows the page as it loads.
 
 A page needs to do nothing for any of them. It should expect to stay connected
 while off screen, and not treat a connection as someone looking.

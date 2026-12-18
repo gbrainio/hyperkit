@@ -1297,6 +1297,43 @@ final class LoadingAndWakeTests: XCTestCase {
         model.stop()
     }
 
+    func testFirstReportBoundsTheWaitAndCanRecoverBeforeFinish() async {
+        let url = URL(string: "https://x.test/")!
+        let screen = ShellScreen(origin: url)
+        defer { screen.stop() }
+        screen.webView.navigationDelegate = nil
+        screen.firstReportLimit = .milliseconds(30)
+        screen.load(url)
+        screen.webView(screen.webView, didStartProvisionalNavigation: nil)
+        screen.webView(screen.webView, didCommit: nil)
+        let expired = await eventually { screen.loadFailure == .timedOut }
+        XCTAssertTrue(expired)
+        screen.receive(["kind": "state", "url": url.absoluteString, "values": [:], "tabs": [], "header": NSNull()])
+        XCTAssertNil(screen.loadFailure)
+        XCTAssertTrue(screen.settled)
+        XCTAssertTrue(screen.loading)
+    }
+
+    func testFailedLandingRevealsRetry() async {
+        let url = URL(string: "https://x.test/")!
+        var configuration = ShellConfiguration()
+        configuration.settleCookies = {}
+        let model = ShellStackModel(origin: url, configuration: configuration)
+        defer { model.stop() }
+        model.root.webView.navigationDelegate = nil
+        model.configureScreen = { $0.webView.navigationDelegate = nil }
+        model.present(url.appendingPathComponent("form"), as: .sheet)
+        model.sheet?.receive(["kind": "state", "url": "https://x.test/result", "values": [:],
+                              "tabs": [], "header": NSNull()])
+        let started = await eventually { model.root.requestedURL?.path == "/result" }
+        XCTAssertTrue(started)
+        XCTAssertTrue(model.sheetConcealed)
+        model.root.classify(URLError(.timedOut))
+        let revealed = await eventually { model.sheet == nil }
+        XCTAssertTrue(revealed)
+        XCTAssertEqual(model.root.loadFailure, .timedOut)
+    }
+
     func testARootThatFailsShowsItsFailureAtOnce() async {
         let limit = ShellStackModel.arrivalLimit
         ShellStackModel.arrivalLimit = .seconds(30)

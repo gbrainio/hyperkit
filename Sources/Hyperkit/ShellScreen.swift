@@ -67,7 +67,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         let end = clock.now + limit
         var quiet = 0
         // A page that has failed has its failure to show, now.
-        while clock.now < end, quiet < 6, loadFailure == nil {
+        while !Task.isCancelled, clock.now < end, quiet < 6, loadFailure == nil {
             quiet = settled ? quiet + 1 : 0
             // A frame's time, kept: what is waited on is `settled` holding
             // for six frames running, and no one signal says that; `limit`
@@ -77,10 +77,10 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     }
 
     /// Whether the page stands as it will be read: its document has
-    /// reported, nothing is on its way, and what a round trip changed has
-    /// been reported too (`stateOwed`).
+    /// reported, its connection is quiet, and what a round trip changed has
+    /// been reported too (`stateOwed`). Subresources can still be loading.
     var settled: Bool {
-        state != nil && !documentPending && !loading && !stateOwed && loadFailure == nil
+        state != nil && !documentPending && !pageLoading && !stateOwed && loadFailure == nil
     }
 
     /// A round trip has stopped and the page has not yet said what it
@@ -178,6 +178,7 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
 
     func classify(_ error: Error) {
         loadEnded = true
+        reportTimedOut = false
         loadWatchdog?.cancel()
         documentLoading = false
         let code = (error as NSError).code
@@ -470,9 +471,27 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
     /// error upgrades the message.
     private var loadWatchdog: Task<Void, Never>?
     private var committedSinceLoad = false
+    var firstReportLimit: Duration = .seconds(8)
+    private var reportTimedOut = false
+
+    // Commit only means WebKit accepted a document. A fresh screen still
+    // needs a bridge report before the host can show it.
+    private func awaitFirstReport() {
+        loadWatchdog?.cancel()
+        reportTimedOut = false
+        guard state == nil, loadFailure == nil else { return }
+        let limit = firstReportLimit
+        loadWatchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: limit)
+            guard !Task.isCancelled, let self, self.state == nil, self.loadFailure == nil else { return }
+            self.reportTimedOut = true
+            self.loadFailure = .timedOut
+        }
+    }
 
     private func armLoadWatchdog(seconds: Double = 8) {
         committedSinceLoad = false
+        reportTimedOut = false
         loadWatchdog?.cancel()
         loadWatchdog = Task { @MainActor [weak self] in
             // The grace window itself: nothing to wait on but time.
@@ -988,6 +1007,11 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         documentPending = false
         navigating = false
         stateOwed = false
+        if committedSinceLoad, self.state == nil {
+            loadWatchdog?.cancel()
+            if reportTimedOut, loadFailure == .timedOut { loadFailure = nil }
+            reportTimedOut = false
+        }
         self.state = state
         // A pane is painted behind with its own page's colour, as WebKit
         // reads it from the page: a column resized faster than the page
@@ -1102,6 +1126,7 @@ extension ShellScreen: WKNavigationDelegate {
             loadFailure = .hijacked
         } else {
             loadFailure = nil
+            awaitFirstReport()
         }
     }
 

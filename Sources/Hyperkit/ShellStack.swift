@@ -98,7 +98,12 @@ public final class ShellStackModel: ObservableObject {
     private func laneIndex(_ id: UUID) -> Int? { lanes.firstIndex(where: { $0.id == id }) }
 
     @Published public var sheet: ShellScreen? {
-        didSet { if oldValue !== sheet, let old = oldValue { warmReturned(old) } }
+        didSet {
+            if oldValue !== sheet, let old = oldValue {
+                landingPresenter = nil
+                warmReturned(old)
+            }
+        }
     }
     @Published public var popover: ShellScreen? {
         didSet {
@@ -227,7 +232,22 @@ public final class ShellStackModel: ObservableObject {
     private(set) weak var sheetPresenter: ShellScreen?
     /// The screen beneath that is loading a sheet's landing: the sheet
     /// stays up until this screen reports its new document, then goes.
-    private weak var landingPresenter: ShellScreen?
+    private var landingFailure: AnyCancellable?
+    private weak var landingPresenter: ShellScreen? {
+        didSet {
+            landingFailure = landingPresenter?.$loadFailure.dropFirst().sink { [weak self, weak landingPresenter] failure in
+                guard failure != nil else { return }
+                // Published fires before assignment. Reveal the destination's
+                // own retry card only while this handoff still owns the sheet.
+                Task { @MainActor [weak self, weak landingPresenter] in
+                    guard let self, let landingPresenter, self.landingPresenter === landingPresenter,
+                          landingPresenter.loadFailure != nil else { return }
+                    self.landingPresenter = nil
+                    self.sheet = nil
+                }
+            }
+        }
+    }
     private var sheetPending: AnyCancellable?
 
     /// Whether the sheet's web view is hidden behind its wash: while a new
