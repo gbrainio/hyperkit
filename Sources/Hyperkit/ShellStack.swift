@@ -722,7 +722,9 @@ public final class ShellStackModel: ObservableObject {
         if barMinimized != down { barMinimized = down }
     }
 
-    public func unfoldBar() { barMinimized = false }
+    public func unfoldBar() {
+        if barMinimized { barMinimized = false }
+    }
 
     // MARK: - The screen to the left
 
@@ -1631,8 +1633,11 @@ public final class ShellStackModel: ObservableObject {
             // tab (2026-10-22).
             if lanes[j].id == mainLaneID { mainLaneID = lanes[i].id }
         }
-        lanes[i].boundTab = match.id
-        lanes.removeAll { $0.boundTab == nil && $0.id != mainLaneID && $0.id != visibleLaneID }
+        if lanes[i].boundTab != match.id { lanes[i].boundTab = match.id }
+        let unused: (ShellLane) -> Bool = { [mainLaneID, visibleLaneID] lane in
+            lane.boundTab == nil && lane.id != mainLaneID && lane.id != visibleLaneID
+        }
+        if lanes.contains(where: unused) { lanes.removeAll(where: unused) }
     }
 
     /// Each account's stacks: switching accounts is a link into the other
@@ -2071,6 +2076,9 @@ public final class ShellStackModel: ObservableObject {
         }
         screen.peek = { [weak self] link in self?.peek(link) }
         screen.peekEnded = { [weak self, weak screen] seen, link in self?.peekEnded(seen, opening: link, from: screen) }
+        // The window derives its title and theme from the last report it
+        // heard. A hidden page may have received other reports in between.
+        var lastReport: ShellState?
         screen.onEvent = { [weak self] s, event in
             guard let self else { return }
             // A warm screen off screen keeps its state for when it shows
@@ -2117,7 +2125,10 @@ public final class ShellStackModel: ObservableObject {
             case .scroll(let down):
                 if s === (self.visible.path.last ?? self.visible.root) { self.pageScrolled(down: down) }
             case .state(let state):
-                self.objectWillChange.send() // top/themeColor derive from screens
+                if lastReport != state {
+                    lastReport = state
+                    self.objectWillChange.send()
+                }
                 if self.collapse(s, onto: state) { return }
                 defer { self.reconcileWarm() }
                 // A fold belongs to the page that was scrolled: the screen
@@ -2152,7 +2163,7 @@ public final class ShellStackModel: ObservableObject {
                     self.mainLaneID = survivor.id
                     self.visibleLaneID = survivor.id
                 }
-                if !state.tabs.isEmpty,
+                if !state.tabs.isEmpty, state.tabs != self.fallbackTabs,
                    s === self.visible.root || self.visible.path.contains(where: { $0 === s }) {
                     self.fallbackTabs = state.tabs
                 }

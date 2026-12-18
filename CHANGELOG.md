@@ -14,6 +14,9 @@ long version. A release sets the same version in `elixir/mix.exs` and
 
 ## 0.38
 
+- **0.38.13** Repeated page edits such as live transcripts no longer ask the
+  window to lay out unchanged controls on each report.
+
 - **0.38.12** An open drawer in landscape fills the strip beside the camera
   with the page background. Its controls stay in the safe area.
 

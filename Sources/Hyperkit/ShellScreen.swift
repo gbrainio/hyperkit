@@ -1004,19 +1004,24 @@ public final class ShellScreen: NSObject, ObservableObject, Identifiable {
         let previousURL = self.state?.url
         // A live navigation: a look opening from the page it left is let go.
         if let previousURL, previousURL != state.url { ShellPreview.pageMoved(webView) }
-        documentPending = false
-        navigating = false
+        if documentPending { documentPending = false }
+        if navigating { navigating = false }
         stateOwed = false
         if committedSinceLoad, self.state == nil {
             loadWatchdog?.cancel()
             if reportTimedOut, loadFailure == .timedOut { loadFailure = nil }
             reportTimedOut = false
         }
-        self.state = state
+        // DOM edits can repeat the same declarations with every word.
+        // Keep delivering reports and acknowledging documents below.
+        if self.state != state { self.state = state }
         // A pane is painted behind with its own page's colour, as WebKit
         // reads it from the page: a column resized faster than the page
         // redraws shows that, not the window's or the main page's.
-        if pane != nil { pageBackground = Color(webView.underPageBackgroundColor) }
+        if pane != nil {
+            let background = Color(webView.underPageBackgroundColor)
+            if pageBackground != background { pageBackground = background }
+        }
         updateProbe(state)
         onEvent?(self, .state(state))
         // Ack per state delivery, not via SwiftUI onChange — two successive

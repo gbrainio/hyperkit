@@ -93,3 +93,11 @@ identifier the app keeps (for example a `@SceneStorage` UUID), before
    out of it shows in the window you came from.
 4. Quit and reopen: each restored window opens at its own place if per-window
    defaults are set.
+
+## Repeated layout
+
+For a constraint exception, count `NSWindow.updateConstraintsIfNeeded()`
+calls in an isolated window during repeated DOM edits, then change a real
+declaration as a control. Verify that the page received the edits. A test
+bundle without microphone permissions may need the dictation script injected
+for synthetic transcript events. Record the OS build alongside the counts.

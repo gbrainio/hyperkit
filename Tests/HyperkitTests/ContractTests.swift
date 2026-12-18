@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import XCTest
 import WebKit
 import Network
@@ -1194,6 +1195,32 @@ final class LoadingAndWakeTests: XCTestCase {
         XCTAssertFalse(bridge.contains("phx:page-loading-start"))
         XCTAssertFalse(bridge.contains(#"kind: "loading""#), "said once, from the start")
         XCTAssertTrue(bridge.contains("phx:page-loading-stop"), "a round trip that stops is followed by a report")
+    }
+
+    func testRepeatedDeclarationsLeaveTheWindowStillButAcknowledgeANewDocument() {
+        let model = ShellStackModel(origin: URL(string: "https://x.test")!)
+        defer { model.stop() }
+        let screen = model.root
+        var report: [String: Any] = ["kind": "state", "url": hubTabs[0]["href"]!,
+                                     "values": [:], "tabs": hubTabs, "height": 600]
+        screen.receive(report)
+        XCTAssertTrue(screen.acked)
+        var changes = 0
+        let page = screen.objectWillChange.sink { changes += 1 }
+        let window = model.objectWillChange.sink { changes += 1 }
+        defer { page.cancel(); window.cancel() }
+        for _ in 0..<20 { screen.receive(report) }
+        XCTAssertEqual(changes, 0)
+        report["height"] = 700
+        screen.receive(report)
+        XCTAssertEqual(screen.state?.height, 700)
+        XCTAssertGreaterThan(changes, 0)
+        screen.webView(screen.webView, didStartProvisionalNavigation: nil)
+        screen.webView(screen.webView, didCommit: nil)
+        XCTAssertFalse(screen.acked)
+        screen.receive(report)
+        XCTAssertTrue(screen.acked)
+        XCTAssertTrue(screen.settled)
     }
 
     /// A page's first connection redraws it, and the bar is drawn from what

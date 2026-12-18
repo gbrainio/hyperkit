@@ -970,6 +970,12 @@ browser ignores the meta.
 
 ## 5. Pages that change without a page load
 
+The page can report the same declarations many times while its text changes.
+The app still acknowledges each new document and settles each completed
+round trip. Since 0.38.13, identical declarations alone no longer trigger
+native layout updates. Older apps may lay out the window again. Browsers
+have no native window controls to update.
+
 LiveView, Turbo, Livewire and Inertia all change the URL and the page without
 an HTTP navigation, which WebKit's delegate never sees. The injected script
 follows these through four window events. LiveView fires them itself. Any other
